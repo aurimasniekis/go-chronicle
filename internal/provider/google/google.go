@@ -329,8 +329,7 @@ func (c *Client) update(ctx context.Context, m provider.Mutation) (provider.Resu
 // atomic: if the second fails, the series has ended early and the error says
 // so.
 func (c *Client) splitSeries(ctx context.Context, m provider.Mutation, seriesID string) (provider.Result, error) {
-	cut, _, err := calendar.ParseRecurrenceKey(m.RecurrenceID)
-	if err != nil {
+	if _, err := calendar.ParseRecurrenceKey(m.RecurrenceID); err != nil {
 		return provider.Result{}, provider.Errorf(provider.KindInvalid, "recurrence ID %q", m.RecurrenceID)
 	}
 	master, err := c.Get(ctx, m.CalendarID, seriesID)
@@ -338,7 +337,7 @@ func (c *Client) splitSeries(ctx context.Context, m provider.Mutation, seriesID 
 		return provider.Result{}, err
 	}
 	cur := master.Events[0]
-	ended, tail, err := calendar.SplitRecurrence(&cur, cut, m.Zone)
+	ended, tail, err := calendar.SplitRecurrence(&cur, m.RecurrenceID, m.Zone)
 	if err != nil {
 		return provider.Result{}, provider.Errorf(provider.KindInvalid, "%v", err)
 	}

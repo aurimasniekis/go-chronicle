@@ -50,6 +50,8 @@ github.com/aurimasniekis/go-x/httpserver v0.2.0 h1:jh5eROtdehusO4YPAgpZY1ZFktIID
 github.com/aurimasniekis/go-x/httpserver v0.2.0/go.mod h1:J4P7Ogml0ZEkNriFq4na2pRZGzP6Zl+EP1aSfIOPrgM=
 github.com/aurimasniekis/go-x/humakit v0.2.0 h1:nAnINXsOIhPvheVOE5gSPqIjpvkc5UWRJwHBVITn7eU=
 github.com/aurimasniekis/go-x/humakit v0.2.0/go.mod h1:VjeoI+T1LgVXddQbb6n0gu22kfJ/sOfBpx6vHzsfEqY=
+github.com/aurimasniekis/go-x/ical v0.1.0 h1:5g3tLEmPX4lfJjDIlgwvBrPPMhrLesu+SAldZJXfJok=
+github.com/aurimasniekis/go-x/ical v0.1.0/go.mod h1:9pa41tDz2dBBETPNjTSJyLcgdDL/oLbUIFN2rYHIsuA=
 github.com/aurimasniekis/go-x/jobs v0.2.0 h1:Fl2Of2hVmIQnwWllMeG1Lj8EQzBIz8YHNz03kjuh6gc=
 github.com/aurimasniekis/go-x/jobs v0.2.0/go.mod h1:WgylIISC+Rzp4XIap6U9ydDYl4V+V1lOmUPWqk3h7UU=
 github.com/aurimasniekis/go-x/keyring v0.2.0 h1:R4ehVbzmQqxPLjYrsOC25VgI+XynR+9R/lfAZnxHwHc=

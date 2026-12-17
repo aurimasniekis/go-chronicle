@@ -86,10 +86,10 @@ yields `cancelled`.
 Zones are loaded by IANA name; common Windows zone names sent by some
 CalDAV servers (`FLE Standard Time`, `W. Europe Standard Time`, ...) and
 prefixed TZIDs such as `/freeassociation.sourceforge.net/Europe/Vilnius` are
-mapped to IANA names. A local time skipped by a daylight-saving change is
-refused where a person or agent writes it (`calendar.ParseLocal`); a time that
-occurs twice resolves to the earlier one. When a CalDAV object contains a
-skipped local time it is read as the moment after the gap.
+mapped to IANA names. Local times follow RFC 5545: a time skipped by a
+daylight-saving change (02:30 when clocks go from 02:00 to 03:00) is read
+with the offset before the gap, so it becomes 03:30, and a time that occurs
+twice resolves to the earlier one.
 
 The calendar's zone is its own `timezone` (from the provider, or set on the
 calendar). When it has none, storage and occurrence expansion use UTC, while
@@ -99,25 +99,40 @@ writes and proposals use the owner's zone from the general settings.
 
 When Chronicle writes an iCalendar object it adds a `VTIMEZONE` for each zone
 used that the object does not already contain, generated from Go's zone data
-(`internal/provider/caldav/vtimezone.go`): zones with daylight saving get
-yearly `STANDARD`/`DAYLIGHT` rules derived from the transitions of the current
-year; zones without get a single `STANDARD`. `UTC` times are written with `Z`
-and get no `VTIMEZONE`.
+by [`go-x/ical`](https://pkg.go.dev/github.com/aurimasniekis/go-x/ical)
+(`ical.VTimezone`). It covers the times written, a month either side, and for
+a recurring object 20 years past them: changes that repeat every year become
+one `STANDARD` or `DAYLIGHT` observance with a yearly rule, one-off changes
+get observances of their own, and a zone without changes gets a single
+`STANDARD`. `UTC` times are written with `Z` and get no `VTIMEZONE`.
 
 ## Recurrence
 
-A master's `recurrence` lines are expanded with `rrule-go`
-(`calendar.Expand`):
+A master's `recurrence` lines are expanded with
+[`go-x/ical`](https://pkg.go.dev/github.com/aurimasniekis/go-x/ical)
+(`calendar.Expand` over `ical.Expand`):
 
 - `RRULE`, `RDATE` and `EXDATE` are supported; `RDATE;VALUE=PERIOD` lines are
-  skipped. A master with only `EXDATE`s still has its first occurrence.
+  skipped. The start is always the first occurrence and counts towards
+  `COUNT`; a master with only `EXDATE`s still has it. A rule with both
+  `COUNT` and `UNTIL` is invalid and is not expanded.
 - All-day series are expanded on dates; timed series in the zone of their
-  start.
+  start (the calendar's zone for a start without one), keeping their local
+  time across daylight-saving changes.
 - Overrides replace the occurrence with the same recurrence key; a cancelled
   override removes it. An override moved into the window from an original
   start outside it is included.
-- Limits protect the server from hostile rules: at most 200,000 rule steps
-  and 5,000 occurrences per series per expansion.
+- Limits protect the server from hostile rules: a rule that needs more than
+  `ical.MaxIterations` (1,048,576) instances from its start to reach the end
+  of the window is not expanded, and at most 5,000 occurrences per series
+  are kept per expansion.
+
+A "this and future" change splits the series (`calendar.SplitRecurrence` over
+`ical.SplitRecurrence`): the series ends with an `UNTIL` just before the
+occurrence (one second earlier, the day before for an all-day series, a
+floating `UNTIL` for a floating one), and the new series keeps what is left
+of a `COUNT`. `RDATE` and `EXDATE` values go to the part they fall in. From
+the first occurrence on, the change is to the entire series.
 
 ### Recurrence keys
 

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	xical "github.com/aurimasniekis/go-x/ical"
 	"github.com/emersion/go-ical"
 
 	"github.com/aurimasniekis/go-chronicle/internal/calendar"
@@ -83,46 +84,29 @@ func text(c *ical.Component, name string) string {
 	return s
 }
 
-// timeProp reads DTSTART, DTEND or RECURRENCE-ID.
+// timeProp reads DTSTART, DTEND or RECURRENCE-ID. A local time that a
+// daylight-saving change skips or repeats is resolved as RFC 5545 says.
 func timeProp(p *ical.Prop, def *time.Location) (calendar.EventTime, error) {
 	v := strings.TrimSpace(p.Value)
-	if p.ValueType() == ical.ValueDate || len(v) == 8 {
-		t, err := time.Parse("20060102", v)
-		if err != nil {
-			return calendar.EventTime{}, fmt.Errorf("%w: %q", calendar.ErrInvalidTime, v)
-		}
-		return calendar.DateOf(t.Format(calendar.DateLayout)), nil
+	if p.ValueType() == ical.ValueDate && len(v) > 8 {
+		v = v[:8]
 	}
-	if strings.HasSuffix(v, "Z") {
-		t, err := time.Parse("20060102T150405Z", v)
-		if err != nil {
-			return calendar.EventTime{}, fmt.Errorf("%w: %q", calendar.ErrInvalidTime, v)
-		}
-		return calendar.EventTime{DateTime: t}, nil
-	}
-	if tzid := p.Params.Get(ical.ParamTimezoneID); tzid != "" {
-		loc, err := zoneOf(tzid)
-		if err != nil {
+	var loc *time.Location
+	if tzid := p.Params.Get(ical.ParamTimezoneID); tzid != "" && len(v) > 8 && !strings.HasSuffix(v, "Z") {
+		var err error
+		if loc, err = zoneOf(tzid); err != nil {
 			loc = def
 		}
-		t, err := calendar.ParseLocal(v, loc)
-		if err != nil {
-			// A local time that does not exist: read it as the moment after
-			// the gap, as RFC 5545 says.
-			w, perr := time.ParseInLocation("20060102T150405", v, loc)
-			if perr != nil {
-				return calendar.EventTime{}, fmt.Errorf("%w: %q", calendar.ErrInvalidTime, v)
-			}
-			t = w
-		}
-		return calendar.EventTime{DateTime: t, TimeZone: loc.String()}, nil
 	}
-	// Floating: the same wall clock in every zone. Kept as a UTC wall clock.
-	t, err := time.Parse("20060102T150405", v)
+	e, err := xical.ParseEventTimeIn(v, loc)
 	if err != nil {
 		return calendar.EventTime{}, fmt.Errorf("%w: %q", calendar.ErrInvalidTime, v)
 	}
-	return calendar.EventTime{DateTime: t, Floating: true}, nil
+	tz := ""
+	if loc != nil {
+		tz = loc.String()
+	}
+	return calendar.FromICal(e, tz), nil
 }
 
 // zoneOf maps a TZID to a zone: IANA names, Windows names and the prefixed
@@ -346,10 +330,25 @@ func partstatTo(s string) string {
 }
 
 // timeWriter sets time properties and remembers the zones used, so the
-// object gets their VTIMEZONEs.
+// object gets their VTIMEZONEs, and the span of the times written, which
+// the VTIMEZONEs cover.
 type timeWriter struct {
-	def   *time.Location
-	zones map[string]*time.Location
+	def      *time.Location
+	zones    map[string]*time.Location
+	from, to time.Time
+}
+
+// zoneHorizon is how far past its last written time the VTIMEZONEs of a
+// recurring object reach: its series may run that long.
+const zoneHorizon = 20
+
+func (w *timeWriter) track(t time.Time) {
+	if w.from.IsZero() || t.Before(w.from) {
+		w.from = t
+	}
+	if t.After(w.to) {
+		w.to = t
+	}
 }
 
 func (w *timeWriter) prop(name string, t calendar.EventTime) (*ical.Prop, error) {
@@ -371,6 +370,7 @@ func (w *timeWriter) prop(name string, t calendar.EventTime) (*ical.Prop, error)
 			return nil, err
 		}
 		w.zones[loc.String()] = loc
+		w.track(t.DateTime)
 		p.Params.Set(ical.ParamTimezoneID, loc.String())
 		p.Value = t.DateTime.In(loc).Format("20060102T150405")
 	}
@@ -380,13 +380,14 @@ func (w *timeWriter) prop(name string, t calendar.EventTime) (*ical.Prop, error)
 // recurrenceIDProp writes RECURRENCE-ID in the form of the master's DTSTART,
 // as RFC 5545 requires.
 func (w *timeWriter) recurrenceIDProp(master *ical.Component, key string) (*ical.Prop, error) {
-	t, allDay, err := calendar.ParseRecurrenceKey(key)
+	rid, err := calendar.ParseRecurrenceKey(key)
 	if err != nil {
 		return nil, err
 	}
-	if allDay {
-		return w.prop(ical.PropRecurrenceID, calendar.DateOf(t.Format(calendar.DateLayout)))
+	if rid.IsDate() {
+		return w.prop(ical.PropRecurrenceID, calendar.FromICal(rid, ""))
 	}
+	t := rid.Instant(nil)
 	if master != nil {
 		if ds := master.Props.Get(ical.PropDateTimeStart); ds != nil {
 			if tzid := ds.Params.Get(ical.ParamTimezoneID); tzid != "" {
@@ -568,7 +569,7 @@ func (w *timeWriter) setFields(c *ical.Component, before, after *calendar.Event,
 	if !all && (changed[calendar.FieldStart] || changed[calendar.FieldEnd] || changed[calendar.FieldRecurrence] || changed[calendar.FieldStatus] || changed[calendar.FieldLocation]) {
 		seq++
 	}
-	setRaw(c, ical.PropSequence, strconv.Itoa(seq))
+	xical.SetText(c.Props, ical.PropSequence, strconv.Itoa(seq))
 	c.Props.SetDateTime(ical.PropDateTimeStamp, now.UTC())
 	c.Props.SetDateTime(ical.PropLastModified, now.UTC())
 	if c.Props.Get(ical.PropCreated) == nil {
@@ -585,14 +586,28 @@ func newCalendar() *ical.Calendar {
 	return cal
 }
 
-// addTimezones adds a VTIMEZONE for every zone used that the object lacks.
+// addTimezones adds a VTIMEZONE for every zone used that the object lacks,
+// covering the times written (from around when none were) and, for a
+// recurring object, [zoneHorizon] years after them.
 func (w *timeWriter) addTimezones(cal *ical.Calendar, around time.Time) {
 	have := map[string]bool{}
+	recurs := false
 	for _, c := range cal.Children {
-		if c.Name == ical.CompTimezone {
+		switch c.Name {
+		case ical.CompTimezone:
 			have[text(c, ical.PropTimezoneID)] = true
+		case ical.CompEvent:
+			recurs = recurs || c.Props.Get(ical.PropRecurrenceRule) != nil || c.Props.Get(ical.PropRecurrenceDates) != nil
 		}
 	}
+	from, to := w.from, w.to
+	if from.IsZero() {
+		from, to = around, around
+	}
+	if recurs {
+		to = to.AddDate(zoneHorizon, 0, 0)
+	}
+	from, to = from.AddDate(0, -1, 0), to.AddDate(0, 1, 0)
 	var add []*ical.Component
 	names := make([]string, 0, len(w.zones))
 	for n := range w.zones {
@@ -601,7 +616,10 @@ func (w *timeWriter) addTimezones(cal *ical.Calendar, around time.Time) {
 	slices.Sort(names)
 	for _, n := range names {
 		if !have[n] && n != "UTC" {
-			add = append(add, vtimezone(w.zones[n], around))
+			// Fails only for a nil zone or a reversed range.
+			if vtz, err := xical.VTimezone(w.zones[n], from, to); err == nil {
+				add = append(add, vtz)
+			}
 		}
 	}
 	cal.Children = append(add, cal.Children...)

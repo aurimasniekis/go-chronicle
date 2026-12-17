@@ -217,6 +217,14 @@ func (s *Service) plan(ctx context.Context, req Request, proposed *calendar.Even
 		if rid == "" && pl.scope != calendar.ScopeEntireSeries {
 			return nil, apperr.New(apperr.CodeInvalid, "name the occurrence (ref with a recurrence ID) to change %s", pl.scope)
 		}
+		if pl.scope == calendar.ScopeThisAndFuture {
+			// From the first occurrence on is the entire series: there is
+			// nothing before it to keep.
+			first, ferr := calendar.RecurrenceKeyOf(rec.Event.Start, loc)
+			if k, err := calendar.NormalizeRecurrenceKey(rid); ferr == nil && err == nil && k == first {
+				pl.scope = calendar.ScopeEntireSeries
+			}
+		}
 		var occ *agenda.Occurrence
 		if rid != "" {
 			o, err := s.agenda.Occurrence(ctx, req.Ref)

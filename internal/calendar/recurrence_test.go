@@ -2,8 +2,11 @@ package calendar_test
 
 import (
 	"errors"
+	"slices"
 	"testing"
 	"time"
+
+	"github.com/aurimasniekis/go-x/ical"
 
 	"github.com/aurimasniekis/go-chronicle/internal/calendar"
 )
@@ -251,26 +254,25 @@ func TestEventCrossingMidnight(t *testing.T) {
 	}
 }
 
-func TestWallRejectsNonexistentAndPicksEarlierAmbiguous(t *testing.T) {
+func TestSplitRecurrenceLines(t *testing.T) {
 	t.Parallel()
 	loc := vilnius(t)
-	if _, err := calendar.Wall(2026, 3, 29, 3, 30, 0, loc); !errors.Is(err, calendar.ErrNonexistentTime) {
-		t.Errorf("03:30 on DST night: %v", err)
-	}
-	got, err := calendar.Wall(2026, 10, 25, 3, 30, 0, loc)
+	ev := &calendar.Event{UID: "s", Start: calendar.At(at(loc, 2026, 3, 5, 9, 0), "Europe/Vilnius"),
+		End: calendar.At(at(loc, 2026, 3, 5, 10, 0), "Europe/Vilnius"),
+		Recurrence: []string{"RRULE:FREQ=WEEKLY;COUNT=10;BYDAY=TH",
+			"EXDATE;TZID=Europe/Vilnius:20260312T090000,20260409T090000", "EXRULE:FREQ=YEARLY"}}
+	head, tail, err := calendar.SplitRecurrence(ev, calendar.RecurrenceKey(at(loc, 2026, 4, 2, 9, 0), false), loc)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, off := got.Zone(); off != 3*3600 {
-		t.Errorf("ambiguous 03:30 has offset %d, want the earlier +03:00", off)
+	wantHead := []string{"RRULE:FREQ=WEEKLY;BYDAY=TH;UNTIL=20260402T055959Z",
+		"EXDATE;TZID=Europe/Vilnius:20260312T090000", "EXRULE:FREQ=YEARLY"}
+	wantTail := []string{"RRULE:FREQ=WEEKLY;BYDAY=TH;COUNT=6", "EXDATE;TZID=Europe/Vilnius:20260409T090000"}
+	if !slices.Equal(head, wantHead) || !slices.Equal(tail, wantTail) {
+		t.Errorf("head %q\ntail %q", head, tail)
 	}
-}
-
-func TestRuleWithUntil(t *testing.T) {
-	t.Parallel()
-	got := calendar.RuleWithUntil([]string{"RRULE:FREQ=WEEKLY;COUNT=10;BYDAY=TH", "EXDATE:20260101T000000Z"}, time.Date(2026, 3, 12, 12, 0, 0, 0, time.UTC), false)
-	if got[0] != "RRULE:FREQ=WEEKLY;BYDAY=TH;UNTIL=20260312T115959Z" || got[1] != "EXDATE:20260101T000000Z" {
-		t.Errorf("%v", got)
+	if _, _, err := calendar.SplitRecurrence(ev, calendar.RecurrenceKey(at(loc, 2026, 3, 5, 9, 0), false), loc); !errors.Is(err, ical.ErrSplitAtStart) {
+		t.Errorf("split at the first occurrence: %v", err)
 	}
 }
 
@@ -296,5 +298,20 @@ func TestDiffAndHash(t *testing.T) {
 	}
 	if calendar.ContentHash(a) == calendar.ContentHash(b) {
 		t.Error("content change kept the hash")
+	}
+}
+
+// TestCountWithUntil: a rule with both COUNT and UNTIL, which RFC 5545
+// forbids but some producers write, still expands, up to UNTIL.
+func TestCountWithUntil(t *testing.T) {
+	loc := time.UTC
+	ev := &calendar.Event{
+		Start:      calendar.EventTime{DateTime: time.Date(2026, 1, 5, 9, 0, 0, 0, loc), TimeZone: "UTC"},
+		End:        calendar.EventTime{DateTime: time.Date(2026, 1, 5, 10, 0, 0, 0, loc), TimeZone: "UTC"},
+		Recurrence: []string{"RRULE:FREQ=DAILY;COUNT=10;UNTIL=20260107T090000Z"},
+	}
+	occ, err := calendar.Expand(ev, nil, time.Date(2026, 1, 1, 0, 0, 0, 0, loc), time.Date(2026, 2, 1, 0, 0, 0, 0, loc), loc)
+	if err != nil || len(occ) != 3 {
+		t.Fatalf("%d occurrences (%v), want 3", len(occ), err)
 	}
 }

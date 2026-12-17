@@ -22,6 +22,7 @@ require (
 	github.com/aurimasniekis/go-x/httpmw v0.2.0
 	github.com/aurimasniekis/go-x/httpserver v0.2.0
 	github.com/aurimasniekis/go-x/humakit v0.2.0
+	github.com/aurimasniekis/go-x/ical v0.1.0
 	github.com/aurimasniekis/go-x/jobs v0.2.0
 	github.com/aurimasniekis/go-x/keyring v0.2.0
 	github.com/aurimasniekis/go-x/logger v0.2.0
@@ -45,7 +46,6 @@ require (
 	github.com/nats-io/jwt/v2 v2.9.1
 	github.com/nats-io/nats.go v1.55.0
 	github.com/prometheus/client_golang v1.25.0
-	github.com/teambition/rrule-go v1.8.2
 	golang.org/x/oauth2 v0.38.0
 	google.golang.org/api v0.319.0
 	modernc.org/sqlite v1.64.0
@@ -88,6 +88,7 @@ require (
 	github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec // indirect
 	github.com/segmentio/asm v1.1.3 // indirect
 	github.com/segmentio/encoding v0.5.4 // indirect
+	github.com/teambition/rrule-go v1.8.2 // indirect
 	github.com/yosida95/uritemplate/v3 v3.0.2 // indirect
 	go.opentelemetry.io/auto/sdk v1.2.2 // indirect
 	go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp v0.72.0 // indirect

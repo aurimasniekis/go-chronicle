@@ -6,6 +6,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/aurimasniekis/go-x/ical"
 )
 
 // DateLayout is the layout of a civil date.
@@ -60,33 +62,55 @@ func (t EventTime) Location(def *time.Location) *time.Location {
 
 // Instant returns the moment the time denotes. A date and a floating time
 // are read in def (UTC when nil): an all-day event starts at local midnight.
+// A wall clock a daylight-saving change skips or repeats is resolved as RFC
+// 5545 says (see [ical.EventTime.Instant]).
 func (t EventTime) Instant(def *time.Location) (time.Time, error) {
-	if def == nil {
-		def = time.UTC
+	if t.Date == "" && !t.DateTime.IsZero() && !t.Floating {
+		return t.DateTime, nil
 	}
-	switch {
-	case t.Date != "":
-		d, err := time.ParseInLocation(DateLayout, t.Date, def)
-		if err != nil {
-			return time.Time{}, fmt.Errorf("%w: date %q", ErrInvalidTime, t.Date)
-		}
-		return d, nil
-	case t.DateTime.IsZero():
-		return time.Time{}, fmt.Errorf("%w: no date or time", ErrInvalidTime)
-	case t.Floating:
-		w := t.DateTime.UTC()
-		return time.Date(w.Year(), w.Month(), w.Day(), w.Hour(), w.Minute(), w.Second(), 0, t.Location(def)), nil
+	e, err := t.ICal(def)
+	if err != nil {
+		return time.Time{}, err
 	}
-	return t.DateTime, nil
+	return e.Instant(def), nil
 }
 
-// Local returns the instant in the time's own zone (def for floating times).
-func (t EventTime) Local(def *time.Location) (time.Time, error) {
-	i, err := t.Instant(def)
-	if err != nil {
-		return i, err
+// ICal converts the time to an [ical.EventTime]: a date, a floating time,
+// or an instant in its zone. An instant without a zone of its own takes def
+// (UTC when nil), the zone a series of it repeats in.
+func (t EventTime) ICal(def *time.Location) (ical.EventTime, error) {
+	switch {
+	case t.Date != "":
+		d, err := time.Parse(DateLayout, t.Date)
+		if err != nil {
+			return ical.EventTime{}, fmt.Errorf("%w: date %q", ErrInvalidTime, t.Date)
+		}
+		return ical.NewDate(d.Year(), d.Month(), d.Day()), nil
+	case t.DateTime.IsZero():
+		return ical.EventTime{}, fmt.Errorf("%w: no date or time", ErrInvalidTime)
+	case t.Floating:
+		w := t.DateTime.UTC()
+		return ical.NewFloating(w.Year(), w.Month(), w.Day(), w.Hour(), w.Minute(), w.Second()), nil
 	}
-	return i.In(t.Location(def)), nil
+	return ical.NewInstant(t.DateTime.In(t.Location(def))), nil
+}
+
+// FromICal converts an [ical.EventTime] to the model. tz is the zone name
+// recorded for an instant; empty takes the instant's own TZID.
+func FromICal(e ical.EventTime, tz string) EventTime {
+	switch e.Kind() {
+	case ical.KindDate:
+		return DateOf(e.Wall().Format(DateLayout))
+	case ical.KindFloating:
+		return EventTime{DateTime: e.Wall(), Floating: true}
+	case ical.KindInstant:
+		if tz == "" {
+			tz = e.TZID()
+		}
+		return EventTime{DateTime: e.Instant(nil), TimeZone: tz}
+	default:
+		return EventTime{}
+	}
 }
 
 // Equal reports whether both denote the same date, or the same instant in
@@ -210,93 +234,55 @@ var windowsZones = map[string]string{
 	"Central European Standard Time": "Europe/Warsaw",
 }
 
-// ErrNonexistentTime is returned for a local time that a daylight-saving
-// change skips, such as 03:30 on the night clocks go from 03:00 to 04:00.
-var ErrNonexistentTime = errors.New("calendar: the local time does not exist in that time zone")
-
-// ParseLocal reads "2006-01-02T15:04[:05]" as a wall-clock time in loc. A
-// time skipped by a daylight-saving change is refused with
-// [ErrNonexistentTime]; a time that occurs twice (when clocks go back) is
-// the first, earlier one.
-func ParseLocal(s string, loc *time.Location) (time.Time, error) {
-	var w time.Time
-	var err error
-	for _, layout := range []string{"2006-01-02T15:04:05", "2006-01-02T15:04", "2006-01-02 15:04:05", "2006-01-02 15:04"} {
-		if w, err = time.Parse(layout, s); err == nil {
-			break
-		}
-	}
-	if err != nil {
-		return time.Time{}, fmt.Errorf("%w: %q is not a local date-time", ErrInvalidTime, s)
-	}
-	return Wall(w.Year(), w.Month(), w.Day(), w.Hour(), w.Minute(), w.Second(), loc)
-}
-
-// Wall returns the wall-clock time in loc, refusing a time a daylight-saving
-// change skips and choosing the earlier of two that occur twice.
-func Wall(y int, mo time.Month, d, h, mi, s int, loc *time.Location) (time.Time, error) {
-	t := time.Date(y, mo, d, h, mi, s, 0, loc)
-	if t.Hour() != h || t.Minute() != mi || t.Day() != d {
-		return time.Time{}, fmt.Errorf("%w: %04d-%02d-%02d %02d:%02d in %s", ErrNonexistentTime, y, mo, d, h, mi, loc)
-	}
-	// An earlier instant an hour (or the zone's offset change) before may
-	// show the same wall clock: then the time is ambiguous; take the first.
-	for _, back := range []time.Duration{time.Hour, 30 * time.Minute, 2 * time.Hour} {
-		e := t.Add(-back)
-		if e.Hour() == h && e.Minute() == mi && e.Day() == d {
-			return e, nil
-		}
-	}
-	return t, nil
-}
-
 // RecurrenceKey is the canonical recurrence ID of an occurrence starting at
 // t: "20060102" for an all-day series, otherwise the UTC instant
 // "20060102T150405Z". Providers' recurrence IDs are converted to it, so
 // overrides find their occurrences.
 func RecurrenceKey(t time.Time, allDay bool) string {
 	if allDay {
-		return t.Format("20060102")
+		return ical.RecurrenceKey(ical.NewDate(t.Year(), t.Month(), t.Day()))
 	}
-	return t.UTC().Format("20060102T150405Z")
+	return ical.RecurrenceKey(ical.NewInstant(t.UTC()))
 }
 
-// RecurrenceKeyOf is RecurrenceKey for an EventTime.
+// RecurrenceKeyOf is RecurrenceKey for an EventTime; a floating time is read
+// in def.
 func RecurrenceKeyOf(t EventTime, def *time.Location) (string, error) {
-	if t.IsDate() {
-		d, err := time.Parse(DateLayout, t.Date)
-		if err != nil {
-			return "", fmt.Errorf("%w: date %q", ErrInvalidTime, t.Date)
-		}
-		return d.Format("20060102"), nil
-	}
-	i, err := t.Instant(def)
+	e, err := t.ICal(def)
 	if err != nil {
 		return "", err
 	}
-	return RecurrenceKey(i, false), nil
+	return recurrenceKey(e, def), nil
+}
+
+// recurrenceKey is Chronicle's key of an ical time: a date, or the UTC
+// instant (floating times read in def), never a floating key.
+func recurrenceKey(e ical.EventTime, def *time.Location) string {
+	if e.IsDate() {
+		return ical.RecurrenceKey(e)
+	}
+	return ical.RecurrenceKey(ical.NewInstant(e.Instant(def).UTC()))
 }
 
 // ParseRecurrenceKey reads a canonical recurrence ID, as an all-day date or
-// an instant. It also accepts RFC 3339 instants and YYYY-MM-DD dates, the
+// a UTC instant. It also accepts RFC 3339 instants and YYYY-MM-DD dates, the
 // forms people and agents write.
-func ParseRecurrenceKey(k string) (t time.Time, allDay bool, err error) {
+func ParseRecurrenceKey(k string) (ical.EventTime, error) {
 	switch {
-	case len(k) == 8:
-		t, err = time.Parse("20060102", k)
-		return t, true, err
 	case len(k) == len(DateLayout):
-		t, err = time.Parse(DateLayout, k)
-		return t, true, err
-	case strings.HasSuffix(k, "Z") && len(k) == 16:
-		t, err = time.Parse("20060102T150405Z", k)
-		return t, false, err
+		if d, err := time.Parse(DateLayout, k); err == nil {
+			return ical.NewDate(d.Year(), d.Month(), d.Day()), nil
+		}
+	case len(k) == 8 || len(k) == 16 && strings.HasSuffix(k, "Z"):
+		if e, err := ical.ParseRecurrenceKey(k); err == nil {
+			return e, nil
+		}
+	default:
+		if t, err := time.Parse(time.RFC3339, k); err == nil {
+			return ical.NewInstant(t.UTC()), nil
+		}
 	}
-	t, err = time.Parse(time.RFC3339, k)
-	if err != nil {
-		return t, false, fmt.Errorf("%w: recurrence ID %q", ErrInvalidTime, k)
-	}
-	return t.UTC(), false, nil
+	return ical.EventTime{}, fmt.Errorf("%w: recurrence ID %q", ErrInvalidTime, k)
 }
 
 // NormalizeRecurrenceKey converts any accepted form to the canonical one.
@@ -304,9 +290,9 @@ func NormalizeRecurrenceKey(k string) (string, error) {
 	if k == "" {
 		return "", nil
 	}
-	t, allDay, err := ParseRecurrenceKey(k)
+	e, err := ParseRecurrenceKey(k)
 	if err != nil {
 		return "", err
 	}
-	return RecurrenceKey(t, allDay), nil
+	return ical.RecurrenceKey(e), nil
 }

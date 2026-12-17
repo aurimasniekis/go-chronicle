@@ -361,11 +361,24 @@ func seriesEnd(ev *calendar.Event, start time.Time, loc *time.Location) time.Tim
 			return farFuture
 		}
 	}
-	occ, err := calendar.Expand(ev, nil, start, farFuture, loc)
-	if err != nil || len(occ) == 0 {
-		return farFuture
+	// Expansion works through every instance from the start up to the end
+	// of the window, so grow the window: a long series (more than
+	// calendar.MaxOccurrences) stops early, as having no end.
+	for span := time.Hour; ; span *= 2 {
+		to := start.Add(span)
+		if span > farFuture.Sub(start)/2 {
+			to = farFuture
+		}
+		occ, err := calendar.Expand(ev, nil, start, to, loc)
+		switch {
+		case err != nil:
+			return farFuture
+		case to.Equal(farFuture) && len(occ) == 0:
+			return farFuture
+		case to.Equal(farFuture):
+			return occ[len(occ)-1].EndAt
+		}
 	}
-	return occ[len(occ)-1].EndAt
 }
 
 // materialize rewrites the occurrences of one UID in a calendar.

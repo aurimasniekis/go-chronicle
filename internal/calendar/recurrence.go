@@ -3,26 +3,21 @@ package calendar
 import (
 	"errors"
 	"fmt"
-	"sort"
-	"strconv"
+	"slices"
 	"strings"
 	"time"
 
-	"github.com/teambition/rrule-go"
+	"github.com/aurimasniekis/go-x/ical"
 )
 
-// Limits of recurrence expansion: a hostile or broken rule (FREQ=SECONDLY
-// since 1970) must not hold the server.
-const (
-	// MaxIterations bounds the rule steps taken to reach and walk a window.
-	MaxIterations = 200_000
-	// MaxOccurrences bounds the occurrences returned for one series.
-	MaxOccurrences = 5_000
-)
+// MaxOccurrences bounds the occurrences returned for one series in a window.
+// The work of reaching the window is bounded by [ical.MaxIterations].
+const MaxOccurrences = 5_000
 
-// ErrExpansionLimit is returned (with the occurrences found so far) when a
-// series has more occurrences in the window than [MaxOccurrences], or its
-// rule needs more than [MaxIterations] steps.
+// ErrExpansionLimit is returned when a series has more occurrences in the
+// window than [MaxOccurrences] (with the first ones), or its rule needs more
+// steps than [ical.MaxIterations] to reach the window (with none; the error
+// then also wraps [ical.ErrTooManyInstances]).
 var ErrExpansionLimit = errors.New("calendar: recurrence expansion limit reached")
 
 // Occurrence is one instance of an event within a window.
@@ -53,7 +48,8 @@ func (o Occurrence) Status() string {
 // RecurrenceID set): they replace their occurrence (cancelled ones remove
 // it), and an override moved into the window appears even when its original
 // start is outside it. loc is the calendar's zone, for dates and floating
-// times.
+// times, and for timed series without a zone of their own. The recurrence
+// itself is expanded by [ical.Expand].
 func Expand(ev *Event, overrides []*Event, from, to time.Time, loc *time.Location) ([]Occurrence, error) {
 	if loc == nil {
 		loc = time.UTC
@@ -68,127 +64,182 @@ func Expand(ev *Event, overrides []*Event, from, to time.Time, loc *time.Locatio
 		}
 		return nil, nil
 	}
-
-	byKey := map[string]*Event{}
-	for _, ov := range overrides {
-		if k, err := NormalizeRecurrenceKey(ov.RecurrenceID); err == nil {
-			byKey[k] = ov
-		}
-	}
-	allDay := ev.AllDay()
-	start, err := ev.Start.Local(loc)
+	master, rules, err := icalEvent(ev, loc)
 	if err != nil {
 		return nil, err
 	}
-	days := 0
-	var dur time.Duration
-	if allDay {
-		s, _ := time.Parse(DateLayout, ev.Start.Date)
-		e, err := time.Parse(DateLayout, ev.End.Date)
-		if err != nil || !e.After(s) {
-			days = 1
-		} else {
-			days = int(e.Sub(s).Hours()/24 + 0.5)
+
+	ovs := make([]ical.Override, 0, len(overrides))
+	src := make([]*Event, 0, len(overrides))
+	for _, ov := range overrides {
+		rid, err := ParseRecurrenceKey(ov.RecurrenceID)
+		if err != nil {
+			continue
 		}
-		// Rules of all-day series run on dates; UTC has no DST to skew them.
-		start = time.Date(start.Year(), start.Month(), start.Day(), 0, 0, 0, 0, time.UTC)
-	} else {
-		end, err := ev.End.Instant(loc)
+		o := ical.Override{RecurrenceID: rid, Canceled: ov.Status == StatusCancelled}
+		o.Start, _ = ov.Start.ICal(loc)
+		o.End, _ = ov.End.ICal(loc)
+		ovs = append(ovs, o)
+		src = append(src, ov)
+	}
+	source := make(map[*ical.Override]*Event, len(ovs))
+	for i := range ovs {
+		source[&ovs[i]] = src[i]
+	}
+
+	// RFC 5545 allows one RRULE; several are expanded one by one and merged.
+	var out []Occurrence
+	seen := map[string]bool{}
+	for _, rule := range rules {
+		master.RRule = rule
+		occ, err := ical.Expand(master, ovs, from, to, loc)
+		if errors.Is(err, ical.ErrTooManyInstances) {
+			return nil, fmt.Errorf("%w: %w", ErrExpansionLimit, err)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("calendar: %w", err)
+		}
+		for _, o := range occ {
+			key := recurrenceKey(o.RecurrenceID, loc)
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			out = append(out, occurrence(ev, o, source[o.Override], key, loc))
+		}
+	}
+	slices.SortStableFunc(out, func(a, b Occurrence) int { return a.StartAt.Compare(b.StartAt) })
+	if len(out) > MaxOccurrences {
+		return out[:MaxOccurrences], ErrExpansionLimit
+	}
+	return out, nil
+}
+
+// occurrence converts an expanded instance; ov is the override it shows.
+func occurrence(ev *Event, o ical.Occurrence, ov *Event, key string, loc *time.Location) Occurrence {
+	out := Occurrence{
+		RecurrenceID: key,
+		Start:        FromICal(o.Start, ""),
+		End:          FromICal(o.End, ""),
+		StartAt:      o.Start.Instant(loc),
+		EndAt:        o.End.Instant(loc),
+		Event:        ev,
+	}
+	// Instances are in the master's zone: record it as the master does.
+	if o.Start.Kind() == ical.KindInstant {
+		out.Start.TimeZone = ev.Start.TimeZone
+	}
+	if o.End.Kind() == ical.KindInstant {
+		out.End.TimeZone = ev.End.TimeZone
+	}
+	if ov != nil {
+		out.Override, out.Event = ov, ov
+		if !o.Override.Start.IsZero() {
+			out.Start = ov.Start
+		}
+		if !o.Override.End.IsZero() {
+			out.End = ov.End
+		}
+	}
+	out.AllDay = out.Start.IsDate()
+	return out
+}
+
+// icalEvent converts a series master, with its RRULE values apart (none
+// gives one empty rule).
+func icalEvent(ev *Event, loc *time.Location) (ical.Event, []string, error) {
+	start, err := ev.Start.ICal(loc)
+	if err != nil {
+		return ical.Event{}, nil, err
+	}
+	end, _ := ev.End.ICal(loc) // none: the length is the rule's default
+	master := ical.Event{Start: start, End: end}
+	var rules []string
+	for _, line := range ev.Recurrence {
+		name, params, values, err := recurrenceLine(line)
+		if err != nil {
+			return ical.Event{}, nil, err
+		}
+		switch name {
+		case "RRULE":
+			rules = append(rules, lenientRule(values))
+		case "RDATE", "EXDATE":
+			times, err := lineTimes(params, values, start.Location())
+			if err != nil {
+				return ical.Event{}, nil, fmt.Errorf("calendar: %s %q: %w", name, values, err)
+			}
+			if name == "RDATE" {
+				master.RDates = append(master.RDates, times...)
+			} else {
+				master.ExDates = append(master.ExDates, times...)
+			}
+		}
+	}
+	if len(rules) == 0 {
+		rules = []string{""}
+	}
+	return master, rules, nil
+}
+
+// lenientRule drops COUNT from a rule that also has UNTIL. RFC 5545 forbids
+// both, and ical refuses such a rule, but some producers write them, mostly
+// with UNTIL computed from COUNT: keeping UNTIL keeps the series rather than
+// losing every occurrence of it.
+func lenientRule(rule string) string {
+	parts := strings.Split(rule, ";")
+	var until, count bool
+	for _, p := range parts {
+		k, _, _ := strings.Cut(strings.ToUpper(strings.TrimSpace(p)), "=")
+		until = until || k == "UNTIL"
+		count = count || k == "COUNT"
+	}
+	if !until || !count {
+		return rule
+	}
+	return strings.Join(slices.DeleteFunc(parts, func(p string) bool {
+		k, _, _ := strings.Cut(strings.ToUpper(strings.TrimSpace(p)), "=")
+		return k == "COUNT"
+	}), ";")
+}
+
+// recurrenceLine splits an RRULE, RDATE or EXDATE line into its upper-case
+// name, its parameters and its value.
+func recurrenceLine(line string) (name string, params []string, value string, err error) {
+	head, value, ok := strings.Cut(strings.TrimSpace(line), ":")
+	if !ok {
+		return "", nil, "", fmt.Errorf("calendar: recurrence line %q has no value", line)
+	}
+	parts := strings.Split(head, ";")
+	return strings.ToUpper(parts[0]), parts[1:], value, nil
+}
+
+// lineTimes reads the values of an RDATE or EXDATE line. A value without a
+// TZID is in zone, the zone of the series (floating when nil). Periods are
+// skipped: they are rare and their start alone would be wrong.
+func lineTimes(params []string, values string, zone *time.Location) ([]ical.EventTime, error) {
+	loc := zone
+	for _, p := range params {
+		k, v, _ := strings.Cut(p, "=")
+		switch strings.ToUpper(k) {
+		case "VALUE":
+			if strings.EqualFold(v, "PERIOD") {
+				return nil, nil
+			}
+		case "TZID":
+			if l, err := LoadLocation(strings.Trim(v, `"`)); err == nil {
+				loc = l
+			}
+		}
+	}
+	var out []ical.EventTime
+	for v := range strings.SplitSeq(values, ",") {
+		e, err := ical.ParseEventTimeIn(strings.TrimSpace(v), loc)
 		if err != nil {
 			return nil, err
 		}
-		dur = end.Sub(start)
-		if dur < 0 {
-			dur = 0
-		}
+		out = append(out, e)
 	}
-
-	set, err := ruleSet(ev.Recurrence, start)
-	if err != nil {
-		return nil, err
-	}
-
-	// The window in the rule's frame: an all-day occurrence may overlap the
-	// window through its zone offset, so widen by a day each side and filter
-	// exactly afterwards.
-	var out []Occurrence
-	seen := map[string]bool{}
-	next := set.Iterator()
-	var limitErr error
-	maxDur := dur + 48*time.Hour + time.Duration(days)*24*time.Hour
-	for i := 0; ; i++ {
-		if i >= MaxIterations {
-			limitErr = ErrExpansionLimit
-			break
-		}
-		t, ok := next()
-		if !ok {
-			break
-		}
-		if !t.Before(to.Add(48 * time.Hour)) {
-			break
-		}
-		if t.Add(maxDur).Before(from) {
-			continue
-		}
-		key := RecurrenceKey(t, allDay)
-		seen[key] = true
-		o := Occurrence{RecurrenceID: key, AllDay: allDay, Event: ev}
-		if allDay {
-			d := t.Format(DateLayout)
-			e := t.AddDate(0, 0, days).Format(DateLayout)
-			o.Start, o.End = DateOf(d), DateOf(e)
-			o.StartAt, _ = o.Start.Instant(loc)
-			o.EndAt, _ = o.End.Instant(loc)
-		} else {
-			o.StartAt, o.EndAt = t, t.Add(dur)
-			o.Start = EventTime{DateTime: t, TimeZone: ev.Start.TimeZone, Floating: ev.Start.Floating}
-			o.End = EventTime{DateTime: t.Add(dur), TimeZone: ev.End.TimeZone, Floating: ev.End.Floating}
-			if ev.Start.Floating {
-				o.Start.DateTime = floatingWall(t)
-				o.End.DateTime = floatingWall(t.Add(dur))
-			}
-		}
-		if ov, ok := byKey[key]; ok {
-			if ov.Status == StatusCancelled {
-				continue
-			}
-			oo, err := single(ov, loc)
-			if err != nil {
-				continue
-			}
-			oo.RecurrenceID, oo.Override = key, ov
-			o = oo
-		}
-		if overlaps(o, from, to) {
-			out = append(out, o)
-			if len(out) >= MaxOccurrences {
-				limitErr = ErrExpansionLimit
-				break
-			}
-		}
-	}
-	// Overrides moved into the window from an original start outside it, and
-	// overrides of RDATE-like instances the rule did not produce.
-	for key, ov := range byKey {
-		if seen[key] || ov.Status == StatusCancelled {
-			continue
-		}
-		oo, err := single(ov, loc)
-		if err != nil {
-			continue
-		}
-		oo.RecurrenceID, oo.Override = key, ov
-		if overlaps(oo, from, to) {
-			out = append(out, oo)
-		}
-	}
-	sort.SliceStable(out, func(i, j int) bool { return out[i].StartAt.Before(out[j].StartAt) })
-	return out, limitErr
-}
-
-func floatingWall(t time.Time) time.Time {
-	return time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), t.Second(), 0, time.UTC)
+	return out, nil
 }
 
 func single(ev *Event, loc *time.Location) (Occurrence, error) {
@@ -222,197 +273,104 @@ func overlaps(o Occurrence, from, to time.Time) bool {
 	return o.StartAt.Before(to) && o.EndAt.After(from)
 }
 
-// ruleSet builds the rule set of the recurrence lines with dtstart.
-func ruleSet(lines []string, dtstart time.Time) (*rrule.Set, error) {
-	set := &rrule.Set{}
-	set.DTStart(dtstart)
-	loc := dtstart.Location()
-	hasRule := false
-	for _, line := range lines {
-		line = strings.TrimSpace(line)
-		name, value, ok := strings.Cut(line, ":")
-		if !ok {
-			return nil, fmt.Errorf("calendar: recurrence line %q has no value", line)
-		}
-		params := ""
-		if i := strings.IndexByte(name, ';'); i >= 0 {
-			name, params = name[:i], name[i+1:]
-		}
-		switch strings.ToUpper(name) {
-		case "RRULE":
-			opt, err := rrule.StrToROptionInLocation(value, loc)
-			if err != nil {
-				return nil, fmt.Errorf("calendar: rule %q: %w", value, err)
-			}
-			opt.Dtstart = dtstart
-			r, err := rrule.NewRRule(*opt)
-			if err != nil {
-				return nil, fmt.Errorf("calendar: rule %q: %w", value, err)
-			}
-			set.RRule(r)
-			hasRule = true
-		case "RDATE", "EXDATE":
-			if strings.Contains(strings.ToUpper(params), "VALUE=PERIOD") {
-				continue // periods are rare; their start would be enough but skip safely
-			}
-			raw := value
-			if params != "" {
-				raw = cleanParams(params) + ":" + value
-			}
-			ts, err := rrule.StrToDatesInLoc(raw, loc)
-			if err != nil {
-				return nil, fmt.Errorf("calendar: %s %q: %w", name, value, err)
-			}
-			for _, t := range ts {
-				if loc == time.UTC && len(strings.TrimSpace(value)) == 8 {
-					t = time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.UTC)
-				}
-				if strings.EqualFold(name, "RDATE") {
-					set.RDate(t)
-					hasRule = true
-				} else {
-					set.ExDate(t)
-				}
-			}
-		}
-	}
-	if !hasRule {
-		// A master with only EXDATEs still has its first occurrence.
-		set.RDate(dtstart)
-	}
-	return set, nil
-}
-
-// cleanParams keeps the parameters rrule-go understands.
-func cleanParams(params string) string {
-	var keep []string
-	for p := range strings.SplitSeq(params, ";") {
-		up := strings.ToUpper(p)
-		if strings.HasPrefix(up, "TZID=") || up == "VALUE=DATE" || up == "VALUE=DATE-TIME" {
-			if strings.HasPrefix(up, "TZID=") {
-				// Map Windows zone names to IANA ones, as LoadLocation does.
-				tz := strings.Trim(p[5:], `"`)
-				if loc, err := LoadLocation(tz); err == nil {
-					p = "TZID=" + loc.String()
-				}
-			}
-			keep = append(keep, p)
-		}
-	}
-	return strings.Join(keep, ";")
-}
-
-// RuleWithUntil returns the recurrence lines with every RRULE ending before
-// the occurrence at cut (exclusive): how "this and future" splits a series.
-// COUNT is replaced by UNTIL.
-func RuleWithUntil(lines []string, cut time.Time, allDay bool) []string {
-	until := cut.Add(-time.Second).UTC().Format("20060102T150405Z")
-	if allDay {
-		until = cut.AddDate(0, 0, -1).Format("20060102")
-	}
-	out := make([]string, 0, len(lines))
-	for _, line := range lines {
-		name, value, ok := strings.Cut(line, ":")
-		if !ok || !strings.EqualFold(strings.SplitN(name, ";", 2)[0], "RRULE") {
-			out = append(out, line)
-			continue
-		}
-		var parts []string
-		for p := range strings.SplitSeq(value, ";") {
-			up := strings.ToUpper(p)
-			if strings.HasPrefix(up, "UNTIL=") || strings.HasPrefix(up, "COUNT=") {
-				continue
-			}
-			parts = append(parts, p)
-		}
-		parts = append(parts, "UNTIL="+until)
-		out = append(out, name+":"+strings.Join(parts, ";"))
-	}
-	return out
-}
-
-// SplitRecurrence divides the recurrence of a series at the occurrence
-// starting at cut, for a "this and future" change: head ends the series
-// before cut, tail continues it from cut. A COUNT rule's tail keeps only the
-// occurrences that were left; exception dates go to the part they fall in.
-func SplitRecurrence(ev *Event, cut time.Time, loc *time.Location) (head, tail []string, err error) {
+// SplitRecurrence divides the recurrence of a series at the occurrence with
+// the recurrence ID key, for a "this and future" change: head ends the
+// series before it, tail continues it from it ([ical.SplitRecurrence]). A
+// COUNT rule's tail keeps only the occurrences that were left; RDATE and
+// EXDATE values go to the part they fall in, other lines stay with the head.
+// The occurrence must not be the first of the series
+// ([ical.ErrSplitAtStart]): that change is to the entire series.
+func SplitRecurrence(ev *Event, key string, loc *time.Location) (head, tail []string, err error) {
 	if loc == nil {
 		loc = time.UTC
 	}
-	allDay := ev.AllDay()
-	head = RuleWithUntil(ev.Recurrence, cut, allDay)
-	start, err := ev.Start.Instant(loc)
+	at, err := ParseRecurrenceKey(key)
 	if err != nil {
 		return nil, nil, err
 	}
-	if allDay {
-		d, _ := time.Parse(DateLayout, ev.Start.Date)
-		start = d
-	} else {
-		start = start.In(ev.Start.Location(loc))
+	master, rules, err := icalEvent(ev, loc)
+	if err != nil {
+		return nil, nil, err
 	}
-	for _, line := range ev.Recurrence {
-		name, value, ok := strings.Cut(line, ":")
-		if !ok {
-			continue
+	if len(rules) > 1 {
+		return nil, nil, errors.New("calendar: a series with more than one RRULE cannot be split")
+	}
+	master.RRule = rules[0]
+	if master.Start.IsFloating() && !at.IsDate() {
+		// Keys are instants; the series runs on floating wall clocks.
+		w := at.Instant(nil).In(loc)
+		at = ical.NewFloating(w.Year(), w.Month(), w.Day(), w.Hour(), w.Minute(), w.Second())
+	}
+	h, t, err := ical.SplitRecurrence(master, at, loc)
+	if err != nil {
+		return nil, nil, fmt.Errorf("calendar: %w", err)
+	}
+
+	keys := func(times []ical.EventTime) map[string]bool {
+		m := make(map[string]bool, len(times))
+		for _, x := range times {
+			m[ical.RecurrenceKey(x)] = true
 		}
-		switch strings.ToUpper(strings.SplitN(name, ";", 2)[0]) {
+		return m
+	}
+	side := map[string][2]map[string]bool{
+		"RDATE":  {keys(h.RDates), keys(t.RDates)},
+		"EXDATE": {keys(h.ExDates), keys(t.ExDates)},
+	}
+	had := map[string]bool{}
+	for _, line := range ev.Recurrence {
+		name, params, value, _ := recurrenceLine(line)
+		prefix, _, _ := strings.Cut(strings.TrimSpace(line), ":")
+		switch name {
 		case "RRULE":
-			var parts []string
-			count := -1
-			for p := range strings.SplitSeq(value, ";") {
-				up := strings.ToUpper(p)
-				if c, ok := strings.CutPrefix(up, "COUNT="); ok {
-					count, _ = strconv.Atoi(c)
-					continue
-				}
-				parts = append(parts, p)
+			head = append(head, prefix+":"+h.RRule)
+			if t.RRule != "" {
+				tail = append(tail, prefix+":"+t.RRule)
 			}
-			if count >= 0 {
-				opt, err := rrule.StrToROptionInLocation(value, start.Location())
-				if err != nil {
-					return nil, nil, fmt.Errorf("calendar: rule %q: %w", value, err)
-				}
-				opt.Dtstart = start
-				r, err := rrule.NewRRule(*opt)
-				if err != nil {
-					return nil, nil, fmt.Errorf("calendar: rule %q: %w", value, err)
-				}
-				before := len(r.Between(start, cut, true))
-				if ts := r.Between(cut, cut, true); len(ts) > 0 {
-					before-- // the cut itself belongs to the tail
-				}
-				left := count - before
-				if left <= 0 {
-					continue
-				}
-				parts = append(parts, "COUNT="+strconv.Itoa(left))
-			}
-			tail = append(tail, name+":"+strings.Join(parts, ";"))
-		case "EXDATE", "RDATE":
-			params := ""
-			if i := strings.IndexByte(name, ';'); i >= 0 {
-				params = name[i+1:]
-			}
-			raw := value
-			if params != "" {
-				raw = cleanParams(params) + ":" + value
-			}
-			ts, err := rrule.StrToDatesInLoc(raw, start.Location())
-			if err != nil {
+		case "RDATE", "EXDATE":
+			times, _ := lineTimes(params, value, master.Start.Location())
+			if times == nil {
+				head = append(head, line) // a period: kept as it was
 				continue
 			}
-			var keep []string
-			vals := strings.Split(value, ",")
-			for i, t := range ts {
-				if i < len(vals) && !t.Before(cut) {
-					keep = append(keep, vals[i])
+			var hv, tv []string
+			for i, v := range strings.Split(value, ",") {
+				k := ical.RecurrenceKey(times[i])
+				had[k] = had[k] || name == "RDATE"
+				if side[name][0][k] {
+					hv = append(hv, v)
+				}
+				if side[name][1][k] {
+					tv = append(tv, v)
 				}
 			}
-			if len(keep) > 0 {
-				tail = append(tail, name+":"+strings.Join(keep, ","))
+			if len(hv) > 0 {
+				head = append(head, prefix+":"+strings.Join(hv, ","))
 			}
+			if len(tv) > 0 {
+				tail = append(tail, prefix+":"+strings.Join(tv, ","))
+			}
+		default:
+			head = append(head, line)
+		}
+	}
+	// Instances the tail carries as RDATEs because its rule starts later
+	// (the split was at an RDATE, or at a time a DST change skips).
+	for _, r := range t.RDates {
+		if !had[ical.RecurrenceKey(r)] {
+			tail = append(tail, timeLine("RDATE", r))
 		}
 	}
 	return head, tail, nil
+}
+
+// timeLine formats an RDATE or EXDATE line with one value.
+func timeLine(name string, e ical.EventTime) string {
+	switch {
+	case e.IsDate():
+		return name + ";VALUE=DATE:" + e.Value()
+	case e.TZID() != "":
+		return name + ";TZID=" + e.TZID() + ":" + e.Value()
+	}
+	return name + ":" + e.Value()
 }

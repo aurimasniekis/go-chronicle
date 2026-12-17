@@ -24,6 +24,7 @@ import (
 	"strings"
 	"time"
 
+	xical "github.com/aurimasniekis/go-x/ical"
 	"github.com/emersion/go-ical"
 	"github.com/emersion/go-webdav"
 	"github.com/emersion/go-webdav/caldav"
@@ -625,15 +626,16 @@ func (c *Client) splitSeries(ctx context.Context, m provider.Mutation, w *timeWr
 	if master == nil {
 		return provider.Result{}, provider.Errorf(provider.KindNotFound, "the series is not in the object")
 	}
-	cut, _, err := calendar.ParseRecurrenceKey(m.RecurrenceID)
+	at, err := calendar.ParseRecurrenceKey(m.RecurrenceID)
 	if err != nil {
 		return provider.Result{}, provider.Errorf(provider.KindInvalid, "%v", err)
 	}
+	cut := at.Instant(w.def)
 	ev, err := normalize(master, c.cfg.Email, w.def)
 	if err != nil {
 		return provider.Result{}, provider.Errorf(provider.KindInvalid, "%v", err)
 	}
-	head, tail, err := calendar.SplitRecurrence(&ev, cut, w.def)
+	head, tail, err := calendar.SplitRecurrence(&ev, m.RecurrenceID, w.def)
 	if err != nil {
 		return provider.Result{}, provider.Errorf(provider.KindInvalid, "%v", err)
 	}
@@ -722,7 +724,7 @@ func bumpSequence(c *ical.Component, now time.Time) {
 	if s := text(c, ical.PropSequence); s != "" {
 		fmt.Sscanf(s, "%d", &seq)
 	}
-	setRaw(c, ical.PropSequence, fmt.Sprint(seq+1))
+	xical.SetText(c.Props, ical.PropSequence, fmt.Sprint(seq+1))
 	c.Props.SetDateTime(ical.PropDateTimeStamp, now.UTC())
 	c.Props.SetDateTime(ical.PropLastModified, now.UTC())
 }

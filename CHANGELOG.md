@@ -6,6 +6,8 @@ generated from Conventional Commits by the release workflow.
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-17
+
 ### Added
 
 - `chronicle version` reports the commit and date as well as the version, for binaries from `make build`, the
@@ -31,3 +33,6 @@ generated from Conventional Commits by the release workflow.
 - Container image: `/data` exists in the image and is owned by the non-root user, so a fresh named volume lets the
   server start (it failed with `permission denied` on `/data/chronicle.db`). CI now smoke-tests the image with a fresh
   volume, a read-only root filesystem and dropped capabilities, and checks `/readyz`.
+
+[Unreleased]: https://github.com/aurimasniekis/go-chronicle/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/aurimasniekis/go-chronicle/releases/tag/v0.1.0

@@ -1,8 +1,8 @@
 # Implementation status
 
 What exists in the code today and what remains, by area. "Done" means
-implemented and, where noted, tested; it does not mean released (there is no
-tagged release yet). Known defects are listed at the end.
+implemented and, where noted, tested; it does not by itself mean released. The first tagged release is 0.1.0
+(see `CHANGELOG.md`). Known defects are listed at the end.
 
 ## Summary
 
@@ -144,9 +144,10 @@ tagged release yet). Known defects are listed at the end.
 
 ### Operations
 
-- No tagged release yet. The release workflow builds archives and pushes
-  images to GHCR and Docker Hub from a `v*` tag; GoReleaser sets version,
-  commit and date, `make build` and the Dockerfile only the version.
+- Released as 0.1.0, the first tag. The release workflow builds archives and pushes images to GHCR and Docker Hub
+  from a `v*` tag, as `docker.io/aurimasniekis/chronicle` and `ghcr.io/aurimasniekis/chronicle`, tagged with the full
+  version and the minor line (`0.1.0`, `0.1`). GoReleaser and the image build stamp version, commit and date
+  (`VERSION`, `COMMIT`, `DATE`); `make build` and `make image` do the same.
 - No backup command; back up the data directory (database, snapshots) and
   the master key.
 

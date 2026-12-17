@@ -18,3 +18,9 @@ generated from Conventional Commits by the release workflow.
 - Web interface (React), administration API with RBAC, audit log, retention, metrics and health checks.
 - Terraform support through TerraLink (`tl_chronicle_*` resources and data sources).
 - Documentation site (VitePress).
+
+### Fixed
+
+- Container image: `/data` exists in the image and is owned by the non-root user, so a fresh named volume lets the
+  server start (it failed with `permission denied` on `/data/chronicle.db`). CI now smoke-tests the image with a fresh
+  volume, a read-only root filesystem and dropped capabilities, and checks `/readyz`.

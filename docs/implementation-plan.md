@@ -137,9 +137,8 @@ implemented and, where noted, tested; it does not by itself mean released. The f
 
 ### Authentication
 
-- The web interface lists single sign-on at sign-in but cannot link or
-  unlink identities yet; the API for it exists (`/api/v1/auth/sso/<id>/link`,
-  `/api/v1/auth/identities`).
+- Settings → Authentication links and unlinks single sign-on identities; the API is `/api/v1/auth/sso/<id>/link` and
+  `/api/v1/auth/identities`.
 - Password sign-in cannot be turned off.
 
 ### Operations
@@ -148,8 +147,8 @@ implemented and, where noted, tested; it does not by itself mean released. The f
   from a `v*` tag, as `docker.io/aurimasniekis/chronicle` and `ghcr.io/aurimasniekis/chronicle`, tagged with the full
   version and the minor line (`0.1.0`, `0.1`). GoReleaser and the image build stamp version, commit and date
   (`VERSION`, `COMMIT`, `DATE`); `make build` and `make image` do the same.
-- No backup command; back up the data directory (database, snapshots) and
-  the master key.
+- `chronicle backup` writes a consistent copy of the database while the server runs and prunes old copies. The copy
+  does not contain the master key, which is backed up separately ([backup](backup.md)).
 
 ## Known defects
 

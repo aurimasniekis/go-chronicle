@@ -33,7 +33,8 @@ and the public address the server is reached at:
 
 ```sh
 head -c 32 /dev/urandom | base64 > master.key     # once; keep it safe
-chmod 644 master.key                              # the container reads it as uid 65532
+sudo chown 65532:65532 master.key                 # the container runs as uid 65532
+sudo chmod 0400 master.key                        # only its owner can read it
 
 docker run -d --name chronicle \
   -p 127.0.0.1:8090:8090 \
@@ -46,9 +47,28 @@ docker run -d --name chronicle \
 ```
 
 The `chronicle-data` volume is created on first use and is owned by the non-root user, so the server can write its
-database there. The container runs as uid 65532 and must be able to read the key: `chmod 644` does that on a
-single-user machine. On a shared one, give the file to that uid instead (`chown 65532 master.key && chmod 400
-master.key`, which needs root). Keep the key out of version control and out of the data volume.
+database there. The container's uid 65532 must read the key, and no other user on the host needs to. Keep the key out
+of version control and out of the data volume.
+
+Other ways to give the key to the container, depending on where it runs:
+
+- **Rootless Docker.** Container uid 65532 is a subordinate uid on the host, so chown the key to that uid instead. The
+  range for your user starts at the first number in its `/etc/subuid` line, and container uid N is host uid
+  `start + N - 1`, which makes 65532 `start + 65531`:
+
+  ```sh
+  start=$(awk -F: -v u="$(id -un)" '$1 == u { print $2; exit }' /etc/subuid)
+  sudo chown "$((start + 65531))" master.key
+  sudo chmod 0400 master.key
+  ```
+
+- **Compose, Swarm or Kubernetes.** Mount the key as a secret whose file the platform makes readable by uid 65532 only,
+  with the owner, group and mode set in the secret's definition (for example Swarm's secret `uid`, `gid` and `mode`
+  options, or a Kubernetes secret volume with `defaultMode` and `fsGroup`).
+- **A secret store.** Have it write the key to a file the container can read, with the same ownership. Avoid
+  `CHRONICLE_SECRETS_MASTER_KEY` in the environment for real use: `docker inspect` shows it.
+- **Quick local trial only.** `chmod 644 master.key` lets every user on the machine read the key. Use it only to try
+  Chronicle on a machine you alone use, never with real calendars.
 
 `chronicle healthcheck` reads only the `CHRONICLE_HTTP_LISTEN` variable (an
 unspecified host becomes `127.0.0.1`; without the variable it asks

@@ -77,7 +77,7 @@ e2e: web build
 
 # The server behind Vite's dev server, which reloads web changes at once.
 # Sign-in works only at the address opened, so name it for other machines:
-# make dev DEV_HOST=10.68.128.101 DEV_PORT=9595
+# make dev DEV_HOST=192.0.2.10 DEV_PORT=9595
 DEV_HOST ?= 127.0.0.1
 DEV_PORT ?= 5173
 dev: web/node_modules

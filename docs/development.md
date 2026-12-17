@@ -67,7 +67,7 @@ once. The backend uses:
 | `CHRONICLE_LOG_FORMAT` | `text` |
 
 Sign-in works only at the origin the server believes in. To use another
-address: `make dev DEV_HOST=10.0.0.5 DEV_PORT=9595`.
+address: `make dev DEV_HOST=192.0.2.10 DEV_PORT=9595`.
 
 `scripts/dev-seed.py` creates calendars and events in Radicale with CalDAV
 (`MKCALENDAR`, `PUT`; time zone Europe/Vilnius), allows `127.0.0.1/32` and

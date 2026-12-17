@@ -209,9 +209,9 @@ By design or not yet done (see [the implementation plan](docs/implementation-pla
 - Moves between calendars are a create and a delete; recurring events cannot be moved between calendars.
 - CalDAV scheduling (iTIP/iMIP) is not implemented: attendee changes do not send invitations on CalDAV.
 - Rate limits are in memory and reset at restart.
-- No backup command: back up the data directory and the master key ([backup](docs/backup.md)).
-- No tagged release yet; release archives and images (`ghcr.io/aurimasniekis/chronicle`,
-  `docker.io/aurimasniekis/chronicle`) are built from version tags.
+- Back up with `chronicle backup`, which runs while the server does. Keep the master key separately: the copy does not contain it ([backup](docs/backup.md)).
+- Version 0.1.0 is the first tagged release. Its archives and images (`ghcr.io/aurimasniekis/chronicle`,
+  `docker.io/aurimasniekis/chronicle`, tags `0.1.0` and `0.1`) are built from version tags; see `CHANGELOG.md`.
 
 <!-- #endregion known-limits -->
 

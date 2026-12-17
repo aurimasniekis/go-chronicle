@@ -4,13 +4,18 @@ Chronicle is one static binary with the web interface embedded, and keeps all
 of its state in one data directory. This document covers running it for real
 use; to try it out first, see the [quick start](../README.md#quick-start).
 
-There is no tagged release yet, so there are no published binaries or images:
-build them from the repository.
+Version 0.1.0 is the first tagged release: its archives are on the
+[releases page](https://github.com/aurimasniekis/go-chronicle/releases), and its images are below. To build from the
+repository instead, see [From source](#from-source).
 
 ## Container image
 
+The image is published for `linux/amd64` and `linux/arm64` as `docker.io/aurimasniekis/chronicle` and
+`ghcr.io/aurimasniekis/chronicle`, tagged with the full version and the minor line (`0.1.0` and `0.1` for the first
+release). Pin the full version in production.
+
 The `Dockerfile` builds the web interface with Node 24 and the server with Go
-(`CGO_ENABLED=0`) into a distroless static image that runs as a non-root user:
+(`CGO_ENABLED=0`) into a distroless static image that runs as a non-root user. To build it from the repository:
 
 ```sh
 make image                     # docker build -t chronicle:dev .
@@ -28,6 +33,8 @@ and the public address the server is reached at:
 
 ```sh
 head -c 32 /dev/urandom | base64 > master.key     # once; keep it safe
+sudo chown 65532:65532 master.key                 # the container runs as uid 65532
+sudo chmod 0400 master.key                        # only its owner can read it
 
 docker run -d --name chronicle \
   -p 127.0.0.1:8090:8090 \
@@ -36,8 +43,32 @@ docker run -d --name chronicle \
   -e CHRONICLE_SECRETS_MASTER_KEY_FILE=/run/secrets/chronicle_master_key \
   -e CHRONICLE_HTTP_EXTERNAL_URL=https://chronicle.example.com \
   -e CHRONICLE_BOOTSTRAP_PASSWORD='choose-a-password' \
-  chronicle:dev
+  docker.io/aurimasniekis/chronicle:0.1.0
 ```
+
+The `chronicle-data` volume is created on first use and is owned by the non-root user, so the server can write its
+database there. The container's uid 65532 must read the key, and no other user on the host needs to. Keep the key out
+of version control and out of the data volume.
+
+Other ways to give the key to the container, depending on where it runs:
+
+- **Rootless Docker.** Container uid 65532 is a subordinate uid on the host, so chown the key to that uid instead. The
+  range for your user starts at the first number in its `/etc/subuid` line, and container uid N is host uid
+  `start + N - 1`, which makes 65532 `start + 65531`:
+
+  ```sh
+  start=$(awk -F: -v u="$(id -un)" '$1 == u { print $2; exit }' /etc/subuid)
+  sudo chown "$((start + 65531))" master.key
+  sudo chmod 0400 master.key
+  ```
+
+- **Compose, Swarm or Kubernetes.** Mount the key as a secret whose file the platform makes readable by uid 65532 only,
+  with the owner, group and mode set in the secret's definition (for example Swarm's secret `uid`, `gid` and `mode`
+  options, or a Kubernetes secret volume with `defaultMode` and `fsGroup`).
+- **A secret store.** Have it write the key to a file the container can read, with the same ownership. Avoid
+  `CHRONICLE_SECRETS_MASTER_KEY` in the environment for real use: `docker inspect` shows it.
+- **Quick local trial only.** `chmod 644 master.key` lets every user on the machine read the key. Use it only to try
+  Chronicle on a machine you alone use, never with real calendars.
 
 `chronicle healthcheck` reads only the `CHRONICLE_HTTP_LISTEN` variable (an
 unspecified host becomes `127.0.0.1`; without the variable it asks

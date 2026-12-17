@@ -6,6 +6,8 @@ generated from Conventional Commits by the release workflow.
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-17
+
 ### Added
 
 - `chronicle version` reports the commit and date as well as the version, for binaries from `make build`, the
@@ -16,9 +18,18 @@ generated from Conventional Commits by the release workflow.
   an approval queue for proposed changes, and per-client tokens and rate limits.
 - Publishing of calendar and proposal events to Pulse (NATS) and webhooks.
 - Web interface (React), administration API with RBAC, audit log, retention, metrics and health checks.
-- Google OAuth client and Pulse connection from configuration (`CHRONICLE_GOOGLE_CLIENT_ID`, `CHRONICLE_GOOGLE_CLIENT_SECRET[_FILE]`, `CHRONICLE_PULSE_URL`, `CHRONICLE_PULSE_CREDENTIALS[_FILE]`, `CHRONICLE_PULSE_CA_FILE`, `CHRONICLE_PULSE_PREFIX`), overriding and locking the stored settings; TerraLink reads the effective values.
-- Settings → Authentication lists linked single sign-on identities with an unlink action (after a recent sign-in) and a "Link Porch" button; a link that fails comes back to that page with the reason instead of the sign-in page.
-- Single sign-on through one OpenID Connect provider (such as Porch) from `auth.oidc` (`CHRONICLE_AUTH_OIDC_ISSUER`, `CHRONICLE_AUTH_OIDC_CLIENT_ID`, `CHRONICLE_AUTH_OIDC_CLIENT_SECRET[_FILE]`, `CHRONICLE_AUTH_OIDC_LABEL`, `CHRONICLE_AUTH_OIDC_PROVISIONING` and more): callback `/api/v1/auth/sso/porch/callback`, linked identities only by default or just-in-time accounts (`jit`) with a role and e-mail domain or group rules, an optional local second factor, and the link, list and unlink API in `api/openapi.yaml`; validated at startup (https issuer and `http.external_url` required) and audited.
+- Google OAuth client and Pulse connection from configuration (`CHRONICLE_GOOGLE_CLIENT_ID`,
+  `CHRONICLE_GOOGLE_CLIENT_SECRET[_FILE]`, `CHRONICLE_PULSE_URL`, `CHRONICLE_PULSE_CREDENTIALS[_FILE]`,
+  `CHRONICLE_PULSE_CA_FILE`, `CHRONICLE_PULSE_PREFIX`), overriding and locking the stored settings; TerraLink reads the
+  effective values.
+- Settings → Authentication lists linked single sign-on identities with an unlink action (after a recent sign-in) and a
+  "Link Porch" button; a link that fails comes back to that page with the reason instead of the sign-in page.
+- Single sign-on through one OpenID Connect provider (such as Porch) from `auth.oidc` (`CHRONICLE_AUTH_OIDC_ISSUER`,
+  `CHRONICLE_AUTH_OIDC_CLIENT_ID`, `CHRONICLE_AUTH_OIDC_CLIENT_SECRET[_FILE]`, `CHRONICLE_AUTH_OIDC_LABEL`,
+  `CHRONICLE_AUTH_OIDC_PROVISIONING` and more): callback `/api/v1/auth/sso/porch/callback`, linked identities only by
+  default or just-in-time accounts (`jit`) with a role and e-mail domain or group rules, an optional local second
+  factor, and the link, list and unlink API in `api/openapi.yaml`; validated at startup (https issuer and
+  `http.external_url` required) and audited.
 - Terraform support through TerraLink (`tl_chronicle_*` resources and data sources).
 - Documentation site (VitePress).
 - `chronicle backup` writes a consistent, timestamped copy of the database while the server runs and prunes old copies.
@@ -31,3 +42,6 @@ generated from Conventional Commits by the release workflow.
 - Container image: `/data` exists in the image and is owned by the non-root user, so a fresh named volume lets the
   server start (it failed with `permission denied` on `/data/chronicle.db`). CI now smoke-tests the image with a fresh
   volume, a read-only root filesystem and dropped capabilities, and checks `/readyz`.
+
+[Unreleased]: https://github.com/aurimasniekis/go-chronicle/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/aurimasniekis/go-chronicle/releases/tag/v0.1.0

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { api, ApiError, apiURL, errorMessage, expand, request, setCSRFToken } from './client'
+import { api, ApiError, apiURL, errorMessage, expand, request, setCSRFToken, versionTag } from './client'
 
 const json = (status: number, body: unknown, headers: Record<string, string> = {}) => new Response(status === 204 ? null : JSON.stringify(body), { status, headers })
 
@@ -89,4 +89,9 @@ describe('requests while the session cookie may change', () => {
     expect(order).toEqual(['POST /api/v1/auth/2fa/confirm', 'GET /api/v1/auth/me'])
     vi.unstubAllGlobals()
   })
+})
+
+test('versionTag matches the server', async () => {
+  // humakit.ETag(int64(3)) in Go.
+  expect(await versionTag(3)).toBe('"4e07408562bedb8b60ce05c1decfe3ad"')
 })

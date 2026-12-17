@@ -346,11 +346,17 @@ type GrantInput struct {
 	Access   policy.Grant `json:"access" enum:"availability,read,propose,write"`
 }
 
-// SetGrants replaces every grant of a client.
-func (s *Service) SetGrants(ctx context.Context, ref string, grants []GrantInput) (Client, error) {
+// SetGrants replaces every grant of a client. check, when set, sees the
+// client as stored (for If-Match).
+func (s *Service) SetGrants(ctx context.Context, ref string, grants []GrantInput, check func(Client) error) (Client, error) {
 	cur, err := s.Get(ctx, ref)
 	if err != nil {
 		return cur, err
+	}
+	if check != nil {
+		if err := check(cur); err != nil {
+			return cur, err
+		}
 	}
 	var v apperr.Validation
 	ids := map[string]policy.Grant{}
@@ -378,8 +384,13 @@ func (s *Service) SetGrants(ctx context.Context, ref string, grants []GrantInput
 			}
 			details[id] = access
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE mcp_clients SET version = version + 1, updated_at = ? WHERE id = ?`, tx.NowMillis(), cur.ID); err != nil {
+		ok, err := store.Changed(ctx, tx, `UPDATE mcp_clients SET version = version + 1, updated_at = ? WHERE id = ? AND version = ?`,
+			tx.NowMillis(), cur.ID, cur.Version)
+		if err != nil {
 			return err
+		}
+		if !ok {
+			return apperr.New(apperr.CodeConflict, "the client changed meanwhile; reload and try again")
 		}
 		return s.st.Record(ctx, tx, store.Change{Kind: "mcp_client", Action: "grants", ID: cur.ID, Name: cur.Name, Details: map[string]any{"grants": details}})
 	})

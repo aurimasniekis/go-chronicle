@@ -122,6 +122,25 @@ func AddCalendars(ops *Operations, c Calendars) {
 		})
 	Add(ops, huma.Operation{OperationID: "test-account", Method: http.MethodPost, Path: "/accounts/{id}/test", Summary: "Check an account's credentials", Tags: tags}, manageAcc,
 		func(ctx context.Context, in *ByID) (*struct{}, error) { return nil, c.Connector.Test(ctx, in.ID) })
+	Add(ops, huma.Operation{OperationID: "sync-account", Method: http.MethodPost, Path: "/accounts/{id}/sync", Summary: "Synchronize an account's calendars now",
+		Tags: tags, DefaultStatus: http.StatusAccepted}, Can(identity.CalendarsManage),
+		func(ctx context.Context, in *ByID) (*struct{}, error) {
+			acc, err := c.Catalog.Account(ctx, in.ID)
+			if err != nil {
+				return nil, err
+			}
+			cals, err := c.Catalog.Calendars(ctx, catalog.CalendarFilter{AccountID: acc.ID, Active: true})
+			if err != nil {
+				return nil, err
+			}
+			for _, cal := range cals {
+				if err := c.Catalog.RequestSync(ctx, cal.ID); err != nil {
+					return nil, err
+				}
+			}
+			c.Syncer.Wake()
+			return nil, nil
+		})
 	Add(ops, huma.Operation{OperationID: "refresh-account", Method: http.MethodPost, Path: "/accounts/{id}/refresh", Summary: "List an account's calendars again", Tags: tags}, manageAcc,
 		func(ctx context.Context, in *ByID) (*List[catalog.Calendar], error) {
 			acc, err := c.Catalog.Account(ctx, in.ID)
@@ -438,4 +457,33 @@ func AddSettings(ops *Operations, st *store.Store, h SettingsHooks) {
 	addSection[settings.Google](ops, st, "google", "the Google OAuth client", h.Providers)
 	addSection[settings.CalDAV](ops, st, "caldav", "CalDAV network rules", h.Providers)
 	addSection[settings.Webhooks](ops, st, "webhooks", "webhook network rules", nil)
+	Add(ops, huma.Operation{OperationID: "get-preferences", Method: http.MethodGet, Path: "/preferences", Summary: "Display preferences",
+		Description: "The owner's time zone, formats and working hours, for everyone who may see calendars.", Tags: []string{"Settings"}},
+		Can(identity.CalendarsRead),
+		func(ctx context.Context, _ *struct{}) (*preferencesOut, error) {
+			g, err := settings.Get[settings.General](ctx, st.Read())
+			if err != nil {
+				return nil, err
+			}
+			return &preferencesOut{Body: Preferences{ServiceName: g.ServiceName, Timezone: g.Timezone, DateFormat: g.DateFormat,
+				TimeFormat: g.TimeFormat, WeekStart: g.WeekStart, DefaultView: g.DefaultView, WorkingDays: g.WorkingDays,
+				WorkdayStart: g.WorkdayStart, WorkdayEnd: g.WorkdayEnd}}, nil
+		})
+}
+
+// Preferences are the display part of the general settings.
+type Preferences struct {
+	ServiceName  string   `json:"service_name"`
+	Timezone     string   `json:"timezone"`
+	DateFormat   string   `json:"date_format" enum:"iso,eu,us"`
+	TimeFormat   string   `json:"time_format" enum:"24h,12h"`
+	WeekStart    string   `json:"week_start" enum:"monday,sunday,saturday"`
+	DefaultView  string   `json:"default_view" enum:"week,agenda"`
+	WorkingDays  []string `json:"working_days"`
+	WorkdayStart string   `json:"workday_start"`
+	WorkdayEnd   string   `json:"workday_end"`
+}
+
+type preferencesOut struct {
+	Body Preferences
 }

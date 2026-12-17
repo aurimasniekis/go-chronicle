@@ -130,7 +130,11 @@ func setup(t *testing.T) *env {
 	}
 	e.admin.Want(201, "POST", "/api/v1/mcp-clients", map[string]any{"name": "Assistant", "enabled": true}, &created)
 	e.client = created.Client.ID
-	e.admin.Want(200, "PUT", "/api/v1/mcp-clients/"+e.client+"/grants", map[string]any{"grants": []map[string]string{{"calendar": e.cal, "access": "write"}}}, nil)
+	h = e.admin.Want(200, "GET", "/api/v1/mcp-clients/"+e.client, nil, nil)
+	grants := map[string]any{"grants": []map[string]string{{"calendar": e.cal, "access": "write"}}}
+	e.admin.Want(428, "PUT", "/api/v1/mcp-clients/"+e.client+"/grants", grants, nil)
+	e.admin.Want(200, "PUT", "/api/v1/mcp-clients/"+e.client+"/grants", grants, nil, http.Header{"If-Match": {h.Get("ETag")}})
+	e.admin.Want(412, "PUT", "/api/v1/mcp-clients/"+e.client+"/grants", grants, nil, http.Header{"If-Match": {h.Get("ETag")}})
 	e.agent = e.srv.WithToken(created.Token)
 	return e
 }

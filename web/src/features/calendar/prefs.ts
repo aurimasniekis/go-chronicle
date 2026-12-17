@@ -1,16 +1,15 @@
 import { useQuery } from '@tanstack/react-query'
-import { generalSettingsQuery } from '@/lib/api/queries'
-import type { GeneralSettings } from '@/lib/api/types'
-import { useCan } from '@/lib/session'
+import { preferencesQuery } from '@/lib/api/queries'
+import type { Preferences } from '@/lib/api/types'
 import { addDays, browserZone, parseHHMM, parseKey, validZone, weekday, type DateKey, type WeekStart } from './time'
 
 /** How the calendar shows dates and times: the owner's general settings, or this browser's habits when they cannot be read. */
 export interface DisplayPrefs {
   timeZone: string
   hour12: boolean
-  dateFormat: GeneralSettings['date_format']
+  dateFormat: Preferences['date_format']
   weekStart: WeekStart
-  defaultView: GeneralSettings['default_view']
+  defaultView: Preferences['default_view']
   /** Working hours, in minutes after midnight. */
   dayStart: number
   dayEnd: number
@@ -20,7 +19,7 @@ export interface DisplayPrefs {
 
 const DAY_INDEX: Record<string, number> = { sunday: 0, monday: 1, tuesday: 2, wednesday: 3, thursday: 4, friday: 5, saturday: 6 }
 
-export function prefsOf(g: GeneralSettings | undefined): DisplayPrefs {
+export function prefsOf(g: Preferences | undefined): DisplayPrefs {
   const tz = g?.timezone && validZone(g.timezone) ? g.timezone : browserZone()
   const days = (g?.working_days ?? ['monday', 'tuesday', 'wednesday', 'thursday', 'friday']).map((d) => DAY_INDEX[d]).filter((d) => d !== undefined)
   return {
@@ -35,11 +34,10 @@ export function prefsOf(g: GeneralSettings | undefined): DisplayPrefs {
   }
 }
 
-/** useDisplayPrefs reads the general settings when the session may; until they arrive, `ready` is false. */
+/** useDisplayPrefs reads the owner's display preferences; until they arrive, `ready` is false. */
 export function useDisplayPrefs(): { prefs: DisplayPrefs; ready: boolean } {
-  const may = useCan('settings:read')
-  const q = useQuery({ ...generalSettingsQuery, enabled: may, staleTime: 60_000 })
-  return { prefs: prefsOf(q.data), ready: !may || !q.isPending }
+  const q = useQuery(preferencesQuery)
+  return { prefs: prefsOf(q.data), ready: !q.isPending }
 }
 
 // ---- Formatting ---------------------------------------------------------------------

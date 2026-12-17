@@ -40,8 +40,14 @@ export function AccountCard({ account: a, calendars, selectedId, onOpen }: { acc
     invalidate: [['accounts'], ['calendars']],
     success: (r) => `${a.name} has ${r.items?.length ?? 0} calendars.`,
   })
+  // Google asks to sign in again: the same consent flow updates this account
+  // (Chronicle matches it by the Google identity).
+  const reconnect = useAppMutation({
+    mutationFn: () => api.post('/accounts/google/start'),
+    onSuccess: ({ url }) => window.location.assign(url),
+  })
   const sync = useAppMutation({
-    mutationFn: () => Promise.all(syncable.map((c) => api.post('/calendars/{id}/sync', { path: { id: c.id } }))),
+    mutationFn: () => api.post('/accounts/{id}/sync', { path: { id: a.id } }),
     invalidate: [['calendars'], ['accounts']],
     success: `${a.name} is being synchronized.`,
   })
@@ -171,7 +177,14 @@ export function AccountCard({ account: a, calendars, selectedId, onOpen }: { acc
       </div>
       {problem && (
         <div className="px-4 pb-3.5">
-          <Notice tone={a.status === 'needs_reauth' ? 'warning' : 'danger'}>{problem}</Notice>
+          <Notice tone={a.status === 'needs_reauth' ? 'warning' : 'danger'} className="flex flex-wrap items-center justify-between gap-2">
+            <span>{problem}</span>
+            {a.status === 'needs_reauth' && a.provider === 'google' && manageAccounts && (
+              <Button size="sm" onClick={() => reconnect.mutate()} disabled={reconnect.isPending}>
+                Sign in with Google again
+              </Button>
+            )}
+          </Notice>
         </div>
       )}
       <DataTable

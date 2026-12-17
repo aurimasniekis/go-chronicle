@@ -15,7 +15,7 @@ import { RelativeTime } from '@/components/ui/time'
 import { CalendarDot } from '@/features/calendars/CalendarDot'
 import type { Policy } from '@/features/calendars/policy'
 import { PolicyBadge } from '@/features/calendars/status'
-import { api, errorMessage } from '@/lib/api/client'
+import { api, errorMessage, versionTag } from '@/lib/api/client'
 import { calendarsQuery } from '@/lib/api/queries'
 import type { Calendar } from '@/lib/api/types'
 import { formatCount, formatDate, formatDateTime } from '@/lib/format'
@@ -128,9 +128,10 @@ function Grants({ client, manage }: { client: McpClient; manage: boolean }) {
   }, [fromServer])
 
   const save = useAppMutation({
-    mutationFn: () =>
+    mutationFn: async () =>
       api.put('/mcp-clients/{id}/grants', {
         path: { id: client.id },
+        ifMatch: await versionTag(client.version),
         body: { grants: Object.entries(draft).flatMap(([calendar, access]) => (access === 'none' ? [] : [{ calendar, access }])) },
       }),
     invalidate: [['mcp-clients']],

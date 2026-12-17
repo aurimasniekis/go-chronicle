@@ -118,6 +118,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/accounts/{id}/sync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Synchronize an account's calendars now
+         * @description Requires `calendars:manage`.
+         */
+        post: operations["sync-account"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/accounts/{id}/test": {
         parameters: {
             query?: never;
@@ -480,6 +500,28 @@ export interface paths {
          *     Requires `calendars:read`.
          */
         get: operations["get-occurrence"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/preferences": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Display preferences
+         * @description The owner's time zone, formats and working hours, for everyone who may see calendars.
+         *
+         *     Requires `calendars:read`.
+         */
+        get: operations["get-preferences"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1464,7 +1506,7 @@ export interface components {
             calendar: string;
         };
         ClientsInput: {
-            description: string;
+            description?: string;
             enabled: boolean;
             /**
              * Format: date-time
@@ -1480,7 +1522,7 @@ export interface components {
             /** @description Default: from the name */
             slug?: string;
             /** @description Tool names; empty: all */
-            tools: string[] | null;
+            tools?: string[] | null;
         };
         ClientsRequest: {
             /** Format: date-time */
@@ -1571,6 +1613,21 @@ export interface components {
         };
         HttpapiGrantsBody: {
             grants: components["schemas"]["ClientsGrantInput"][] | null;
+        };
+        HttpapiPreferences: {
+            /** @enum {string} */
+            date_format: "iso" | "eu" | "us";
+            /** @enum {string} */
+            default_view: "week" | "agenda";
+            service_name: string;
+            /** @enum {string} */
+            time_format: "24h" | "12h";
+            timezone: string;
+            /** @enum {string} */
+            week_start: "monday" | "sunday" | "saturday";
+            workday_end: string;
+            workday_start: string;
+            working_days: string[] | null;
         };
         HttpapiPublishedEvent: {
             calendar_id: string;
@@ -2306,6 +2363,35 @@ export interface operations {
             };
         };
     };
+    "sync-account": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemError"];
+                };
+            };
+        };
+    };
     "test-account": {
         parameters: {
             query?: never;
@@ -2788,7 +2874,10 @@ export interface operations {
     "set-mcp-client-grants": {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Entity tag of the resource version this update is based on */
+                "If-Match"?: string;
+            };
             path: {
                 id: string;
             };
@@ -2974,6 +3063,35 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AgendaOccurrence"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemError"];
+                };
+            };
+        };
+    };
+    "get-preferences": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HttpapiPreferences"];
                 };
             };
             /** @description Error */

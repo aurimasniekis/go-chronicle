@@ -27,6 +27,7 @@ export type WebhookInput = Schemas['PublishWebhookInput']
 export type Delivery = Schemas['PublishDelivery']
 
 export type GeneralSettings = Schemas['SettingsGeneral']
+export type Preferences = Schemas['HttpapiPreferences']
 export type SyncSettings = Schemas['SettingsSync']
 export type ApprovalSettings = Schemas['SettingsApprovals']
 export type RetentionSettings = Schemas['SettingsRetention']

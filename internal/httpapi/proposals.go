@@ -254,9 +254,10 @@ func AddClients(ops *Operations, d Proposals) {
 		Description: "Replaces every grant. What the client can do is the lower of the grant and the calendar's policy.", Tags: tags}, manage,
 		func(ctx context.Context, in *struct {
 			ByID
+			humakit.IfMatchInput
 			Body grantsBody
 		}) (*Versioned[clients.Client], error) {
-			return versioned(d.Clients.SetGrants(ctx, in.ID, in.Body.Grants))
+			return versioned(d.Clients.SetGrants(ctx, in.ID, in.Body.Grants, matches[clients.Client](in.IfMatchInput)))
 		})
 	Add(ops, huma.Operation{OperationID: "issue-mcp-client-token", Method: http.MethodPost, Path: "/mcp-clients/{id}/tokens", Summary: "Issue a token for a client",
 		Tags: tags, DefaultStatus: http.StatusCreated}, manage,

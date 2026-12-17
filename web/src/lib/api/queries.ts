@@ -37,6 +37,9 @@ export const tokensQuery = queryOptions({
   queryFn: ({ signal }) => request<ApiToken[]>('/auth/tokens', { signal }),
 })
 
+/** The display part of the general settings, readable by everyone who sees calendars. */
+export const preferencesQuery = queryOptions({ queryKey: ['settings', 'preferences'], queryFn: ({ signal }) => api.get('/preferences', { signal }), staleTime: 60_000 })
+
 export const generalSettingsQuery = queryOptions({ queryKey: ['settings', 'general'], queryFn: ({ signal }) => api.get('/settings/general', { signal }) })
 export const retentionSettingsQuery = queryOptions({ queryKey: ['settings', 'retention'], queryFn: ({ signal }) => api.get('/settings/retention', { signal }) })
 export const generalSettingsVersionedQuery = queryOptions({ queryKey: ['settings', 'general', 'versioned'], queryFn: ({ signal }) => api.getVersioned('/settings/general', { signal }) })

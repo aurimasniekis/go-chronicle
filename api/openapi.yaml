@@ -1039,6 +1039,56 @@ components:
       required:
         - grants
       type: object
+    HttpapiPreferences:
+      additionalProperties: false
+      properties:
+        date_format:
+          enum:
+            - iso
+            - eu
+            - us
+          type: string
+        default_view:
+          enum:
+            - week
+            - agenda
+          type: string
+        service_name:
+          type: string
+        time_format:
+          enum:
+            - 24h
+            - 12h
+          type: string
+        timezone:
+          type: string
+        week_start:
+          enum:
+            - monday
+            - sunday
+            - saturday
+          type: string
+        workday_end:
+          type: string
+        workday_start:
+          type: string
+        working_days:
+          items:
+            type: string
+          type:
+            - array
+            - "null"
+      required:
+        - service_name
+        - timezone
+        - date_format
+        - time_format
+        - week_start
+        - default_view
+        - working_days
+        - workday_start
+        - workday_end
+      type: object
     HttpapiPublishedEvent:
       additionalProperties: false
       properties:
@@ -2510,6 +2560,33 @@ paths:
         - Accounts
       x-mcp-class: write
       x-mcp-permission: accounts:manage
+  /accounts/{id}/sync:
+    post:
+      description: Requires `calendars:manage`.
+      operationId: sync-account
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        "202":
+          description: Accepted
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      security:
+        - session: []
+        - token: []
+      summary: Synchronize an account's calendars now
+      tags:
+        - Accounts
+      x-mcp-class: write
+      x-mcp-permission: calendars:manage
   /accounts/{id}/test:
     post:
       description: Requires `accounts:manage`.
@@ -3045,6 +3122,12 @@ paths:
           required: true
           schema:
             type: string
+        - description: Entity tag of the resource version this update is based on
+          in: header
+          name: If-Match
+          schema:
+            description: Entity tag of the resource version this update is based on
+            type: string
       requestBody:
         content:
           application/json:
@@ -3288,6 +3371,34 @@ paths:
       summary: Get an occurrence
       tags:
         - Events
+      x-mcp-class: read
+      x-mcp-permission: calendars:read
+  /preferences:
+    get:
+      description: |-
+        The owner's time zone, formats and working hours, for everyone who may see calendars.
+
+        Requires `calendars:read`.
+      operationId: get-preferences
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HttpapiPreferences"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      security:
+        - session: []
+        - token: []
+      summary: Display preferences
+      tags:
+        - Settings
       x-mcp-class: read
       x-mcp-permission: calendars:read
   /proposals:

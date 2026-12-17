@@ -1,7 +1,7 @@
 package apptest_test
 
 import (
-	"fmt"
+	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
@@ -117,4 +117,10 @@ func TestGoogleClientDatabaseWithoutConfiguration(t *testing.T) {
 	}
 }
 
-func toJSON(v any) string { return fmt.Sprint(v) }
+func toJSON(v any) string {
+	b, err := json.Marshal(v)
+	if err != nil {
+		panic(err)
+	}
+	return string(b)
+}

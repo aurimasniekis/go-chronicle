@@ -21,7 +21,7 @@ make image                     # docker build -t chronicle:dev .
 | Entry point | `chronicle serve` |
 | Listen address | `CHRONICLE_HTTP_LISTEN=0.0.0.0:8090` (port 8090) |
 | Data | `CHRONICLE_DATA_DIR=/data`, a volume (`/data` is owned by the non-root user, so a fresh named volume is writable) |
-| Health check | `chronicle healthcheck`, which asks `/readyz` at the address in `CHRONICLE_HTTP_LISTEN` |
+| Health check | `chronicle healthcheck`, which asks `/readyz` at the address in `CHRONICLE_HTTP_LISTEN`, or on `CHRONICLE_HTTP_MANAGEMENT_LISTEN` when that is set |
 
 Run it with a volume for the data, the master key kept outside that volume,
 and the public address the server is reached at:
@@ -86,6 +86,9 @@ configuration in `chronicle.yaml` in its working directory, a file given with
   **Settings → Authentication**.
 - **Monitoring.** `/healthz` and `/readyz` need no sign-in; `/metrics` needs
   `settings:read` ([health and metrics](architecture.md#health-and-metrics)).
+  To scrape without a token, set `CHRONICLE_HTTP_MANAGEMENT_LISTEN` to a private
+  address: it serves `/metrics`, `/healthz` and `/readyz` without authentication.
+  Alert on `chronicle_pulse_outbox_pending` growing: Pulse events are waiting.
 
 ## Upgrading
 

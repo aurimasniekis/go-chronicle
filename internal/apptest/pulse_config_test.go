@@ -84,9 +84,8 @@ func TestPulseFromConfiguration(t *testing.T) {
 		t.Fatalf("effective section: %+v", g)
 	}
 	for name, body := range map[string]map[string]any{
-		"disable": {"enabled": false, "url": ps.URL, "prefix": "evt.chronicle", "proposal_events": true, "system_events": true},
-		"url":     {"enabled": true, "url": "tls://pulse.example.com:4222", "prefix": "evt.chronicle", "proposal_events": true, "system_events": true},
-		"creds":   {"enabled": true, "url": ps.URL, "prefix": "evt.chronicle", "clear_credentials": true, "proposal_events": true, "system_events": true},
+		"url":   {"enabled": true, "url": "tls://pulse.example.com:4222", "prefix": "evt.chronicle", "proposal_events": true, "system_events": true},
+		"creds": {"enabled": true, "url": ps.URL, "prefix": "evt.chronicle", "clear_credentials": true, "proposal_events": true, "system_events": true},
 	} {
 		var out map[string]any
 		admin.Want(422, "PUT", "/api/v1/settings/pulse", body, &out, http.Header{"If-Match": {h.Get("ETag")}})

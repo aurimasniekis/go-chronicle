@@ -46,8 +46,18 @@ func Backup(ctx context.Context, dbPath, dir string, keep int, now time.Time) (s
 	if _, err := os.Lstat(dst); err == nil {
 		return "", fmt.Errorf("backup %s already exists", dst)
 	}
-	tmp := dst + ".partial"
-	_ = os.Remove(tmp)
+	sweepPartials(dir, now)
+	// A unique name, so two runs in the same second never share a file.
+	// VACUUM INTO accepts the empty file CreateTemp leaves.
+	f, err := os.CreateTemp(dir, "chronicle-*.partial")
+	if err != nil {
+		return "", fmt.Errorf("create backup file: %w", err)
+	}
+	tmp := f.Name()
+	if err := f.Close(); err != nil {
+		_ = os.Remove(tmp)
+		return "", err
+	}
 	if err := vacuumInto(ctx, dbPath, tmp); err != nil {
 		_ = os.Remove(tmp)
 		return "", err
@@ -60,6 +70,20 @@ func Backup(ctx context.Context, dbPath, dir string, keep int, now time.Time) (s
 		return dst, err
 	}
 	return dst, nil
+}
+
+// stalePartial is how old an unfinished copy must be before a later run
+// deletes it: long enough not to touch one another run is still writing.
+const stalePartial = time.Hour
+
+// sweepPartials removes chronicle-*.partial files left by runs that died.
+func sweepPartials(dir string, now time.Time) {
+	old, _ := filepath.Glob(filepath.Join(dir, "chronicle-*.partial"))
+	for _, p := range old {
+		if fi, err := os.Lstat(p); err == nil && fi.Mode().IsRegular() && now.Sub(fi.ModTime()) > stalePartial {
+			_ = os.Remove(p)
+		}
+	}
 }
 
 func vacuumInto(ctx context.Context, src, dst string) (err error) {

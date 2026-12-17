@@ -55,6 +55,12 @@ docker exec chronicle chronicle backup
 
 The copy does not contain the master key: back that up separately, as above.
 
+Run it as the user the server runs as. Run as another user while the server is
+stopped, it opens the database and leaves `-wal` and `-shm` files owned by
+that user, which the server then cannot use; remove them or fix their owner
+before starting. Unfinished copies (`chronicle-*.partial`) from an interrupted
+run are deleted by the next run once an hour old.
+
 ## Restoring
 
 1. Stop the server.

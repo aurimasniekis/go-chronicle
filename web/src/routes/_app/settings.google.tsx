@@ -57,7 +57,7 @@ function Google() {
                 mono
                 placeholder="1234567890-abc.apps.googleusercontent.com"
                 readOnly={managed.includes('client_id')}
-                hint={managed.includes('client_id') ? 'Managed by configuration (CHRONICLE_GOOGLE_CLIENT_ID).' : undefined}
+                hint={managed.includes('client_id') ? 'Managed by configuration (google.client_id, CHRONICLE_GOOGLE_CLIENT_ID).' : undefined}
               />
               <Secret has={!!query.data?.data.has_client_secret} managed={managed.includes('client_secret')} />
               <SwitchField
@@ -84,7 +84,7 @@ function Google() {
 function Secret({ has, managed }: { has: boolean; managed: boolean }) {
   const { draft, readOnly } = useSectionForm()
   if (managed) {
-    return <TextField name="client_secret" label="Client secret" mono readOnly placeholder="•••••••• managed by configuration" hint="Managed by configuration (CHRONICLE_GOOGLE_CLIENT_SECRET or CHRONICLE_GOOGLE_CLIENT_SECRET_FILE), and never shown." />
+    return <TextField name="client_secret" label="Client secret" mono readOnly placeholder="•••••••• managed by configuration" hint="Managed by configuration (google.client_secret, CHRONICLE_GOOGLE_CLIENT_SECRET or CHRONICLE_GOOGLE_CLIENT_SECRET_FILE), and never shown." />
   }
   return (
     <div className="flex flex-col gap-3">

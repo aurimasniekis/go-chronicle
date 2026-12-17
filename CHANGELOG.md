@@ -17,6 +17,7 @@ generated from Conventional Commits by the release workflow.
 - Publishing of calendar and proposal events to Pulse (NATS) and webhooks.
 - Web interface (React), administration API with RBAC, audit log, retention, metrics and health checks.
 - Google OAuth client and Pulse connection from configuration (`CHRONICLE_GOOGLE_CLIENT_ID`, `CHRONICLE_GOOGLE_CLIENT_SECRET[_FILE]`, `CHRONICLE_PULSE_URL`, `CHRONICLE_PULSE_CREDENTIALS[_FILE]`, `CHRONICLE_PULSE_CA_FILE`, `CHRONICLE_PULSE_PREFIX`), overriding and locking the stored settings; TerraLink reads the effective values.
+- `chronicle backup` takes a consistent copy of the database beside a running server, and keeps the newest copies.
 - Terraform support through TerraLink (`tl_chronicle_*` resources and data sources).
 - Documentation site (VitePress).
 - `chronicle backup` writes a consistent, timestamped copy of the database while the server runs and prunes old copies.

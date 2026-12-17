@@ -640,6 +640,26 @@ func TestDataSources(t *testing.T) {
 	}
 }
 
+// TestSettingsPulseURLManagedEventSwitches: with the Pulse URL set by the
+// configuration, a Terraform configuration that switches an event kind off
+// writes enabled=false (the stored value) and is accepted; changing the URL
+// is still refused.
+func TestSettingsPulseURLManagedEventSwitches(t *testing.T) {
+	s := apptest.New(t, func(c *gcfg.Config) {
+		c.Pulse = gcfg.Pulse{URL: "nats://127.0.0.1:4222"}
+	})
+	h := harness(t, s)
+
+	pv := `{"proposal_events": false}`
+	p := h.Create("settings", map[string]any{"section": "pulse", "values": pv})
+	if got := h.Read("settings", p); got.Values["values"] != pv || !strings.Contains(got.Values["effective"].(string), `"enabled":true`) {
+		t.Fatalf("pulse read differs: %v", got.Values)
+	}
+	if _, err := h.TryUpdate("settings", p, map[string]any{"section": "pulse", "values": `{"url": "nats://other.example.com:4222"}`}); err == nil || !strings.Contains(err.Error(), "CHRONICLE_PULSE_URL") {
+		t.Fatalf("a managed field changed: %v", err)
+	}
+}
+
 // TestSettingsManagedFieldsPlanNoDifference: a section whose fields the
 // configuration sets reads back its effective values, and the values the
 // Terraform configuration wrote stay as written, so a plan finds nothing.

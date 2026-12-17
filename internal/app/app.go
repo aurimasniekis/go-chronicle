@@ -229,6 +229,9 @@ func (a *App) wire(ctx context.Context, o Options) error {
 	if err := a.metrics.RegisterStoreSizes(a.Store.Sizes); err != nil {
 		return err
 	}
+	if err := a.metrics.Register(store.NewCollector(a.Store, a.metrics.Namespace(), a.log)); err != nil {
+		return err
+	}
 	return a.routes(o.Info)
 }
 

@@ -56,7 +56,7 @@ export function ProposalList({ items, selected, onSelect, calendars, prefs, show
               </span>
               <span className="flex min-w-0 items-center gap-1.5 text-meta font-normal text-secondary">
                 <CalendarDot color={cal?.color} className="size-2" />
-                <span className="font-mono text-micro">{p.calendar}</span>
+                <span className="min-w-0 truncate font-mono text-micro">{p.calendar}</span>
                 {p.start_at && (
                   <>
                     <span aria-hidden="true" className="text-muted">

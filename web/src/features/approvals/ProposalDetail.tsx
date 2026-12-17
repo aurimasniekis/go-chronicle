@@ -54,15 +54,15 @@ export function ProposalDetail({ proposal: p, calendars, prefs, canReview, busy,
           {p.title || '(No title)'}
         </h2>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-secondary">
-          <span className="inline-flex items-center gap-1.5">
+          <span className="inline-flex min-w-0 max-w-full items-center gap-1.5">
             <CalendarDot color={cal?.color} />
-            {cal?.name ?? p.calendar}
-            <span className="font-mono text-micro text-muted">{p.calendar}</span>
+            <span className="min-w-0 truncate">{cal?.name ?? p.calendar}</span>
+            <span className="min-w-0 truncate font-mono text-micro text-muted">{p.calendar}</span>
             {target && (
               <>
                 <span className="text-muted">→</span>
                 <CalendarDot color={target.color} />
-                {target.name}
+                <span className="min-w-0 truncate">{target.name}</span>
               </>
             )}
           </span>

@@ -84,7 +84,7 @@ export default defineConfig({
     port: 5173,
     // Everything the Go server answers besides the interface.
     proxy: Object.fromEntries(
-      ['/api', '/mcp', '/agent', '/terralink', '/.well-known', '/healthz', '/readyz', '/metrics'].map((p) => [p, { target: apiTarget, changeOrigin: false }]),
+      ['/api', '/mcp', '/agent', '/hooks', '/terralink', '/.well-known', '/healthz', '/readyz', '/metrics'].map((p) => [p, { target: apiTarget, changeOrigin: false }]),
     ),
   },
   test: {

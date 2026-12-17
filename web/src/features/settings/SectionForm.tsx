@@ -271,7 +271,8 @@ export function TextField({
   placeholder,
   mono,
   number,
-}: Common & { unit?: string; placeholder?: string; mono?: boolean; number?: 'whole' | 'decimal' }) {
+  readOnly,
+}: Common & { unit?: string; placeholder?: string; mono?: boolean; number?: 'whole' | 'decimal'; readOnly?: boolean }) {
   const f = useField<string>(name)
   return (
     <Field label={label} hint={hint} error={f.error} className={className} required={required}>
@@ -286,7 +287,7 @@ export function TextField({
             spellCheck={false}
             autoComplete="off"
             value={f.value}
-            readOnly={f.readOnly}
+            readOnly={f.readOnly || readOnly}
             placeholder={placeholder}
             className={cn(number && 'tabular', mono && 'font-mono', unit && 'pr-16')}
             onChange={(e) => f.set(e.target.value)}

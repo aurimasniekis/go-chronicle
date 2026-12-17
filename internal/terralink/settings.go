@@ -86,6 +86,9 @@ func sectionOf[T settings.Section](secret string, hook func(Hooks) func()) secti
 				p.ClientSecret, p.ClearClientSecret = *secret, *secret == ""
 			}
 		}
+		if err := settings.Guard(ctx, st, &v); err != nil {
+			return nil, err
+		}
 		out, err := settings.Put(ctx, st, v, nil)
 		return shown(out), err
 	}

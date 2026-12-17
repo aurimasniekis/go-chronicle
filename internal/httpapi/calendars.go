@@ -443,19 +443,40 @@ func addSection[T settings.Section](ops *Operations, st *store.Store, path, summ
 	}
 	Add(ops, huma.Operation{OperationID: "get-settings-" + path, Method: http.MethodGet, Path: "/settings/" + path, Summary: "Get " + summary, Tags: tags}, read,
 		func(ctx context.Context, _ *struct{}) (*Versioned[T], error) {
-			return versioned(settings.Get[T](ctx, st.Read()))
+			return effective[T](ctx, st)
 		})
 	Add(ops, huma.Operation{OperationID: "update-settings-" + path, Method: http.MethodPut, Path: "/settings/" + path, Summary: "Change " + summary, Tags: tags}, manage,
 		func(ctx context.Context, in *struct {
 			humakit.IfMatchInput
 			Body T
 		}) (*Versioned[T], error) {
-			v, err := settings.Put(ctx, st, in.Body, matches[T](in.IfMatchInput))
-			if err == nil && changed != nil {
+			body := in.Body
+			if err := settings.Guard(ctx, st, &body); err != nil {
+				return nil, err
+			}
+			if _, err := settings.Put(ctx, st, body, matches[T](in.IfMatchInput)); err != nil {
+				return nil, err
+			}
+			if changed != nil {
 				changed()
 			}
-			return versioned(v, err)
+			return effective[T](ctx, st)
 		})
+}
+
+// effective is a section as it is in effect, configuration overrides
+// included, versioned by the stored section: overrides change with the
+// configuration, not with an edit, and a PUT is checked against the stored one.
+func effective[T settings.Section](ctx context.Context, st *store.Store) (*Versioned[T], error) {
+	out, err := versioned(settings.Get[T](ctx, st.Read()))
+	if err != nil {
+		return nil, err
+	}
+	if out.Body, err = settings.Effective[T](ctx, st); err != nil {
+		return nil, err
+	}
+	tag(&out.Body)
+	return out, nil
 }
 
 // SettingsHooks run after a section changes.

@@ -25,6 +25,7 @@ function fromDraft(v: Values, base: GoogleSettings): Parsed<GoogleSettings> {
 function Google() {
   const query = useQuery(googleSettingsVersionedQuery)
   const manage = useCan('settings:manage')
+  const managed = query.data?.data.managed_fields ?? []
   const callback = `${location.origin}${API_PREFIX}/accounts/google/callback`
   return (
     <SettingsPage title="Google" description="The OAuth client Chronicle uses to connect Google accounts. Create one in the Google Cloud console, of the type “Web application”.">
@@ -44,8 +45,21 @@ function Google() {
         {() => (
           <SettingsSection title="OAuth client">
             <div className="flex flex-col gap-4">
-              <TextField name="client_id" label="Client ID" mono placeholder="1234567890-abc.apps.googleusercontent.com" />
-              <Secret has={!!query.data?.data.has_client_secret} />
+              {managed.length > 0 && (
+                <Notice tone="neutral">
+                  {managed.map((f) => (f === 'client_id' ? 'The client ID' : 'The client secret')).join(' and ')} {managed.length > 1 ? 'are' : 'is'} managed by the server’s configuration
+                  and cannot be changed here.
+                </Notice>
+              )}
+              <TextField
+                name="client_id"
+                label="Client ID"
+                mono
+                placeholder="1234567890-abc.apps.googleusercontent.com"
+                readOnly={managed.includes('client_id')}
+                hint={managed.includes('client_id') ? 'Managed by configuration (CHRONICLE_GOOGLE_CLIENT_ID).' : undefined}
+              />
+              <Secret has={!!query.data?.data.has_client_secret} managed={managed.includes('client_secret')} />
               <SwitchField
                 name="write"
                 label="Ask for permission to change events"
@@ -67,8 +81,11 @@ function Google() {
   )
 }
 
-function Secret({ has }: { has: boolean }) {
+function Secret({ has, managed }: { has: boolean; managed: boolean }) {
   const { draft, readOnly } = useSectionForm()
+  if (managed) {
+    return <TextField name="client_secret" label="Client secret" mono readOnly placeholder="•••••••• managed by configuration" hint="Managed by configuration (CHRONICLE_GOOGLE_CLIENT_SECRET or CHRONICLE_GOOGLE_CLIENT_SECRET_FILE), and never shown." />
+  }
   return (
     <div className="flex flex-col gap-3">
       <TextField

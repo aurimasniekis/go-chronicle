@@ -35,8 +35,10 @@ Every non-secret key is also a flag named by its dotted key, e.g.
 | `log.format` | `CHRONICLE_LOG_FORMAT` | `json` | `json` or `text`. |
 | `bootstrap.username` | `CHRONICLE_BOOTSTRAP_USERNAME` | `admin` | Name of the first administrator. |
 | `bootstrap.password` | `CHRONICLE_BOOTSTRAP_PASSWORD`, `CHRONICLE_BOOTSTRAP_PASSWORD_FILE` | none | Password of the first administrator, used only while no user exists. Without it and without users, the server logs that `chronicle create-admin` is needed. |
+| `google.client_id` | `CHRONICLE_GOOGLE_CLIENT_ID` | none | Google OAuth client ID (ends in `.apps.googleusercontent.com`). When set it overrides the Google setting in the database, which becomes read-only. |
+| `google.client_secret` | `CHRONICLE_GOOGLE_CLIENT_SECRET`, `CHRONICLE_GOOGLE_CLIENT_SECRET_FILE` | none | Google OAuth client secret, overriding the stored one the same way. `write` and `push` remain settings. |
 
-Secrets (`secrets.master_key`, `bootstrap.password`) may be given as the
+Secrets (`secrets.master_key`, `bootstrap.password`, `google.client_secret`) may be given as the
 variable, as `<NAME>_FILE` (the file's content), or as a reference
 `file:/path` or `env:NAME`. In the YAML file only references are accepted.
 
@@ -76,6 +78,13 @@ log:
   and `/api/v1/changes` (server-sent events).
 
 ## Settings
+
+A setting can be fixed by the bootstrap configuration instead (today the Google
+OAuth client, see above). The configured value wins over the stored one: the API
+shows the effective value and lists the field in `managed_fields`, the web
+interface shows it read-only, and changing it through the API is refused. The
+database keeps whatever was stored before, and it applies again if the
+configuration is removed.
 
 Settings are stored per section in the `settings` table, validated on
 write, and versioned: `PUT` needs the section's `ETag` in `If-Match`.

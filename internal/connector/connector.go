@@ -108,11 +108,11 @@ func (c *Connector) Provider(ctx context.Context, acc catalog.Account) (provider
 }
 
 func (c *Connector) oauthConfig(ctx context.Context) (*oauth2.Config, settings.Google, error) {
-	g, err := settings.Get[settings.Google](ctx, c.st.Read())
+	g, err := settings.Effective[settings.Google](ctx, c.st)
 	if err != nil {
 		return nil, g, err
 	}
-	secret, err := settings.Secret[settings.Google](ctx, c.st)
+	secret, err := settings.EffectiveSecret[settings.Google](ctx, c.st)
 	if err != nil {
 		return nil, g, err
 	}

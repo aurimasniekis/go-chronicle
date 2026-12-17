@@ -1,0 +1,180 @@
+# Configuration
+
+Chronicle has two kinds of configuration:
+
+- **Bootstrap configuration**: what the process needs before it can open
+  the database (listen address, data directory, master key, logging, first
+  administrator). It comes from a YAML file, `CHRONICLE_*` environment
+  variables and command-line flags (`internal/config/config.go`).
+- **Settings**: everything else, edited at runtime in the web interface or
+  through the admin API and stored in the database (`internal/settings`).
+
+## Bootstrap configuration
+
+Layers, each overriding the previous: built-in defaults, the YAML file,
+environment variables, flags. The file is `-config <file>` or
+`CHRONICLE_CONFIG`; without either, `chronicle.yaml` in the working directory
+is read if it exists. The file is decoded strictly: unknown keys are errors.
+Unknown `CHRONICLE_*` environment variables are logged as warnings.
+
+Every non-secret key is also a flag named by its dotted key, e.g.
+`chronicle serve -http.listen 0.0.0.0:8090`. Secrets cannot be set by flag.
+
+| Key | Environment variable | Default | Description |
+| --- | --- | --- | --- |
+| `http.listen` | `CHRONICLE_HTTP_LISTEN` | `127.0.0.1:8090` | Address to listen on. |
+| `http.external_url` | `CHRONICLE_HTTP_EXTERNAL_URL` | `http://` + listen address | Origin browsers, MCP clients and OAuth callbacks use, such as `https://chronicle.example.com`. Must be an http(s) origin without a path. A listen address `:port` or `0.0.0.0:port` gives `http://localhost:port`; with TLS configured the default is `https://`. |
+| `http.trusted_proxies` | `CHRONICLE_HTTP_TRUSTED_PROXIES` | none | Addresses or prefixes of reverse proxies whose `X-Forwarded-For` is believed (comma-separated in the environment). |
+| `http.tls_cert` | `CHRONICLE_HTTP_TLS_CERT` | none | PEM certificate file; enables HTTPS together with `tls_key`. Reloaded when it changes. |
+| `http.tls_key` | `CHRONICLE_HTTP_TLS_KEY` | none | PEM private key file. |
+| `data.dir` | `CHRONICLE_DATA_DIR` | `data` | Directory of the database, generated master key and snapshots. |
+| `data.database` | `CHRONICLE_DATA_DATABASE` | `<dir>/chronicle.db` | SQLite file. |
+| `secrets.master_key` | `CHRONICLE_SECRETS_MASTER_KEY`, `CHRONICLE_SECRETS_MASTER_KEY_FILE` | `<dir>/master.key` | Base64 of 32 random bytes; wraps the keys that seal stored secrets. If unset, the file is created on first start and a warning says to back it up. |
+| `log.level` | `CHRONICLE_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error`. |
+| `log.format` | `CHRONICLE_LOG_FORMAT` | `json` | `json` or `text`. |
+| `bootstrap.username` | `CHRONICLE_BOOTSTRAP_USERNAME` | `admin` | Name of the first administrator. |
+| `bootstrap.password` | `CHRONICLE_BOOTSTRAP_PASSWORD`, `CHRONICLE_BOOTSTRAP_PASSWORD_FILE` | none | Password of the first administrator, used only while no user exists. Without it and without users, the server logs that `chronicle create-admin` is needed. |
+
+Secrets (`secrets.master_key`, `bootstrap.password`) may be given as the
+variable, as `<NAME>_FILE` (the file's content), or as a reference
+`file:/path` or `env:NAME`. In the YAML file only references are accepted.
+
+Generate a master key:
+
+```sh
+head -c 32 /dev/urandom | base64
+```
+
+`chronicle config` prints a commented example file; `chronicle config -env`
+prints the environment table.
+
+Example `chronicle.yaml`:
+
+```yaml
+http:
+  listen: 0.0.0.0:8090
+  external_url: https://chronicle.example.com
+  trusted_proxies: [10.0.0.0/8]
+data:
+  dir: /var/lib/chronicle
+secrets:
+  master_key: file:/run/secrets/chronicle_master_key
+log:
+  level: info
+  format: json
+```
+
+### Reverse proxies
+
+- Set `http.external_url` to the public origin. It is used for the CSRF
+  same-origin check, the `Secure` flag of the session cookie, the Google
+  redirect URI and links to proposals.
+- Set `http.trusted_proxies` so client IPs in logs, the audit log and login
+  throttling are the real ones.
+- MCP uses Streamable HTTP; the proxy must not buffer responses of `/mcp`
+  and `/api/v1/changes` (server-sent events).
+
+## Settings
+
+Settings are stored per section in the `settings` table, validated on
+write, and versioned: `PUT` needs the section's `ETag` in `If-Match`.
+Secret fields are write-only and stored sealed.
+
+| Section | API | Read / write permission |
+| --- | --- | --- |
+| General | `/api/v1/settings/general` | `settings:read` / `settings:manage` |
+| Synchronization | `/api/v1/settings/sync` | `settings:read` / `settings:manage` |
+| Approvals | `/api/v1/settings/approvals` | `settings:read` / `settings:manage` |
+| Retention | `/api/v1/settings/retention` | `settings:read` / `settings:manage` |
+| Pulse | `/api/v1/settings/pulse` | `publishing:read` / `publishing:manage` |
+| Google | `/api/v1/settings/google` | `settings:read` / `settings:manage` |
+| CalDAV | `/api/v1/settings/caldav` | `settings:read` / `settings:manage` |
+| Webhooks | `/api/v1/settings/webhooks` | `settings:read` / `settings:manage` |
+
+`GET /api/v1/preferences` (`calendars:read`) returns the display part of the
+general settings (service name, time zone, formats, week start, default view,
+working days and hours) to everyone who may see calendars.
+
+### General
+
+| Setting | Default | Notes |
+| --- | --- | --- |
+| `service_name` | `Chronicle` | Shown in the interface. |
+| `timezone` | `UTC` | IANA zone of the owner: default for display, availability, agendas, and for calendars without a zone when writing. |
+| `date_format` | `iso` | `iso` (2026-03-12), `eu` (12/03/2026), `us` (03/12/2026). |
+| `time_format` | `24h` | `24h` or `12h`. |
+| `week_start` | `monday` | `monday`, `sunday`, `saturday`. |
+| `default_view` | `week` | `week` or `agenda`. |
+| `working_days` | Monday–Friday | Weekday names. |
+| `workday_start`, `workday_end` | `09:00`, `17:00` | `HH:MM`; used by `find_free_slots`. |
+| `meeting_minutes` | 30 | 5–1440; default duration for `find_free_slots`. |
+| `buffer_minutes` | 0 | 0–240; free time kept around meetings by `find_free_slots`. |
+
+### Synchronization (`sync`)
+
+| Setting | Default | Notes |
+| --- | --- | --- |
+| `interval_minutes` | 5 | 1–1440. How often each calendar is synchronized. |
+| `history_days` | 90 | 0–3650. Start of the occurrence window (series are expanded from this many days ago). |
+| `future_days` | 365 | 7–3650. End of the occurrence window. |
+| `reconcile_hours` | 24 | 1–720. How often a full listing replaces the incremental sync. |
+| `concurrency` | 4 | 1–16 calendars at once. |
+| `stale_minutes` | 30 | 5–10080, at least the interval. After this long without a successful sync, a calendar is reported stale. |
+| `max_backoff_minutes` | 60 | 1–1440. Longest wait between retries of a failing calendar. |
+| `publish_initial_history` | false | Publish `event.created` for everything found by a calendar's first synchronization. |
+
+Retry delay after `n` consecutive failures: `interval × 2^(n-1)` (exponent
+capped at 10), at most `max_backoff_minutes`, or the provider's
+`Retry-After` if longer.
+
+### Approvals
+
+| Setting | Default | Notes |
+| --- | --- | --- |
+| `expire_hours` | 72 | 0–8760; 0 = never. Pending proposals expire after this. |
+| `expire_past` | true | Expire pending proposals once their start time has passed. |
+| `include_pending_in_availability` | false | Count pending proposals as busy in `get_availability`. |
+| `default_restrictions` | see [mcp.md](mcp.md#restrictions) | Restrictions given to newly discovered calendars. |
+
+### Retention
+
+| Setting | Default | Notes |
+| --- | --- | --- |
+| `proposals_days` | 180 | Proposals no longer pending, approved or applying; 0 = never. |
+| `deliveries_days` | 30 | Succeeded and dead webhook deliveries, published events, published outbox rows; 0 = never. |
+| `requests_days` | 30 | MCP request log; 0 = never. |
+| `audit_days` | 365 | **Not yet implemented**: audit events are never deleted. |
+| `deleted_events_days` | 30 | **Not yet implemented**. |
+
+Retention runs every 10 minutes. Notifications and idempotency records are
+always deleted after 7 days.
+
+### Pulse, Google, CalDAV, Webhooks
+
+See [integrations.md](integrations.md):
+
+| Section | Defaults |
+| --- | --- |
+| `pulse` | `enabled: false`, `url: nats://127.0.0.1:4222`, `prefix: evt.chronicle`, `proposal_events: true`, `system_events: true`, no credentials, no CA. URL schemes `nats`, `tls`, `ws`, `wss`, without a password. |
+| `google` | no client, `write: true`. |
+| `caldav` | `allowed_networks: []`, `timeout_seconds: 30` (5–300), `allow_http: false`. |
+| `webhooks` | `allowed_networks: []`, `allow_http: false`. |
+
+Changing the Google or CalDAV settings drops cached provider clients;
+changing Pulse settings reconnects; changing sync settings wakes the syncer.
+
+## Per-calendar configuration
+
+Set on the Calendars page (`PUT /api/v1/calendars/{id}`, `calendars:manage`,
+`If-Match`):
+
+| Field | Notes |
+| --- | --- |
+| `display_name`, `color_override` | Display; empty keeps the provider's name and colour. |
+| `alias` | Lowercase letters, digits, `-`, `_`; how MCP clients, subjects and webhooks name the calendar. |
+| `timezone` | IANA zone; empty keeps the provider's. |
+| `sync_enabled` | Synchronize the calendar; off also hides it from clients. |
+| `visible` | Shown in the web interface's calendar views. |
+| `policy` | MCP access level ([mcp.md](mcp.md#access-levels)). |
+| `restrictions` | [mcp.md](mcp.md#restrictions). |
+| `publishing` | `enabled`, `privacy` (`busy`, `basic`, `full`), `events`, `notifications` ([integrations.md](integrations.md#what-is-published)). |

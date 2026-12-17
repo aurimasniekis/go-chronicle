@@ -18,6 +18,7 @@ import (
 
 	"github.com/aurimasniekis/go-x/apperr"
 	"github.com/aurimasniekis/go-x/audit"
+	"github.com/aurimasniekis/go-x/auth/oidc"
 	"github.com/aurimasniekis/go-x/auth/password"
 	"github.com/aurimasniekis/go-x/auth/rbac"
 	"github.com/aurimasniekis/go-x/auth/session"
@@ -102,6 +103,9 @@ type Options struct {
 	Log  *slog.Logger
 	// PasswordParams replaces the cost of password hashing.
 	PasswordParams *password.Params
+	// OIDC adds options to the single sign-on client, after Chronicle's own;
+	// tests give the network policy of a local identity provider here.
+	OIDC []oidc.Option
 }
 
 // New opens the database and wires every service. Close releases it.
@@ -204,6 +208,7 @@ func (a *App) wire(ctx context.Context, o Options) error {
 		return err
 	}
 	users := identity.NewStore(a.Store)
+	users.JITRole = rbac.Role(a.cfg.Auth.OIDC.Role())
 	engine, err := rbac.New(ctx, identity.Policy(), users, rbac.WithLogger(a.log))
 	if err != nil {
 		return err
@@ -216,17 +221,23 @@ func (a *App) wire(ctx context.Context, o Options) error {
 	if err != nil {
 		return err
 	}
-	a.auth, err = webapi.New(webapi.Config{
-		PublicURL: a.cfg.PublicURL(), Users: users, Sessions: a.sessions, RBAC: engine, Domain: identity.Domain,
-		RecoveryKey: recovery, Hasher: hasher, Tokens: tokens,
-	},
-		webapi.WithPrefix(httpapi.Prefix+"/auth"), webapi.WithIssuer("Chronicle"), webapi.WithLogger(a.log),
+	authOpts := []webapi.Option{
+		webapi.WithPrefix(httpapi.Prefix + "/auth"), webapi.WithIssuer("Chronicle"), webapi.WithLogger(a.log),
 		webapi.WithRecorder(a.Store.Audit), webapi.WithSealer(a.Store.Keys.Sealer(store.KeyTOTP)),
 		webapi.WithThrottle(ratelimit.NewBackoff(sqlstore.Backoff(a.Store.DB))),
 		webapi.WithCookie(session.Cookie{Name: "chronicle_session", Secure: strings.HasPrefix(a.cfg.PublicURL(), "https://"), MaxAge: sessionLifetime}),
 		webapi.WithClientIP(func(r *http.Request) netip.Addr { return httpmw.ClientIPFrom(r.Context()) }),
 		webapi.WithLoopbackAlias(true),
-	)
+		webapi.WithSSOPaths("/", "/sign-in"),
+	}
+	sso, err := a.ssoOptions(o.OIDC)
+	if err != nil {
+		return err
+	}
+	a.auth, err = webapi.New(webapi.Config{
+		PublicURL: a.cfg.PublicURL(), Users: users, Sessions: a.sessions, RBAC: engine, Domain: identity.Domain,
+		RecoveryKey: recovery, Hasher: hasher, Tokens: tokens,
+	}, append(authOpts, sso...)...)
 	if err != nil {
 		return err
 	}
@@ -303,6 +314,7 @@ func (a *App) routes(info buildinfo.Info) error {
 	httpapi.AddProposals(ops, httpapi.Proposals{Proposals: a.Proposals, Clients: a.Clients})
 	httpapi.AddClients(ops, httpapi.Proposals{Proposals: a.Proposals, Clients: a.Clients})
 	httpapi.AddSystem(ops, info, a.health, a.Store.Chain)
+	httpapi.AddSSODocs(ops)
 
 	api := http.NewServeMux()
 	a.API = ops.Mount(api, info.Version)

@@ -23,7 +23,7 @@ Every non-secret key is also a flag named by its dotted key, e.g.
 | Key | Environment variable | Default | Description |
 | --- | --- | --- | --- |
 | `http.listen` | `CHRONICLE_HTTP_LISTEN` | `127.0.0.1:8090` | Address to listen on. |
-| `http.external_url` | `CHRONICLE_HTTP_EXTERNAL_URL` | `http://` + listen address | Origin browsers, MCP clients and OAuth callbacks use, such as `https://chronicle.example.com`. Must be an http(s) origin without a path. A listen address `:port` or `0.0.0.0:port` gives `http://localhost:port`; with TLS configured the default is `https://`. |
+| `http.external_url` | `CHRONICLE_HTTP_EXTERNAL_URL` | `http://` + listen address (required with `auth.oidc`) | Origin browsers, MCP clients and OAuth callbacks use, such as `https://chronicle.example.com`. Must be an http(s) origin without a path. A listen address `:port` or `0.0.0.0:port` gives `http://localhost:port`; with TLS configured the default is `https://`. |
 | `http.trusted_proxies` | `CHRONICLE_HTTP_TRUSTED_PROXIES` | none | Addresses or prefixes of reverse proxies whose `X-Forwarded-For` is believed (comma-separated in the environment). |
 | `http.management_listen` | `CHRONICLE_HTTP_MANAGEMENT_LISTEN` | none | Address of a second plain-HTTP listener that serves `/metrics` **without authentication**, plus `/healthz` and `/readyz`. Its requests are not logged at info level. Bind it to a private network only. When set, `chronicle healthcheck` probes `/readyz` on it. `/metrics` on the main listener still needs the `settings:read` permission. |
 | `http.tls_cert` | `CHRONICLE_HTTP_TLS_CERT` | none | PEM certificate file; enables HTTPS together with `tls_key`. Reloaded when it changes. |
@@ -41,8 +41,21 @@ Every non-secret key is also a flag named by its dotted key, e.g.
 | `pulse.credentials` | `CHRONICLE_PULSE_CREDENTIALS`, `CHRONICLE_PULSE_CREDENTIALS_FILE` | none | The NATS `.creds` file Pulse issued for Chronicle, as it is or in base64 (the file form suits a secret mount). Overrides the stored credentials. |
 | `pulse.ca_file` | `CHRONICLE_PULSE_CA_FILE` | none | File with the PEM certificate of Pulse's CA, when it is not publicly trusted. Overrides the `ca` setting. |
 | `pulse.prefix` | `CHRONICLE_PULSE_PREFIX` | `evt.chronicle` | Subject prefix of published events. Overrides the `prefix` setting. |
+| `auth.oidc.issuer` | `CHRONICLE_AUTH_OIDC_ISSUER` | none | Issuer URL of the OpenID Connect provider, such as `https://porch.example.com`. Turns [single sign-on](#oidc-single-sign-on) on. A trailing slash is removed. |
+| `auth.oidc.id` | `CHRONICLE_AUTH_OIDC_ID` | `porch` | Provider ID, part of the callback URL `<external_url>/api/v1/auth/sso/<id>/callback`: lower-case letters, digits, `-` and `_`. |
+| `auth.oidc.client_id` | `CHRONICLE_AUTH_OIDC_CLIENT_ID` | none | Client ID registered at the provider. Required with an issuer. |
+| `auth.oidc.client_secret` | `CHRONICLE_AUTH_OIDC_CLIENT_SECRET`, `CHRONICLE_AUTH_OIDC_CLIENT_SECRET_FILE` | none | Client secret registered at the provider. Required with an issuer. |
+| `auth.oidc.label` | `CHRONICLE_AUTH_OIDC_LABEL` | `Porch` | Text of the sign-in button ("Continue with <label>"). |
+| `auth.oidc.scopes` | `CHRONICLE_AUTH_OIDC_SCOPES` | `openid,email,profile` | Scopes to request; `openid` is always added. |
+| `auth.oidc.provisioning` | `CHRONICLE_AUTH_OIDC_PROVISIONING` | `link` | `link`: only identities linked to an account sign in. `jit`: an unknown identity that passes `email_domains` and `groups` gets a new account. |
+| `auth.oidc.jit_role` | `CHRONICLE_AUTH_OIDC_JIT_ROLE` | `viewer` | Role of accounts created by `jit`: `viewer`, `reviewer`, `manager` or `admin`. |
+| `auth.oidc.email_domains` | `CHRONICLE_AUTH_OIDC_EMAIL_DOMAINS` | none | With `jit`: domains of a verified e-mail address allowed to get an account. |
+| `auth.oidc.groups` | `CHRONICLE_AUTH_OIDC_GROUPS` | none | With `jit`: groups (the `groups` claim) of which a new account must have one. |
+| `auth.oidc.require_second_factor` | `CHRONICLE_AUTH_OIDC_REQUIRE_SECOND_FACTOR` | `false` | Users with two-factor authentication on also send their code after single sign-on. |
+| `auth.oidc.allow_private_network` | `CHRONICLE_AUTH_OIDC_ALLOW_PRIVATE_NETWORK` | `false` | Allow a provider on a private or loopback address. |
 
-Secrets (`secrets.master_key`, `bootstrap.password`, `google.client_secret`, `pulse.credentials`) may be given as the
+Secrets (`secrets.master_key`, `bootstrap.password`, `google.client_secret`, `pulse.credentials`,
+`auth.oidc.client_secret`) may be given as the
 variable, as `<NAME>_FILE` (the file's content), or as a reference
 `file:/path` or `env:NAME`. In the YAML file only references are accepted.
 
@@ -80,6 +93,30 @@ log:
   throttling are the real ones.
 - MCP uses Streamable HTTP; the proxy must not buffer responses of `/mcp`
   and `/api/v1/changes` (server-sent events).
+
+### OIDC (single sign-on)
+
+People can sign in through one OpenID Connect provider, such as Porch, next to
+their password. It is configured only here, never stored in the database:
+
+```sh
+CHRONICLE_HTTP_EXTERNAL_URL=https://chronicle.example.com
+CHRONICLE_AUTH_OIDC_ISSUER=https://porch.example.com
+CHRONICLE_AUTH_OIDC_CLIENT_ID=chronicle
+CHRONICLE_AUTH_OIDC_CLIENT_SECRET_FILE=/run/secrets/chronicle_oidc_client_secret
+CHRONICLE_AUTH_OIDC_LABEL=Porch
+CHRONICLE_AUTH_OIDC_PROVISIONING=link
+```
+
+The issuer must be an `https` URL (a plain `http` issuer is refused at startup), and
+`http.external_url` is required: the server will not start with `auth.oidc` without it.
+
+Register `https://chronicle.example.com/api/v1/auth/sso/porch/callback` as the
+client's redirect URI (`porch` is `auth.oidc.id`). The server checks the section at
+startup and refuses to start when it is incomplete (an issuer without a client ID
+or secret, an unknown provisioning mode or role, `email_domains` or `groups`
+without `jit`); it logs the callback URL it uses. Provider setup, linking and
+what is audited: [integrations](integrations.md#oidc-single-sign-on).
 
 ## Settings
 

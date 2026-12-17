@@ -41,6 +41,7 @@ example, is split between [MCP for agents](/guide/mcp), [Policies and approvals]
 | Terraform | `docs/terraform.md`, regions `setup` and `behaviour` |
 | Installation | `docs/installation.md` |
 | Configuration | `docs/configuration.md` |
+| Single sign-on | `docs/integrations.md`, region `sso` |
 | Security | `docs/security.md` |
 | Health and metrics | `docs/architecture.md`, region `health` |
 | Backup and retention | `docs/backup.md` |

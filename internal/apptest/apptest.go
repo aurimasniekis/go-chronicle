@@ -36,6 +36,7 @@ type Server struct {
 	tb  testing.TB
 
 	cfg     config.Config
+	options func(*app.Options)
 	handler atomic.Pointer[http.Handler]
 }
 
@@ -43,7 +44,14 @@ type Server struct {
 // configure functions change the configuration before the server starts.
 func New(tb testing.TB, configure ...func(*config.Config)) *Server {
 	tb.Helper()
-	s := &Server{tb: tb, cfg: config.Config{
+	return NewWith(tb, nil, configure...)
+}
+
+// NewWith is New with options for the app, such as the network policy of a
+// local identity provider.
+func NewWith(tb testing.TB, options func(*app.Options), configure ...func(*config.Config)) *Server {
+	tb.Helper()
+	s := &Server{tb: tb, options: options, cfg: config.Config{
 		Data:      config.Data{Dir: tb.TempDir()},
 		Bootstrap: config.Bootstrap{Username: AdminName, Password: gxconfig.NewSecret(AdminPassword)},
 	}}
@@ -76,9 +84,11 @@ func New(tb testing.TB, configure ...func(*config.Config)) *Server {
 
 func (s *Server) open() error {
 	cheap := password.OWASPMinimumParams()
-	a, err := app.New(s.tb.Context(), s.cfg, app.Options{
-		Info: buildinfo.Info{Version: "test"}, Log: slog.New(slog.DiscardHandler), PasswordParams: &cheap,
-	})
+	o := app.Options{Info: buildinfo.Info{Version: "test"}, Log: slog.New(slog.DiscardHandler), PasswordParams: &cheap}
+	if s.options != nil {
+		s.options(&o)
+	}
+	a, err := app.New(s.tb.Context(), s.cfg, o)
 	if err != nil {
 		return err
 	}
@@ -142,6 +152,16 @@ func (s *Server) SignIn(username, pw string) *Client {
 
 // Admin returns the signed-in administrator.
 func (s *Server) Admin() *Client { s.tb.Helper(); return s.SignIn(AdminName, AdminPassword) }
+
+// NoRedirects returns the same browser, with the same cookies, that answers
+// redirects instead of following them, as single sign-on needs.
+func (c *Client) NoRedirects() *Client {
+	cp := *c
+	h := *c.http
+	h.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	cp.http = &h
+	return &cp
+}
 
 // WithoutCSRF returns the same browser without the CSRF token.
 func (c *Client) WithoutCSRF() *Client { cp := *c; cp.csrf = ""; return &cp }

@@ -1,4 +1,7 @@
-/** Documents of the sign-in API (/auth/*, go-x auth/webapi), which openapi.yaml does not describe. */
+/**
+ * Documents of the sign-in API (/auth/*, go-x auth/webapi). openapi.yaml describes only its single sign-on endpoints
+ * (link, identities: see schema.gen.ts); the rest is here.
+ */
 
 /** One thing a user may do, such as tasks:write. `*` matches everything. */
 export interface PermissionGrant {

@@ -300,11 +300,11 @@ export function TextField({
 }
 
 /** LinesField is a list, one entry per line. */
-export function LinesField({ name, label, hint, className, placeholder, minRows = 2 }: Common & { placeholder?: string; minRows?: number }) {
+export function LinesField({ name, label, hint, className, placeholder, minRows = 2, readOnly }: Common & { placeholder?: string; minRows?: number; readOnly?: boolean }) {
   const f = useField<string>(name)
   return (
     <Field label={label} hint={hint} error={f.error} className={className}>
-      {(p) => <Textarea {...p} mono minRows={minRows} maxRows={12} spellCheck={false} autoCapitalize="none" placeholder={placeholder} value={f.value} readOnly={f.readOnly} onChange={(e) => f.set(e.target.value)} />}
+      {(p) => <Textarea {...p} mono minRows={minRows} maxRows={12} spellCheck={false} autoCapitalize="none" placeholder={placeholder} value={f.value} readOnly={f.readOnly || readOnly} onChange={(e) => f.set(e.target.value)} />}
     </Field>
   )
 }
@@ -336,12 +336,12 @@ export function SelectField({ name, label, hint, className, options }: Common & 
   )
 }
 
-export function SwitchField({ name, label, hint }: Common) {
+export function SwitchField({ name, label, hint, readOnly }: Common & { readOnly?: boolean }) {
   const f = useField<boolean>(name)
   const id = React.useId()
   return (
     <div className="flex items-start gap-3">
-      <Switch id={id} checked={f.value} disabled={f.readOnly} onCheckedChange={f.set} className="mt-0.5" aria-describedby={hint || f.error ? `${id}-hint` : undefined} />
+      <Switch id={id} checked={f.value} disabled={f.readOnly || readOnly} onCheckedChange={f.set} className="mt-0.5" aria-describedby={hint || f.error ? `${id}-hint` : undefined} />
       <div>
         <label htmlFor={id} className="text-[13px] font-medium text-primary">
           {label}

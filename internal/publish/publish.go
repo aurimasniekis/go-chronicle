@@ -148,6 +148,7 @@ func (p *Publisher) Emit(ctx context.Context, tx *sqlitedb.Tx, e Event) error {
 	if err != nil {
 		return err
 	}
+	ps = settings.Apply(p.st, ps)
 	if e.Time.IsZero() {
 		e.Time = p.Now()
 	}

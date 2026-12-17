@@ -50,7 +50,6 @@ type Pulse struct {
 	state   string
 	err     string
 	since   time.Time
-	cliID   string
 	relay   *outbox.Relay
 	connect func(url string, opts ...pulse.Option) (*pulse.Client, error)
 }
@@ -72,11 +71,11 @@ func (p *Pulse) setState(state, msg string) {
 
 // ensure returns a connected client for the current settings.
 func (p *Pulse) ensure(ctx context.Context) (*pulse.Client, error) {
-	cfg, err := settings.Get[settings.Pulse](ctx, p.st.Read())
+	cfg, err := settings.Effective[settings.Pulse](ctx, p.st)
 	if err != nil {
 		return nil, err
 	}
-	creds, err := settings.Secret[settings.Pulse](ctx, p.st)
+	creds, err := settings.EffectiveSecret[settings.Pulse](ctx, p.st)
 	if err != nil {
 		return nil, err
 	}
@@ -100,9 +99,6 @@ func (p *Pulse) ensure(ctx context.Context) (*pulse.Client, error) {
 		pulse.WithNATSOptions(nats.Timeout(10*time.Second), nats.MaxReconnects(-1))}
 	if creds != "" {
 		opts = append(opts, pulse.WithCreds([]byte(creds)))
-		p.cliID, _ = pulse.ClientIDFromCreds([]byte(creds))
-	} else {
-		p.cliID = ""
 	}
 	if cfg.CA != "" {
 		opts = append(opts, pulse.WithCA([]byte(cfg.CA)))
@@ -162,10 +158,13 @@ func (p *Pulse) Test(ctx context.Context) PulseStatus {
 
 // Status reports the connection and the outbox.
 func (p *Pulse) Status(ctx context.Context) PulseStatus {
-	cfg, _ := settings.Get[settings.Pulse](ctx, p.st.Read())
+	cfg, _ := settings.Effective[settings.Pulse](ctx, p.st)
 	p.mu.Lock()
-	s := PulseStatus{State: p.state, Error: p.err, Since: p.since, ClientID: p.cliID}
+	s := PulseStatus{State: p.state, Error: p.err, Since: p.since}
 	p.mu.Unlock()
+	if creds, _ := settings.EffectiveSecret[settings.Pulse](ctx, p.st); creds != "" {
+		s.ClientID, _ = pulse.ClientIDFromCreds([]byte(creds))
+	}
 	if !cfg.Enabled {
 		s.State, s.Error = PulseDisabled, ""
 	} else if s.State == PulseDisabled {

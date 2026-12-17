@@ -113,8 +113,18 @@ func New(ctx context.Context, cfg config.Config, o Options) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
-	settings.SetOverrides(st, settings.Overrides{Google: settings.GoogleOverrides{
-		ClientID: strings.TrimSpace(cfg.Google.ClientID), ClientSecret: strings.TrimSpace(cfg.Google.ClientSecret.Value())}})
+	pulseCreds, pulseCA, err := cfg.Pulse.Resolve()
+	if err != nil {
+		return nil, err
+	}
+	pulseOv, err := settings.NewPulseOverrides(cfg.Pulse.URL, pulseCreds, pulseCA, cfg.Pulse.Prefix)
+	if err != nil {
+		return nil, err
+	}
+	settings.SetOverrides(st, settings.Overrides{
+		Google: settings.GoogleOverrides{ClientID: strings.TrimSpace(cfg.Google.ClientID), ClientSecret: strings.TrimSpace(cfg.Google.ClientSecret.Value())},
+		Pulse:  pulseOv,
+	})
 	a := &App{Store: st, cfg: cfg, log: o.Log}
 	a.Catalog = catalog.New(st)
 	a.Connector = connector.New(st, a.Catalog, cfg.PublicURL(), o.Log)

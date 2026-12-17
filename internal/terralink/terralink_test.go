@@ -21,6 +21,7 @@ import (
 	"github.com/aurimasniekis/go-chronicle/internal/apptest"
 	"github.com/aurimasniekis/go-chronicle/internal/catalog"
 	"github.com/aurimasniekis/go-chronicle/internal/clients"
+	gcfg "github.com/aurimasniekis/go-chronicle/internal/config"
 	"github.com/aurimasniekis/go-chronicle/internal/policy"
 	"github.com/aurimasniekis/go-chronicle/internal/provider"
 	"github.com/aurimasniekis/go-chronicle/internal/settings"
@@ -636,5 +637,42 @@ func TestDataSources(t *testing.T) {
 	}
 	if list, _ := out["accounts"].([]any); len(list) != 1 || list[0].(map[string]any)["id"] != acc.ID {
 		t.Fatalf("accounts: %v", out)
+	}
+}
+
+// TestSettingsManagedFieldsPlanNoDifference: a section whose fields the
+// configuration sets reads back its effective values, and the values the
+// Terraform configuration wrote stay as written, so a plan finds nothing.
+func TestSettingsManagedFieldsPlanNoDifference(t *testing.T) {
+	const cfgID = "cfg-1234.apps.googleusercontent.com"
+	s := apptest.New(t, func(c *gcfg.Config) {
+		c.Google = gcfg.Google{ClientID: cfgID}
+		c.Pulse = gcfg.Pulse{Prefix: "evt.cfg"}
+	})
+	h := harness(t, s)
+
+	values := `{"write": false}`
+	g := h.Create("settings", map[string]any{"section": "google", "values": values})
+	if !strings.Contains(g.Values["effective"].(string), cfgID) {
+		t.Fatalf("effective does not show the configured client: %v", g.Values["effective"])
+	}
+	if got := h.Read("settings", g); got.Values["values"] != values || got.Values["effective"] != g.Values["effective"] {
+		t.Fatalf("read after create differs: %v", got.Values)
+	}
+	// Writing the managed value itself is accepted too, and changes nothing.
+	same := `{"client_id": "` + cfgID + `", "write": false}`
+	g = h.Update("settings", g, map[string]any{"section": "google", "values": same})
+	if got := h.Read("settings", g); got.Values["values"] != same {
+		t.Fatalf("read after update differs: %v", got.Values)
+	}
+	// A different value for a managed field is refused.
+	if _, err := h.TryUpdate("settings", g, map[string]any{"section": "google", "values": `{"client_id": "other-1.apps.googleusercontent.com"}`}); err == nil || !strings.Contains(err.Error(), "CHRONICLE_GOOGLE_CLIENT_ID") {
+		t.Fatalf("a managed field changed: %v", err)
+	}
+
+	pv := `{"enabled": true, "prefix": "evt.cfg"}`
+	p := h.Create("settings", map[string]any{"section": "pulse", "values": pv})
+	if got := h.Read("settings", p); got.Values["values"] != pv || !strings.Contains(got.Values["effective"].(string), `"prefix":"evt.cfg"`) {
+		t.Fatalf("pulse read differs: %v", got.Values)
 	}
 }

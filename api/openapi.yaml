@@ -2303,6 +2303,14 @@ components:
           description: Credentials are stored
           readOnly: true
           type: boolean
+        managed_fields:
+          description: "Fields set by the server's configuration (enabled, url, prefix, ca, credentials): shown as effective, read-only"
+          items:
+            type: string
+          readOnly: true
+          type:
+            - array
+            - "null"
         prefix:
           description: Subject prefix of published events
           type: string

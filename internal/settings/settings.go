@@ -89,6 +89,9 @@ type Pulse struct {
 	Credentials      string `json:"credentials,omitempty" writeOnly:"true" maxLength:"16384" doc:"A NATS .creds file for Chronicle; leave out to keep the stored one"`
 	ClearCredentials bool   `json:"clear_credentials,omitempty" writeOnly:"true" doc:"Remove the stored credentials"`
 	HasCredentials   bool   `json:"has_credentials" readOnly:"true" doc:"Credentials are stored"`
+	// Managed lists the fields the configuration sets; they are shown with
+	// their effective values and cannot be changed through the API.
+	Managed []string `json:"managed_fields,omitempty" readOnly:"true" doc:"Fields set by the server's configuration (enabled, url, prefix, ca, credentials): shown as effective, read-only"`
 }
 
 // Google is the OAuth client Chronicle uses to connect Google accounts.
@@ -242,6 +245,7 @@ func Put[T Section](ctx context.Context, st *store.Store, v T, check func(T) err
 	case *Pulse:
 		newSecret, clear = p.Credentials, p.ClearCredentials
 		p.Credentials, p.ClearCredentials, p.HasCredentials = "", false, false
+		p.Managed = nil
 	case *Google:
 		newSecret, clear = strings.TrimSpace(p.ClientSecret), p.ClearClientSecret
 		p.ClientSecret, p.ClearClientSecret, p.HasClientSecret = "", false, false

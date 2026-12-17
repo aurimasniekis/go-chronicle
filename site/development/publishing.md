@@ -73,12 +73,14 @@ Two things in `site/.vitepress/config.mts` make the shared files work in both pl
 ## Screenshots
 
 The screenshots in `site/public/screenshots/` are 1440 × 900 captures of the real web interface, each in the dark
-(`-dark`) and the light (`-light`) theme. They are taken by `site/scripts/take-shots.mjs`, which:
+(`-dark`) and the light (`-light`) theme; the `phone-` ones are a 390 px wide window at twice the pixel density, which
+the README shows. They are taken by `site/scripts/take-shots.mjs`, which:
 
 1. starts a throwaway Radicale CalDAV server in Docker (the image and users of `make radicale`, on a free port, with no
    stored data), and creates sample Work, Personal and Family calendars with invented events in it over CalDAV;
 2. starts `bin/chronicle serve` on a free port with a fresh data directory, connects the CalDAV account through the
-   admin API, sets calendar policies, and creates a sample MCP client;
+   admin API, sets the account's MCP policy with two calendars setting their own, and creates a sample MCP client with
+   a grant for the account;
 3. has that client propose changes through the agent API, so the approval queue has something in it;
 4. drives Chromium through the pages, then stops everything and deletes the data.
 

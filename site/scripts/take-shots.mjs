@@ -213,14 +213,22 @@ async function arrange() {
   });
   const byName = Object.fromEntries(cals.map((c) => [c.name, c]));
   const work = byName.Work;
+
+  // The account's policy covers its calendars, also those found later; Work follows it, Personal and Family set
+  // their own.
+  const account = (await api('GET', '/accounts')).body.items[0];
+  const acc = await api('GET', `/accounts/${account.id}`);
+  await api('PUT', `/accounts/${account.id}/policy`, {
+    policy: 'approval_required',
+    restrictions: { ...acc.body.restrictions, conflicts: 'require_approval', hidden_fields: ['attendees'] },
+  }, acc.etag);
   await configure(work.id, (c) => ({
     alias: 'work',
-    policy: 'approval_required',
-    restrictions: { ...c.restrictions, conflicts: 'require_approval', hidden_fields: ['attendees'] },
+    policy_source: 'account',
     publishing: { ...c.publishing, enabled: true, privacy: 'basic' },
   }));
-  await configure(byName.Personal.id, () => ({ alias: 'personal', policy: 'availability_only' }));
-  await configure(byName.Family.id, () => ({ alias: 'family', policy: 'read_only' }));
+  await configure(byName.Personal.id, () => ({ alias: 'personal', policy_source: 'calendar', policy: 'availability_only' }));
+  await configure(byName.Family.id, () => ({ alias: 'family', policy_source: 'calendar', policy: 'read_only' }));
 
   const created = await api('POST', '/mcp-clients', {
     name: 'Scheduling assistant',
@@ -232,8 +240,8 @@ async function arrange() {
   const clientId = created.body.client.id;
   const client = await api('GET', `/mcp-clients/${clientId}`);
   await api('PUT', `/mcp-clients/${clientId}/grants`, {
+    account_grants: [{ account: account.id, access: 'write' }],
     grants: [
-      { calendar: work.id, access: 'write' },
       { calendar: byName.Personal.id, access: 'availability' },
       { calendar: byName.Family.id, access: 'read' },
     ],
@@ -358,6 +366,10 @@ try {
     await page.getByText('Home server').first().waitFor();
     await shot('calendars');
 
+    await page.getByRole('button', { name: /^MCP policy of Home server/ }).click();
+    await page.getByRole('dialog').first().waitFor();
+    await shot('account-policy');
+
     await page.goto(base + `/calendars?calendar=${ids.workId}`);
     await page.getByRole('dialog').first().waitFor();
     await shot('calendar-policy');
@@ -370,6 +382,37 @@ try {
     await page.getByText('event.rescheduled').first().waitFor();
     await shot('event-catalogue');
     await ctx.close();
+
+    // A 390 px wide window, not a phone.
+    const phone = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      deviceScaleFactor: 2,
+      isMobile: true,
+      hasTouch: true,
+      timezoneId: TZ,
+      locale: 'en-GB',
+      colorScheme: theme,
+    });
+    await phone.addInitScript((t) => localStorage.setItem('chronicle.ui.v1', JSON.stringify({ theme: t })), theme);
+    const mobile = await phone.newPage();
+    await mobile.goto(base + '/sign-in');
+    await mobile.getByLabel('Username').fill('admin');
+    await mobile.getByLabel('Password').fill(password);
+    await mobile.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await mobile.getByRole('heading', { level: 1, name: 'Approvals' }).waitFor();
+    const phoneShot = async (name) => {
+      await mobile.locator('[aria-busy="true"], .animate-shimmer').first().waitFor({ state: 'detached', timeout: 15000 }).catch(() => {});
+      await mobile.evaluate(() => document.fonts.ready);
+      await mobile.waitForTimeout(1000);
+      await mobile.screenshot({ path: path.join(out, `phone-${name}-${theme}.png`) });
+      console.log('shot', `phone-${name}-${theme}`);
+    };
+    await mobile.getByRole('button', { name: /Quarterly planning/ }).first().waitFor();
+    await phoneShot('approvals');
+    await mobile.goto(base + `/?proposal=${ids.movedId}`);
+    await mobile.getByText('Ana asked to move the design review', { exact: false }).first().waitFor();
+    await phoneShot('proposal');
+    await phone.close();
   }
   await browser.close();
 } finally {

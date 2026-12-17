@@ -193,7 +193,7 @@ function Grants({ client, manage }: { client: McpClient; manage: boolean }) {
                 value={accChoice(a.id)}
                 disabled={!manage}
                 onChange={(e) => setDraft((d) => ({ ...d, acc: { ...d.acc, [a.id]: e.target.value as GrantChoice } }))}
-                className="w-36"
+                className="w-48"
               >
                 {ACCESS.map((x) => (
                   <option key={x.value} value={x.value}>
@@ -201,7 +201,7 @@ function Grants({ client, manage }: { client: McpClient; manage: boolean }) {
                   </option>
                 ))}
               </NativeSelect>
-              <span className="flex w-36 items-center gap-1.5 text-micro text-muted">{accDirty(a.id) && 'unsaved'}</span>
+              <span className="flex w-32 items-center gap-1.5 text-micro text-muted">{accDirty(a.id) && 'unsaved'}</span>
             </div>
           </div>
           {cals.length > 0 && (
@@ -267,13 +267,13 @@ function GrantRow({
           <span className="truncate">{cal.name}</span>
           <span className="font-mono text-micro font-normal text-muted">{cal.alias}</span>
         </label>
-        <span className="mt-0.5 flex items-center gap-1.5 pl-[18px] text-meta font-normal text-muted">
+        <span className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 pl-[18px] text-meta font-normal text-muted">
           Policy <PolicyBadge policy={cal.policy} />
-          {cal.policy_source === 'account' && <span>from the account</span>}
+          {cal.policy_source === 'account' && <span className="whitespace-nowrap">from the account</span>}
         </span>
       </div>
       <div className="flex items-center gap-2 pl-[18px] sm:pl-0">
-        <NativeSelect id={id} value={value} disabled={readOnly} onChange={(e) => onChange(e.target.value as CalendarChoice)} className="w-36" aria-describedby={`${id}-effective`}>
+        <NativeSelect id={id} value={value} disabled={readOnly} onChange={(e) => onChange(e.target.value as CalendarChoice)} className="w-48" aria-describedby={`${id}-effective`}>
           <option value="account">Account’s ({accountLabel})</option>
           {ACCESS.map((a) => (
             <option key={a.value} value={a.value}>
@@ -281,7 +281,7 @@ function GrantRow({
             </option>
           ))}
         </NativeSelect>
-        <span id={`${id}-effective`} className="flex w-36 items-center gap-1.5" title={lowered ? 'Lowered by the calendar’s policy or the account’s permissions' : undefined}>
+        <span id={`${id}-effective`} className="flex w-32 items-center gap-1.5" title={lowered ? 'Lowered by the calendar’s policy or the account’s permissions' : undefined}>
           <span className="sr-only">Effective access:</span>
           <EffectiveBadge access={effective} />
           {changed && <span className="text-micro text-muted">unsaved</span>}

@@ -57,8 +57,9 @@ None of it is anyone's real calendar. The interface has a dark and a light theme
 <div class="chronicle-gallery">
 <Shot name="approvals" alt="The Approvals page: the queue of pending proposals from an MCP client, and the selected one: a new event, the client's justification, the conflict it would cause and the day around it" caption="The approval queue" />
 <Shot name="calendar" alt="The Calendar page: a week of events from the Work, Personal and Family calendars, with a mini month and the calendar list" caption="The week view of the synchronized calendars" />
-<Shot name="calendar-policy" alt="The Calendars page with the Work calendar's sheet open: its name, alias, colour, time zone, synchronization and the MCP policy, set to approval required" caption="A calendar's MCP policy" />
-<Shot name="mcp-client" alt="The MCP & Events page with an MCP client's sheet open on its grants, listing each calendar with the grant and the effective access" caption="An MCP client and its calendar grants" />
+<Shot name="account-policy" alt="The MCP policy of the Home server account: approval required and the restrictions, for every calendar that does not set its own; Family and Personal set their own" caption="An account's MCP policy, for all its calendars" />
+<Shot name="calendar-policy" alt="The Work calendar's sheet: its name, alias, colour, time zone, synchronization, and its MCP policy following the account's" caption="A calendar that follows its account's policy" />
+<Shot name="mcp-client" alt="The MCP & Events page with an MCP client's sheet open on its grants: write for the Home server account, Family and Personal granted on their own, and the effective access of each" caption="An MCP client and its grants" />
 </div>
 
 </div>

@@ -1,4 +1,27 @@
-# Chronicle
+<p align="center">
+  <img src="site/public/logo.svg" alt="" width="72" height="72">
+</p>
+
+<h1 align="center">Chronicle</h1>
+
+<p align="center">
+  <strong>Your calendars in one place. Agents ask before they change them.</strong><br>
+  A self-hosted calendar aggregation service: one Go binary on SQLite with an embedded web UI that keeps Google and
+  CalDAV calendars in sync, an MCP server with per-account and per-calendar policies, and an approval queue for every
+  change an agent wants to make.
+</p>
+
+<p align="center">
+  <a href="https://aurimasniekis.github.io/go-chronicle/">Documentation</a> ·
+  <a href="#quick-start">Quick start</a> ·
+  <a href="docs/installation.md">Install</a> ·
+  <a href="docs/mcp.md">Connect an agent</a> ·
+  <a href="#known-limits">Known limits</a>
+</p>
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="site/public/screenshots/approvals-dark.png"><img src="site/public/screenshots/approvals-light.png" alt="The approval queue: three changes a scheduling assistant proposed on the Work calendar, and the selected one: a new event, the assistant's reason, the meeting it conflicts with and the day around it"></picture>
+
+## What it does
 
 <!-- #region intro -->
 
@@ -32,6 +55,20 @@ controlled access to them over MCP:
 The server is one static Go binary with the web interface embedded.
 
 <!-- #endregion intro -->
+
+The screenshots are the real web interface with invented calendars on a throwaway Radicale server
+(`make site-shots`); the phone pictures are a 390 px wide browser window, not a phone. They follow GitHub's light or
+dark theme.
+
+| | |
+|---|---|
+| <picture><source media="(prefers-color-scheme: dark)" srcset="site/public/screenshots/proposal-dark.png"><img src="site/public/screenshots/proposal-light.png" alt="A proposal to move the design review: the assistant's reason, the old and new times, and the day around it"></picture><br>**A proposal, with the agent's reason and the day around it** | <picture><source media="(prefers-color-scheme: dark)" srcset="site/public/screenshots/calendar-dark.png"><img src="site/public/screenshots/calendar-light.png" alt="The week view of the Work, Personal and Family calendars"></picture><br>**The week across every calendar** |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="site/public/screenshots/account-policy-dark.png"><img src="site/public/screenshots/account-policy-light.png" alt="The MCP policy of an account: an access level and restrictions for every calendar that does not set its own"></picture><br>**One policy for the whole account** | <picture><source media="(prefers-color-scheme: dark)" srcset="site/public/screenshots/mcp-client-dark.png"><img src="site/public/screenshots/mcp-client-light.png" alt="An MCP client's calendars: a grant for the account, with Family and Personal set on their own, and the access that results"></picture><br>**What each MCP client may do** |
+
+<p align="center">
+  <picture><source media="(prefers-color-scheme: dark)" srcset="site/public/screenshots/phone-approvals-dark.png"><img src="site/public/screenshots/phone-approvals-light.png" alt="The approval queue in a phone-sized window" width="220"></picture>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="site/public/screenshots/phone-proposal-dark.png"><img src="site/public/screenshots/phone-proposal-light.png" alt="A proposal in a phone-sized window" width="220"></picture>
+</p>
 
 <!-- #region quick-start -->
 
@@ -104,11 +141,14 @@ Every command that opens the server accepts `-config <file>` (default
 
    Calendars found on the account are synchronized, but start **hidden** from
    MCP clients and unpublished.
-2. **Set policies.** Open a calendar on the Calendars page and choose its MCP
-   policy and restrictions, and, if wanted, publishing.
+2. **Set policies.** On the Calendars page, set the account's MCP policy and
+   restrictions (*MCP policy* on the account); they cover every calendar of
+   the account, also those it gets later. A calendar that needs something
+   else sets its own in its sheet, where publishing is set too.
 3. **Add an MCP client** (MCP & Events → MCP clients). Creating a client shows
-   its first token once. Grant it calendars (`availability`, `read`,
-   `propose` or `write`); a new client sees nothing until it has grants.
+   its first token once. Grant it an account or single calendars
+   (`availability`, `read`, `propose` or `write`); a calendar's grant wins
+   over its account's. A new client sees nothing until it has grants.
 4. **Connect an agent.** The MCP endpoint is `<external_url>/mcp` (Streamable
    HTTP) and authenticates with the client token as a bearer token. A typical
    client configuration:
@@ -140,8 +180,8 @@ Every command that opens the server accepts `-config <file>` (default
 | --- | --- |
 | **Approvals** (`/`) | The proposal queue with status filters; a proposal's detail shows the field-by-field changes, the client's justification, conflicts, a timeline of the day around the event and the proposal's history. Reviewers approve, edit and approve, reject, or retry failed proposals. |
 | **Calendar** (`/calendar`) | Week and agenda views of the synchronized calendars with a mini month and a calendar list; an event sheet with the event's details. Private events appear as busy blocks without `events:private`. |
-| **Calendars** (`/calendars`) | Connected accounts (status, test, refresh, synchronize, edit, remove) and connecting new Google or CalDAV accounts. A calendar's sheet sets its display name, alias, colour, time zone, synchronization, visibility, MCP policy, restrictions and publishing, and shows its sync state. |
-| **MCP & Events** (`/integrations`) | Tabs for MCP clients (details, grants, tokens, request log), Pulse (connection settings, status, outbox), webhooks (configuration, deliveries, test, secret rotation), published events and the event catalogue. |
+| **Calendars** (`/calendars`) | Connected accounts (status, test, refresh, synchronize, edit, remove) and connecting new Google or CalDAV accounts. An account's MCP policy and restrictions apply to all its calendars; a calendar's sheet sets its display name, alias, colour, time zone, synchronization, visibility, publishing, and either follows the account's policy or sets its own, and shows its sync state. |
+| **MCP & Events** (`/integrations`) | Tabs for MCP clients (details, grants per account or calendar, tokens, request log), Pulse (connection settings, status, outbox), webhooks (configuration, deliveries, test, secret rotation), published events and the event catalogue. |
 | **Settings** (`/settings`) | General, Synchronization, Approvals, Retention, Google, CalDAV and Webhooks settings; Users & Access, Authentication (password, two-factor, recovery codes, sessions), API Tokens; Audit Logs and System Health. |
 
 Pages and actions are shown according to the signed-in user's role
@@ -149,6 +189,32 @@ Pages and actions are shown according to the signed-in user's role
 [docs/security.md](docs/security.md#people-roles-and-sessions)).
 
 <!-- #endregion web-interface -->
+
+<!-- #region known-limits -->
+
+## Known limits
+
+Not verified:
+
+- **Nothing here has run against the real Google Calendar API.** The Google provider and push notifications are
+  written from Google's documentation and tested against a fake HTTP server built from the same reading. Push
+  notifications also need an HTTPS external URL that Google can reach.
+- **CalDAV has been run against Radicale only**, not iCloud, Fastmail, Nextcloud or other servers.
+- **Publishing to a real Pulse/NATS server has not been run**; the outbox and the event contents are tested.
+- **A real MCP client (Claude, Cursor) has not been connected.** The MCP endpoint and the agent API are tested end to
+  end in the test suite.
+
+By design or not yet done (see [the implementation plan](docs/implementation-plan.md#remaining)):
+
+- Moves between calendars are a create and a delete; recurring events cannot be moved between calendars.
+- CalDAV scheduling (iTIP/iMIP) is not implemented: attendee changes do not send invitations on CalDAV.
+- Rate limits are in memory and reset at restart.
+- No single sign-on provider is configured by the server yet.
+- No backup command: back up the data directory and the master key ([backup](docs/backup.md)).
+- No tagged release yet; release archives and images (`ghcr.io/aurimasniekis/chronicle`,
+  `docker.io/aurimasniekis/chronicle`) are built from version tags.
+
+<!-- #endregion known-limits -->
 
 ## Documentation
 
@@ -170,7 +236,17 @@ The documentation is also published as a website,
 | [docs/implementation-plan.md](docs/implementation-plan.md) | What is done and what remains. |
 | [api/openapi.yaml](api/openapi.yaml) | OpenAPI document of the admin API (`/api/v1`). |
 
-See also [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md).
+## Development
+
+```sh
+make check      # vet, golangci-lint, gofmt and race tests
+make radicale   # a local CalDAV server for the integration and end-to-end tests
+make e2e        # Playwright against the real binary
+make site       # build the documentation site
+```
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the rules, [docs/development.md](docs/development.md) for the details,
+[CHANGELOG.md](CHANGELOG.md) for what changed and [SECURITY.md](SECURITY.md) to report a vulnerability.
 
 ## License
 

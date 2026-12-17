@@ -139,8 +139,9 @@ tagged release yet). Known defects are listed at the end.
 
 ### Operations
 
-- No tagged releases, release binaries or published images.
-- Builds set only `main.version`; commit and build date are empty.
+- No tagged release yet. The release workflow builds archives and pushes
+  images to GHCR and Docker Hub from a `v*` tag; GoReleaser sets version,
+  commit and date, `make build` and the Dockerfile only the version.
 - No backup command; back up the data directory (database, snapshots) and
   the master key.
 

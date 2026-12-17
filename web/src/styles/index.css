@@ -1,0 +1,303 @@
+@import 'tailwindcss';
+@import '@fontsource-variable/inter';
+@import '@fontsource-variable/jetbrains-mono';
+@import 'sonner/dist/styles.css';
+@import './tokens.css';
+
+/* The Tailwind palette is switched off: components can only use the semantic
+   colours below. */
+@theme {
+  --color-*: initial;
+
+  --font-sans: 'Inter Variable', Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: 'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+
+  /* Type scale. */
+  --text-large-title: 1.75rem;
+  --text-large-title--line-height: 2.125rem;
+  --text-large-title--letter-spacing: -0.025em;
+  --text-large-title--font-weight: 700;
+  --text-title: 1.25rem;
+  --text-title--line-height: 1.75rem;
+  --text-title--letter-spacing: -0.02em;
+  --text-title--font-weight: 600;
+  --text-section: 0.8125rem;
+  --text-section--line-height: 1.25rem;
+  --text-section--letter-spacing: -0.01em;
+  --text-section--font-weight: 600;
+  --text-item: 0.875rem;
+  --text-item--line-height: 1.25rem;
+  --text-item--font-weight: 500;
+  --text-body: 0.875rem;
+  --text-body--line-height: 1.375rem;
+  --text-meta: 0.75rem;
+  --text-meta--line-height: 1rem;
+  --text-meta--font-weight: 500;
+  --text-micro: 0.6875rem;
+  --text-micro--line-height: 0.875rem;
+  --text-micro--font-weight: 500;
+
+  /* Radii: 6 chips · 8 controls · 10 cards · 12 modals and sheets. */
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 10px;
+  --radius-xl: 12px;
+
+  --shadow-float: 0 16px 40px var(--shadow-color), 0 0 0 1px var(--border-default);
+  --shadow-card: 0 24px 48px -24px var(--shadow-color);
+
+  --ease-standard: cubic-bezier(0.16, 1, 0.3, 1);
+  --default-transition-duration: 150ms;
+  --default-transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+
+  --animate-fade-in: fade-in 150ms cubic-bezier(0.16, 1, 0.3, 1);
+  --animate-fade-out: fade-out 150ms cubic-bezier(0.16, 1, 0.3, 1);
+  --animate-pop-in: pop-in 150ms cubic-bezier(0.16, 1, 0.3, 1);
+  --animate-pop-out: pop-out 120ms cubic-bezier(0.16, 1, 0.3, 1);
+  --animate-sheet-right-in: sheet-right-in 220ms cubic-bezier(0.16, 1, 0.3, 1);
+  --animate-sheet-right-out: sheet-right-out 180ms cubic-bezier(0.16, 1, 0.3, 1);
+  --animate-sheet-up-in: sheet-up-in 220ms cubic-bezier(0.16, 1, 0.3, 1);
+  --animate-sheet-up-out: sheet-up-out 180ms cubic-bezier(0.16, 1, 0.3, 1);
+  --animate-shimmer: shimmer 1.6s linear infinite;
+
+  @keyframes fade-in {
+    from {
+      opacity: 0;
+    }
+  }
+  @keyframes fade-out {
+    to {
+      opacity: 0;
+    }
+  }
+  @keyframes pop-in {
+    from {
+      opacity: 0;
+      transform: translateY(4px) scale(0.97);
+    }
+  }
+  @keyframes pop-out {
+    to {
+      opacity: 0;
+      transform: translateY(2px) scale(0.98);
+    }
+  }
+  @keyframes sheet-right-in {
+    from {
+      transform: translateX(100%);
+    }
+  }
+  @keyframes sheet-right-out {
+    to {
+      transform: translateX(100%);
+    }
+  }
+  @keyframes sheet-up-in {
+    from {
+      transform: translateY(100%);
+    }
+  }
+  @keyframes sheet-up-out {
+    to {
+      transform: translateY(100%);
+    }
+  }
+  @keyframes shimmer {
+    from {
+      background-position: 200% 0;
+    }
+    to {
+      background-position: -200% 0;
+    }
+  }
+}
+
+/* Semantic colour utilities: bg-canvas, border-subtle, text-muted, bg-warning-soft … */
+@theme inline {
+  --color-canvas: var(--bg-canvas);
+  --color-sidebar: var(--bg-sidebar);
+  --color-surface: var(--bg-surface);
+  --color-surface-hover: var(--bg-surface-hover);
+  --color-elevated: var(--bg-elevated);
+  --color-elevated-hover: var(--bg-elevated-hover);
+
+  --color-subtle: var(--border-subtle);
+  --color-default: var(--border-default);
+  --color-strong: var(--border-strong);
+
+  --color-primary: var(--text-primary);
+  --color-secondary: var(--text-secondary);
+  --color-muted: var(--text-muted);
+  --color-faint: var(--text-faint);
+  --color-on-accent: var(--text-on-accent);
+
+  --color-accent: var(--accent-primary);
+  --color-accent-solid: var(--accent-primary-solid);
+  --color-accent-solid-hover: var(--accent-primary-solid-hover);
+  --color-accent-fg: var(--accent-primary-fg);
+  --color-accent-soft: var(--accent-primary-bg);
+  --color-warning: var(--accent-warning);
+  --color-warning-fg: var(--accent-warning-fg);
+  --color-warning-soft: var(--accent-warning-bg);
+  --color-success: var(--accent-success);
+  --color-success-fg: var(--accent-success-fg);
+  --color-success-soft: var(--accent-success-bg);
+  --color-danger: var(--accent-danger);
+  --color-danger-fg: var(--accent-danger-fg);
+  --color-danger-soft: var(--accent-danger-bg);
+  --color-mcp: var(--accent-mcp);
+  --color-mcp-fg: var(--accent-mcp-fg);
+  --color-mcp-soft: var(--accent-mcp-bg);
+  --color-tint1: var(--tint-1);
+  --color-tint1-fg: var(--tint-1-fg);
+  --color-tint1-soft: var(--tint-1-bg);
+  --color-tint2: var(--tint-2);
+  --color-tint2-fg: var(--tint-2-fg);
+  --color-tint2-soft: var(--tint-2-bg);
+  --color-tint3: var(--tint-3);
+  --color-tint3-fg: var(--tint-3-fg);
+  --color-tint3-soft: var(--tint-3-bg);
+  --color-tint4: var(--tint-4);
+  --color-tint4-fg: var(--tint-4-fg);
+  --color-tint4-soft: var(--tint-4-bg);
+  --color-tint5: var(--tint-5);
+  --color-tint5-fg: var(--tint-5-fg);
+  --color-tint5-soft: var(--tint-5-bg);
+  --color-tint6: var(--tint-6);
+  --color-tint6-fg: var(--tint-6-fg);
+  --color-tint6-soft: var(--tint-6-bg);
+
+  --color-scrim: var(--scrim);
+  --color-qr: #ffffff;
+  --color-diff-add: var(--diff-add);
+  --color-diff-add-mark: var(--diff-add-mark);
+  --color-diff-del: var(--diff-del);
+  --color-diff-del-mark: var(--diff-del-mark);
+  --color-transparent: transparent;
+  --color-current: currentColor;
+}
+
+@layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+    background-color: var(--bg-canvas);
+    overscroll-behavior: none;
+  }
+  body {
+    min-height: 100dvh;
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    font-family: var(--font-sans);
+    font-size: 0.875rem;
+    line-height: 1.375rem;
+    font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    -webkit-tap-highlight-color: transparent;
+    overscroll-behavior: none;
+  }
+  #root {
+    min-height: 100dvh;
+    isolation: isolate;
+  }
+  *,
+  ::before,
+  ::after {
+    border-color: var(--border-subtle);
+  }
+  /* Keyboard focus only: 2 px accent ring, 2 px gap in the canvas colour. */
+  :focus-visible {
+    outline: 2px solid var(--accent-primary);
+    outline-offset: 2px;
+  }
+  :focus:not(:focus-visible) {
+    outline: none;
+  }
+  ::selection {
+    background: var(--accent-primary-bg);
+    color: var(--text-primary);
+  }
+  ::placeholder {
+    color: var(--text-muted);
+    opacity: 1;
+  }
+  code,
+  kbd,
+  samp,
+  pre {
+    font-family: var(--font-mono);
+  }
+  a {
+    color: var(--accent-primary-fg);
+    text-decoration: none;
+  }
+  button,
+  [role='button'] {
+    cursor: pointer;
+    touch-action: manipulation;
+  }
+  button:disabled {
+    cursor: default;
+  }
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--border-strong) transparent;
+  }
+}
+
+@layer utilities {
+  .tabular {
+    font-variant-numeric: tabular-nums;
+  }
+  .sr-only-focusable:not(:focus):not(:focus-within) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+  }
+  .no-scrollbar {
+    scrollbar-width: none;
+  }
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+/* iOS zooms into any focused field under 16 px. Unlayered, so it wins over
+   utility classes on touch devices only. */
+@media (pointer: coarse) {
+  input:not([type='checkbox']):not([type='radio']):not([type='range']),
+  textarea,
+  select {
+    font-size: 16px;
+  }
+  .cm-editor .cm-scroller .cm-content[contenteditable],
+  [contenteditable='true']:not(.cm-content) {
+    font-size: 16px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    /* 1 ms, not 0, so exit animations still fire animationend. */
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* A program's screen keeps the terminal's own dark background in both themes
+   (styles/terminal.ts holds its palette). */
+.fm-terminal {
+  background: #0d1117;
+}

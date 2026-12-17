@@ -1,0 +1,173 @@
+/*
+ * Chronicle's design tokens. Components read them only through the semantic
+ * utilities in index.css, so the light theme is a second block of the same
+ * variables. Adapted from Orbit (see NOTICE).
+ *
+ * src/lib/tokens.test.ts checks text contrast against every surface, in both
+ * themes.
+ */
+:root {
+  color-scheme: dark;
+
+  /* Surfaces */
+  --bg-canvas: #0F1115;
+  --bg-sidebar: #0C0E12;
+  --bg-surface: #161920;
+  --bg-surface-hover: #1C2029;
+  --bg-elevated: #212632;
+  /* Hover/highlight on elevated layers (menus, popovers, secondary buttons). */
+  --bg-elevated-hover: #2A303D;
+
+  /* Hairlines */
+  --border-subtle: rgba(255, 255, 255, 0.06);
+  --border-default: rgba(255, 255, 255, 0.1);
+  --border-strong: rgba(255, 255, 255, 0.16);
+
+  /* Text */
+  --text-primary: #F3F4F6;
+  --text-secondary: #9CA3AF;
+  /* The lowest grey of this hue that reaches 4.5:1 on --bg-elevated. */
+  --text-muted: #878E9D;
+  /* Separators and disabled marks only, never text. */
+  --text-faint: #6B7280;
+  --text-on-accent: #FFFFFF;
+
+  /* Accents. *-fg is the accent lightened for text and chips (≥ 4.5:1 on the
+     soft background over any surface); *-bg is the soft wash. */
+  --accent-primary: #6366F1;
+  /* Filled controls carrying --text-on-accent. White on #6366F1 is 4.47:1,
+     just under AA, so solid fills use a 4% darker indigo (4.79:1) and hover
+     darkens further (5.4:1). --accent-primary stays for rings and marks. */
+  --accent-primary-solid: #5F62E7;
+  --accent-primary-solid-hover: #5558E3;
+  --accent-primary-fg: #A5B4FC;
+  --accent-primary-bg: rgba(99, 102, 241, 0.14);
+  --accent-warning: #F59E0B;
+  --accent-warning-fg: #FBBF24;
+  --accent-warning-bg: rgba(245, 158, 11, 0.12);
+  --accent-success: #10B981;
+  --accent-success-fg: #34D399;
+  --accent-success-bg: rgba(16, 185, 129, 0.12);
+  --accent-danger: #F43F5E;
+  --accent-danger-fg: #FB7185;
+  --accent-danger-bg: rgba(244, 63, 94, 0.12);
+  --accent-mcp: #A855F7;
+  --accent-mcp-fg: #C084FC;
+  --accent-mcp-bg: rgba(168, 85, 247, 0.12);
+
+  /* Tints: muted hues for labels. Picked by a hash of the text, so the same
+     label always looks the same. Same roles as the accents. */
+  --tint-1: #7C8DB5;
+  --tint-1-fg: #AEBBD8;
+  --tint-1-bg: rgba(124, 141, 181, 0.14);
+  --tint-2: #7FA38E;
+  --tint-2-fg: #A9C9B5;
+  --tint-2-bg: rgba(127, 163, 142, 0.14);
+  --tint-3: #B39B72;
+  --tint-3-fg: #D3BE98;
+  --tint-3-bg: rgba(179, 155, 114, 0.14);
+  --tint-4: #B08080;
+  --tint-4-fg: #D2A9A9;
+  --tint-4-bg: rgba(176, 128, 128, 0.14);
+  --tint-5: #9A86B8;
+  --tint-5-fg: #C2B2DA;
+  --tint-5-bg: rgba(154, 134, 184, 0.14);
+  --tint-6: #6FA3A8;
+  --tint-6-fg: #9CC8CC;
+  --tint-6-bg: rgba(111, 163, 168, 0.14);
+
+  /* Code and diffs (hues from Night Owl, see NOTICE) */
+  --syntax-keyword: #C792EA;
+  --syntax-string: #ECC48D;
+  --syntax-number: #F78C6C;
+  --syntax-property: #7FDBCA;
+  --syntax-comment: #8A97A6;
+  --syntax-link: #82AAFF;
+  --diff-add: rgba(16, 185, 129, 0.1);
+  --diff-add-mark: #34D399;
+  --diff-del: rgba(244, 63, 94, 0.1);
+  --diff-del-mark: #FB7185;
+
+  --scrim: rgba(5, 6, 9, 0.62);
+  --shadow-color: rgba(0, 0, 0, 0.45);
+  --motion-sheet: 220ms;
+
+  /* Shell metrics */
+  --sidebar-width: 220px;
+  --rail-width: 60px;
+  --tabbar-height: 56px;
+  /* Phones: the compact title bar that replaces the large title on scroll (PageHeader). */
+  --compact-header-height: 44px;
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+
+  --bg-canvas: #F6F7F9;
+  --bg-sidebar: #EEF0F3;
+  --bg-surface: #FFFFFF;
+  --bg-surface-hover: #F0F2F5;
+  --bg-elevated: #FFFFFF;
+  --bg-elevated-hover: #EDEFF3;
+
+  --border-subtle: rgba(15, 23, 42, 0.09);
+  --border-default: rgba(15, 23, 42, 0.15);
+  --border-strong: rgba(15, 23, 42, 0.26);
+
+  --text-primary: #171A21;
+  --text-secondary: #474E5C;
+  --text-muted: #5F6675;
+  --text-faint: #7F8695;
+  --text-on-accent: #FFFFFF;
+
+  --accent-primary: #5458E0;
+  --accent-primary-solid: #5458E0;
+  --accent-primary-solid-hover: #464AD0;
+  --accent-primary-fg: #4347C4;
+  --accent-primary-bg: rgba(84, 88, 224, 0.1);
+  --accent-warning: #D97706;
+  --accent-warning-fg: #8A4B05;
+  --accent-warning-bg: rgba(217, 119, 6, 0.12);
+  --accent-success: #059669;
+  --accent-success-fg: #046247;
+  --accent-success-bg: rgba(5, 150, 105, 0.11);
+  --accent-danger: #E11D48;
+  --accent-danger-fg: #B0123A;
+  --accent-danger-bg: rgba(225, 29, 72, 0.09);
+  --accent-mcp: #9333EA;
+  --accent-mcp-fg: #7622C4;
+  --accent-mcp-bg: rgba(147, 51, 234, 0.1);
+
+  --tint-1: #5F719C;
+  --tint-1-fg: #465880;
+  --tint-1-bg: rgba(95, 113, 156, 0.13);
+  --tint-2: #55806A;
+  --tint-2-fg: #3B604D;
+  --tint-2-bg: rgba(85, 128, 106, 0.13);
+  --tint-3: #8C7140;
+  --tint-3-fg: #6B5329;
+  --tint-3-bg: rgba(140, 113, 64, 0.13);
+  --tint-4: #975C5C;
+  --tint-4-fg: #7A4343;
+  --tint-4-bg: rgba(151, 92, 92, 0.13);
+  --tint-5: #77619A;
+  --tint-5-fg: #5D487F;
+  --tint-5-bg: rgba(119, 97, 154, 0.13);
+  --tint-6: #467E84;
+  --tint-6-fg: #2F6066;
+  --tint-6-bg: rgba(70, 126, 132, 0.13);
+
+  --syntax-keyword: #7E3FA8;
+  --syntax-string: #8F5A00;
+  --syntax-number: #AA3D1B;
+  --syntax-property: #0B6B5E;
+  --syntax-comment: #62697A;
+  --syntax-link: #2F57B8;
+  --diff-add: rgba(5, 150, 105, 0.12);
+  --diff-add-mark: #046247;
+  --diff-del: rgba(225, 29, 72, 0.1);
+  --diff-del-mark: #B0123A;
+
+  --scrim: rgba(23, 26, 33, 0.38);
+  --shadow-color: rgba(23, 26, 33, 0.16);
+}

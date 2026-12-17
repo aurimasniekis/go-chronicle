@@ -1,0 +1,77 @@
+import { createFileRoute } from '@tanstack/react-router'
+import { useQuery } from '@tanstack/react-query'
+import { CodeBlock } from '@/components/ui/code-block'
+import { Notice } from '@/components/ui/notice'
+import { SectionForm, SwitchField, TextField, useSectionForm, type Parsed } from '@/features/settings/SectionForm'
+import { SettingsPage, SettingsSection } from '@/features/settings/SettingsPage'
+import { API_PREFIX, api } from '@/lib/api/client'
+import { googleSettingsVersionedQuery } from '@/lib/api/queries'
+import type { GoogleSettings } from '@/lib/api/types'
+import { requirePermission } from '@/lib/require'
+import { useCan } from '@/lib/session'
+
+export const Route = createFileRoute('/_app/settings/google')({ beforeLoad: requirePermission('settings:read'), component: Google })
+
+type Values = { client_id: string; client_secret: string; clear_client_secret: boolean; write: boolean }
+
+const toDraft = (s: GoogleSettings): Values => ({ client_id: s.client_id, client_secret: '', clear_client_secret: false, write: s.write })
+
+function fromDraft(v: Values, base: GoogleSettings): Parsed<GoogleSettings> {
+  const secret = v.client_secret.trim()
+  const value: GoogleSettings = { ...base, client_id: v.client_id.trim(), write: v.write, client_secret: secret || undefined, clear_client_secret: !secret && v.clear_client_secret }
+  return { value }
+}
+
+function Google() {
+  const query = useQuery(googleSettingsVersionedQuery)
+  const manage = useCan('settings:manage')
+  const callback = `${location.origin}${API_PREFIX}/accounts/google/callback`
+  return (
+    <SettingsPage title="Google" description="The OAuth client Chronicle uses to connect Google accounts. Create one in the Google Cloud console, of the type “Web application”.">
+      <SettingsSection title="Redirect address" description="Add this as an authorized redirect URI of the OAuth client.">
+        <CodeBlock caption="Authorized redirect URI" code={callback} copyLabel="Copy address" />
+      </SettingsSection>
+      <SectionForm
+        noun="The Google settings"
+        query={query}
+        queryKey={googleSettingsVersionedQuery.queryKey}
+        invalidate={[['settings', 'google']]}
+        toDraft={toDraft}
+        fromDraft={fromDraft}
+        put={(body, etag) => api.putVersioned('/settings/google', { body, ifMatch: etag })}
+        readOnly={!manage}
+      >
+        {() => (
+          <SettingsSection title="OAuth client">
+            <div className="flex flex-col gap-4">
+              <TextField name="client_id" label="Client ID" mono placeholder="1234567890-abc.apps.googleusercontent.com" />
+              <Secret has={!!query.data?.data.has_client_secret} />
+              <SwitchField
+                name="write"
+                label="Ask for permission to change events"
+                hint="Needed for approved proposals to be applied. Off asks for read-only access; accounts connected before a change have to be connected again."
+              />
+            </div>
+          </SettingsSection>
+        )}
+      </SectionForm>
+    </SettingsPage>
+  )
+}
+
+function Secret({ has }: { has: boolean }) {
+  const { draft, readOnly } = useSectionForm()
+  return (
+    <div className="flex flex-col gap-3">
+      <TextField
+        name="client_secret"
+        label="Client secret"
+        mono
+        placeholder={has ? '•••••••• stored — type to replace' : 'GOCSPX-…'}
+        hint={has ? 'Stored, and never shown again. Leave empty to keep it.' : 'Not set yet.'}
+      />
+      {has && !readOnly && !draft.client_secret && <SwitchField name="clear_client_secret" label="Remove the stored secret" hint="Google accounts stop synchronizing until a new one is set." />}
+      {!has && <Notice tone="warning">Without a client ID and secret, Google accounts cannot be connected.</Notice>}
+    </div>
+  )
+}

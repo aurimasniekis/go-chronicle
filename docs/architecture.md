@@ -59,7 +59,7 @@ flowchart LR
 
 | Package | Responsibility |
 | --- | --- |
-| `cmd/chronicle` | CLI: `serve`, `create-admin`, `config`, `openapi`, `version`, `healthcheck`. |
+| `cmd/chronicle` | CLI: `serve`, `create-admin`, `backup`, `config`, `openapi`, `version`, `healthcheck`. |
 | `internal/config` | Bootstrap configuration (YAML, `CHRONICLE_*` environment, flags). |
 | `internal/app` | Wiring, HTTP routes and middleware, background jobs, retention. |
 | `internal/store` | Opens SQLite, runs migrations, loads the keyring, audit chain, change feed and outbox tables. |
@@ -99,6 +99,7 @@ feed, health, metrics, MCP server, SQLite helpers).
 | `/mcp` | go-x `mcpserver` | MCP client token (bearer). |
 | `GET /healthz`, `GET /readyz` | go-x `health` | None. |
 | `GET /metrics` | go-x `metrics` | `settings:read`. |
+| Management listener (`http.management_listen`) | go-x `metrics`, `health` | None: `GET /metrics`, `/healthz` and `/readyz` only, on a separate private address; everything else is 404. |
 | `POST /hooks/google` | `push` (Google notifications) | The channel's token, compared by hash; no session. |
 | `/terralink/...`, `GET /.well-known/terralink` | `terralink` (Terraform gateway) | Discovery and schemas open; everything else a person's API token with `terralink:manage`. |
 | everything else | `webui` | The SPA; unknown paths below `/api`, `/terralink`, `/.well-known`, `/mcp`, `/agent` answer 404. |
@@ -284,7 +285,7 @@ writable, free disk space (at least 512 MiB), and the Pulse connection
 (optional: calendars work without Pulse; events wait in the outbox).
 `GET /api/v1/health` returns the checks with details (`settings:read`).
 
-`/metrics` (Prometheus format, `settings:read`) exposes go-x's HTTP request
+`/metrics` (Prometheus format, `settings:read`; without authentication on the management listener when `http.management_listen` is set) exposes go-x's HTTP request
 metrics and database sizes, and Chronicle's own gauges, read from the
 database at scrape time (`internal/store/collector.go`):
 
@@ -297,5 +298,6 @@ database at scrape time (`internal/store/collector.go`):
 | `chronicle_webhook_deliveries` | `status` | Webhook deliveries by status. |
 | `chronicle_mcp_requests_last_hour` | `outcome` | MCP and agent API calls in the last hour. |
 | `chronicle_change_executions_uncertain` | | Provider writes whose outcome is not yet known. |
+| `chronicle_pulse_outbox_pending` | | Pulse events waiting in the outbox to be published. |
 
 <!-- #endregion health -->

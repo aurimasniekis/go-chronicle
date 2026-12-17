@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -33,6 +34,8 @@ func TestBackupBesideRunningStore(t *testing.T) {
 	// The server keeps writing while the backups are taken.
 	stop := make(chan struct{})
 	var wg sync.WaitGroup
+	var writerErr error
+	var inserts atomic.Int64
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
@@ -41,11 +44,24 @@ func TestBackupBesideRunningStore(t *testing.T) {
 			case <-stop:
 				return
 			default:
-				_, _ = st.Write().ExecContext(t.Context(), "INSERT INTO backup_probe VALUES (1)")
+				if _, err := st.Write().ExecContext(t.Context(), "INSERT INTO backup_probe VALUES (1)"); err != nil {
+					writerErr = err
+					return
+				}
+				inserts.Add(1)
 			}
 		}
 	}()
-	defer func() { close(stop); wg.Wait() }()
+	defer func() {
+		close(stop)
+		wg.Wait()
+		if writerErr != nil {
+			t.Errorf("the writer failed while backups ran: %v", writerErr)
+		}
+		if inserts.Load() == 0 {
+			t.Error("no insert happened while the backups ran")
+		}
+	}()
 
 	dir := filepath.Join(t.TempDir(), "backups")
 	start := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
@@ -86,6 +102,41 @@ func TestBackupBesideRunningStore(t *testing.T) {
 	}
 	if rows == 0 {
 		t.Error("the copy holds none of the rows written before it")
+	}
+}
+
+func TestBackupPartialFiles(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "chronicle.db")
+	kw, _ := keyring.NewLocalWrapper(keyring.GenerateKEK())
+	st, err := store.Open(t.Context(), dbPath, kw, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	dir := t.TempDir()
+	stale := filepath.Join(dir, "chronicle-old.partial")
+	fresh := filepath.Join(dir, "chronicle-new.partial")
+	for _, p := range []string{stale, fresh} {
+		if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	now := time.Now()
+	if err := os.Chtimes(stale, now.Add(-3*time.Hour), now.Add(-3*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Backup(t.Context(), dbPath, dir, 3, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(stale); err == nil {
+		t.Error("a stale partial file was kept")
+	}
+	if _, err := os.Stat(fresh); err != nil {
+		t.Error("a recent partial file was removed")
+	}
+	left, _ := filepath.Glob(filepath.Join(dir, "*.partial"))
+	if len(left) != 1 {
+		t.Errorf("partial files left behind: %v", left)
 	}
 }
 

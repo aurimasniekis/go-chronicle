@@ -172,17 +172,17 @@ function PulseSettingsForm() {
                 name="enabled"
                 label="Publish to Pulse"
                 readOnly={managed.includes('enabled')}
-                hint={by('enabled', 'CHRONICLE_PULSE_URL is set') ?? 'Calendars choose what they publish on their own Publishing settings.'}
+                hint={by('enabled', 'pulse.url or CHRONICLE_PULSE_URL turns it on') ?? 'Calendars choose what they publish on their own Publishing settings.'}
               />
               <Row>
-                <TextField name="url" label="Address" mono placeholder="tls://pulse.example.com:4222" readOnly={managed.includes('url')} hint={by('url', 'CHRONICLE_PULSE_URL') ?? 'NATS address of Pulse.'} />
+                <TextField name="url" label="Address" mono placeholder="tls://pulse.example.com:4222" readOnly={managed.includes('url')} hint={by('url', 'pulse.url, CHRONICLE_PULSE_URL') ?? 'NATS address of Pulse.'} />
                 <TextField
                   name="prefix"
                   label="Subject prefix"
                   mono
                   placeholder="evt.chronicle"
                   readOnly={managed.includes('prefix')}
-                  hint={by('prefix', 'CHRONICLE_PULSE_PREFIX') ?? 'Events go to <prefix>.event.created.<calendar> and so on.'}
+                  hint={by('prefix', 'pulse.prefix, CHRONICLE_PULSE_PREFIX') ?? 'Events go to <prefix>.event.created.<calendar> and so on.'}
                 />
               </Row>
               <div className="grid gap-4 sm:grid-cols-2">
@@ -200,7 +200,7 @@ function PulseSettingsForm() {
                 minRows={3}
                 placeholder="-----BEGIN CERTIFICATE-----"
                 readOnly={managed.includes('ca')}
-                hint={by('ca', 'CHRONICLE_PULSE_CA_FILE') ?? "PEM certificate of the CA that signed Pulse's certificate, when it is not publicly trusted."}
+                hint={by('ca', 'pulse.ca_file, CHRONICLE_PULSE_CA_FILE') ?? "PEM certificate of the CA that signed Pulse's certificate, when it is not publicly trusted."}
               />
             </div>
           </SettingsSection>
@@ -213,7 +213,7 @@ function PulseSettingsForm() {
 function Credentials({ has, managed }: { has: boolean; managed: boolean }) {
   const { draft, readOnly } = useSectionForm()
   if (managed) {
-    return <TextField name="credentials" label="Credentials (.creds)" mono readOnly placeholder="•••••••• managed by configuration" hint="Managed by configuration (CHRONICLE_PULSE_CREDENTIALS or CHRONICLE_PULSE_CREDENTIALS_FILE), and never shown." />
+    return <TextField name="credentials" label="Credentials (.creds)" mono readOnly placeholder="•••••••• managed by configuration" hint="Managed by configuration (pulse.credentials, CHRONICLE_PULSE_CREDENTIALS or CHRONICLE_PULSE_CREDENTIALS_FILE), and never shown." />
   }
   return (
     <div className="flex flex-col gap-3">

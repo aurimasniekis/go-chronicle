@@ -40,7 +40,7 @@ Every non-secret key is also a flag named by its dotted key, e.g.
 | `pulse.url` | `CHRONICLE_PULSE_URL` | none | NATS URL of Pulse, such as `tls://pulse.example.com:4222`. When set it turns publishing on and overrides the `enabled` and `url` settings, which become read-only. |
 | `pulse.credentials` | `CHRONICLE_PULSE_CREDENTIALS`, `CHRONICLE_PULSE_CREDENTIALS_FILE` | none | The NATS `.creds` file Pulse issued for Chronicle, as it is or in base64 (the file form suits a secret mount). Overrides the stored credentials. |
 | `pulse.ca_file` | `CHRONICLE_PULSE_CA_FILE` | none | File with the PEM certificate of Pulse's CA, when it is not publicly trusted. Overrides the `ca` setting. |
-| `pulse.prefix` | `CHRONICLE_PULSE_PREFIX` | `evt.chronicle` | Subject prefix of published events. Overrides the `prefix` setting. |
+| `pulse.prefix` | `CHRONICLE_PULSE_PREFIX` | none | Subject prefix of published events. Overrides the `prefix` setting, whose default is `evt.chronicle`. |
 | `auth.oidc.issuer` | `CHRONICLE_AUTH_OIDC_ISSUER` | none | Issuer URL of the OpenID Connect provider, such as `https://porch.example.com`. Turns [single sign-on](#oidc-single-sign-on) on. A trailing slash is removed. |
 | `auth.oidc.id` | `CHRONICLE_AUTH_OIDC_ID` | `porch` | Provider ID, part of the callback URL `<external_url>/api/v1/auth/sso/<id>/callback`: lower-case letters, digits, `-` and `_`. |
 | `auth.oidc.client_id` | `CHRONICLE_AUTH_OIDC_CLIENT_ID` | none | Client ID registered at the provider. Required with an issuer. |

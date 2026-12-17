@@ -155,13 +155,13 @@ func Guard[T Section](ctx context.Context, st *store.Store, v *T) error {
 		var refused []string
 		if ov.Google.ClientID != "" {
 			if id := strings.TrimSpace(p.ClientID); id != "" && id != ov.Google.ClientID && id != stored.ClientID {
-				refused = append(refused, "client_id is set by CHRONICLE_GOOGLE_CLIENT_ID")
+				refused = append(refused, "client_id is set by google.client_id (CHRONICLE_GOOGLE_CLIENT_ID)")
 			}
 			p.ClientID = stored.ClientID
 		}
 		if ov.Google.ClientSecret != "" {
 			if strings.TrimSpace(p.ClientSecret) != "" || p.ClearClientSecret {
-				refused = append(refused, "client_secret is set by CHRONICLE_GOOGLE_CLIENT_SECRET or CHRONICLE_GOOGLE_CLIENT_SECRET_FILE")
+				refused = append(refused, "client_secret is set by google.client_secret (CHRONICLE_GOOGLE_CLIENT_SECRET or CHRONICLE_GOOGLE_CLIENT_SECRET_FILE)")
 			}
 		}
 		p.Managed = nil
@@ -175,27 +175,27 @@ func Guard[T Section](ctx context.Context, st *store.Store, v *T) error {
 		var refused []string
 		if o.URL != "" {
 			if u := strings.TrimSpace(p.URL); u != o.URL && u != stored.URL {
-				refused = append(refused, "url is set by CHRONICLE_PULSE_URL")
+				refused = append(refused, "url is set by pulse.url (CHRONICLE_PULSE_URL)")
 			}
-			if !p.Enabled {
-				refused = append(refused, "enabled is on because CHRONICLE_PULSE_URL is set")
+			if !p.Enabled && p.Enabled != stored.Enabled {
+				refused = append(refused, "enabled is on because pulse.url (CHRONICLE_PULSE_URL) is set")
 			}
 			p.URL, p.Enabled = stored.URL, stored.Enabled
 		}
 		if o.Prefix != "" {
 			if v := strings.TrimSpace(p.Prefix); v != o.Prefix && v != stored.Prefix {
-				refused = append(refused, "prefix is set by CHRONICLE_PULSE_PREFIX")
+				refused = append(refused, "prefix is set by pulse.prefix (CHRONICLE_PULSE_PREFIX)")
 			}
 			p.Prefix = stored.Prefix
 		}
 		if o.CA != "" {
 			if v := strings.TrimSpace(p.CA); v != o.CA && v != stored.CA {
-				refused = append(refused, "ca is set by CHRONICLE_PULSE_CA_FILE")
+				refused = append(refused, "ca is set by pulse.ca_file (CHRONICLE_PULSE_CA_FILE)")
 			}
 			p.CA = stored.CA
 		}
 		if o.Credentials != "" && (strings.TrimSpace(p.Credentials) != "" || p.ClearCredentials) {
-			refused = append(refused, "credentials are set by CHRONICLE_PULSE_CREDENTIALS or CHRONICLE_PULSE_CREDENTIALS_FILE")
+			refused = append(refused, "credentials are set by pulse.credentials (CHRONICLE_PULSE_CREDENTIALS or CHRONICLE_PULSE_CREDENTIALS_FILE)")
 		}
 		p.Managed = nil
 		return refusal(refused)

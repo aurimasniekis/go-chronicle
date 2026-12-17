@@ -333,11 +333,11 @@ func Shape(id string, ev *calendar.Event, privacy string) *EventData {
 
 // EventChangeData is the payload of event.created and the like.
 type EventChangeData struct {
-	Calendar *CalendarRef          `json:"calendar"`
-	Event    *EventData            `json:"event"`
-	Previous *EventData            `json:"previous,omitempty"`
-	Changed  []string              `json:"changed,omitempty"`
-	Origin   *eventstore.Origin    `json:"origin,omitempty"`
+	Calendar *CalendarRef           `json:"calendar"`
+	Event    *EventData             `json:"event"`
+	Previous *EventData             `json:"previous,omitempty"`
+	Changed  []string               `json:"changed,omitempty"`
+	Origin   *eventstore.Origin     `json:"origin,omitempty"`
 	Changes  []calendar.FieldChange `json:"changes,omitempty"`
 }
 

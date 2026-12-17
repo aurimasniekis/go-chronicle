@@ -104,6 +104,6 @@ func (c Config) Validate() error {
 func Load(path string, optional bool, flags map[string]string) (*config.Loaded[Config], error) {
 	return config.Load[Config](config.Options{
 		Path: path, FileOptional: optional, Prefix: EnvPrefix, Flags: flags,
-		AllowEnv:           []string{EnvPrefix + "_CONFIG"},
+		AllowEnv: []string{EnvPrefix + "_CONFIG"},
 	})
 }

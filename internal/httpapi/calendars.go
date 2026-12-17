@@ -348,7 +348,9 @@ func AddPublishing(ops *Operations, p Publishing) {
 			return out, err
 		})
 	Add(ops, huma.Operation{OperationID: "get-webhook", Method: http.MethodGet, Path: "/webhooks/{id}", Summary: "Get a webhook", Tags: tags}, read,
-		func(ctx context.Context, in *ByID) (*Versioned[publish.Webhook], error) { return versioned(p.Webhooks.Get(ctx, in.ID)) })
+		func(ctx context.Context, in *ByID) (*Versioned[publish.Webhook], error) {
+			return versioned(p.Webhooks.Get(ctx, in.ID))
+		})
 	Add(ops, huma.Operation{OperationID: "update-webhook", Method: http.MethodPut, Path: "/webhooks/{id}", Summary: "Change a webhook", Tags: tags}, manage,
 		func(ctx context.Context, in *struct {
 			ByID

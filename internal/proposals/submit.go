@@ -1,0 +1,693 @@
+package proposals
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/aurimasniekis/go-x/apperr"
+	"github.com/aurimasniekis/go-x/sqlitedb"
+	"github.com/aurimasniekis/go-x/ulid"
+
+	"github.com/aurimasniekis/go-chronicle/internal/agenda"
+	"github.com/aurimasniekis/go-chronicle/internal/calendar"
+	"github.com/aurimasniekis/go-chronicle/internal/catalog"
+	"github.com/aurimasniekis/go-chronicle/internal/policy"
+	"github.com/aurimasniekis/go-chronicle/internal/provider"
+	"github.com/aurimasniekis/go-chronicle/internal/settings"
+	"github.com/aurimasniekis/go-chronicle/internal/store"
+)
+
+// Patch changes some fields of an event; nil fields stay.
+type Patch struct {
+	Title        *string               `json:"title,omitempty"`
+	Description  *string               `json:"description,omitempty"`
+	Location     *string               `json:"location,omitempty"`
+	Start        *calendar.EventTime   `json:"start,omitempty"`
+	End          *calendar.EventTime   `json:"end,omitempty"`
+	Attendees    *[]calendar.Attendee  `json:"attendees,omitempty"`
+	Visibility   *string               `json:"visibility,omitempty"`
+	Transparency *string               `json:"transparency,omitempty"`
+	Recurrence   *[]string             `json:"recurrence,omitempty"`
+	Reminders    *calendar.Reminders   `json:"reminders,omitempty"`
+	Conference   **calendar.Conference `json:"-"`
+}
+
+// Empty reports whether the patch changes nothing.
+func (p *Patch) Empty() bool {
+	return p == nil || p.Title == nil && p.Description == nil && p.Location == nil && p.Start == nil && p.End == nil && p.Attendees == nil &&
+		p.Visibility == nil && p.Transparency == nil && p.Recurrence == nil && p.Reminders == nil && p.Conference == nil
+}
+
+// apply returns ev with the patch applied. A new start without a new end
+// keeps the duration.
+func (p *Patch) apply(ev *calendar.Event, loc *time.Location) (*calendar.Event, error) {
+	out := ev.Clone()
+	if p == nil {
+		return out, nil
+	}
+	set := func(dst *string, v *string) {
+		if v != nil {
+			*dst = *v
+		}
+	}
+	set(&out.Title, p.Title)
+	set(&out.Description, p.Description)
+	set(&out.Location, p.Location)
+	set(&out.Visibility, p.Visibility)
+	set(&out.Transparency, p.Transparency)
+	if p.Attendees != nil {
+		out.Attendees = slices.Clone(*p.Attendees)
+	}
+	if p.Recurrence != nil {
+		out.Recurrence = slices.Clone(*p.Recurrence)
+	}
+	if p.Reminders != nil {
+		r := *p.Reminders
+		out.Reminders = &r
+	}
+	if p.Conference != nil {
+		out.Conference = *p.Conference
+	}
+	if p.Start != nil {
+		if p.End == nil {
+			end, err := keepDuration(ev, *p.Start, loc)
+			if err != nil {
+				return nil, err
+			}
+			out.End = end
+		}
+		out.Start = *p.Start
+	}
+	if p.End != nil {
+		out.End = *p.End
+	}
+	return out, nil
+}
+
+func keepDuration(ev *calendar.Event, start calendar.EventTime, loc *time.Location) (calendar.EventTime, error) {
+	if start.IsDate() {
+		days := 1
+		if ev.Start.IsDate() && ev.End.IsDate() {
+			a, _ := time.Parse(calendar.DateLayout, ev.Start.Date)
+			b, _ := time.Parse(calendar.DateLayout, ev.End.Date)
+			days = max(1, int(b.Sub(a).Hours()/24))
+		}
+		d, err := calendar.AddDays(start.Date, days)
+		return calendar.DateOf(d), err
+	}
+	at, err := start.Instant(loc)
+	if err != nil {
+		return calendar.EventTime{}, err
+	}
+	dur := ev.Duration(loc)
+	if ev.AllDay() || dur <= 0 {
+		dur = time.Hour
+	}
+	return calendar.At(at.Add(dur), start.TimeZone), nil
+}
+
+// Submission is a change asked for by a client or a person.
+type Submission struct {
+	Request   Request
+	Requester Actor
+	// ClientID is set for MCP clients.
+	ClientID string
+	// Access is the requester's effective access to the calendar (and
+	// TargetAccess to the destination of a move). People use the policy
+	// they configured: auto-approve, unless the reviewer asks otherwise.
+	Access, TargetAccess policy.Access
+	Justification        string
+	CorrelationID        string
+	IdempotencyKey       string
+}
+
+// plan is a change worked out against the stored state.
+type plan struct {
+	cal, target catalog.Calendar
+	// rec is the stored event changed (a single event or a series master).
+	rec *agenda.EventRecord
+	// object is the provider object of rec.
+	object *provider.Object
+	// before is the provider's Mutation.Before; shown is what the person
+	// reviewing sees as the original (the occurrence for an occurrence).
+	before, shown *calendar.Event
+	after         *calendar.Event
+	recurrenceID  string
+	scope         string
+	series        bool
+	start, end    time.Time
+}
+
+// loc is the zone of a calendar: its own, else Chronicle's.
+func (s *Service) loc(cal catalog.Calendar) *time.Location {
+	def := time.UTC
+	if g, err := settings.Get[settings.General](context.Background(), s.st.Read()); err == nil {
+		def = g.Zone()
+	}
+	return cal.Location(def)
+}
+
+// plan works out a request against what is stored now.
+func (s *Service) plan(ctx context.Context, req Request, proposed *calendar.Event) (*plan, error) {
+	cal, err := s.cat.Calendar(ctx, req.Calendar)
+	if err != nil {
+		return nil, err
+	}
+	pl := &plan{cal: cal}
+	if req.Operation == OpMove {
+		if pl.target, err = s.cat.Calendar(ctx, req.Target); err != nil {
+			return nil, err
+		}
+		if pl.target.ID == cal.ID {
+			return nil, apperr.New(apperr.CodeInvalid, "the event is already in that calendar")
+		}
+	}
+	loc := s.loc(cal)
+	if req.Operation == OpCreate {
+		if req.Event == nil {
+			return nil, apperr.New(apperr.CodeInvalid, "the event to create is missing")
+		}
+		pl.after = req.Event.Clone()
+		if proposed != nil {
+			pl.after = proposed.Clone()
+		}
+		return pl, pl.times(loc)
+	}
+	eventID, rid := agenda.ParseRef(req.Ref)
+	rec, err := s.agenda.Event(ctx, eventID)
+	if err != nil {
+		return nil, err
+	}
+	if rec.CalendarID != cal.ID {
+		return nil, agenda.ErrNotFound
+	}
+	obj, err := s.events.Object(ctx, rec.ObjectID)
+	if err != nil {
+		return nil, err
+	}
+	pl.rec, pl.object = &rec, obj
+	pl.recurrenceID = rid
+	recurring := rec.Event.IsRecurring() && rec.RecurrenceID == ""
+	switch {
+	case !recurring || rid == "" && req.Scope == "":
+		// A single event, a series as a whole, or a lone override.
+		pl.scope = ""
+		if recurring {
+			pl.scope = calendar.ScopeEntireSeries
+			pl.series = true
+		}
+		if rec.RecurrenceID != "" {
+			pl.recurrenceID = rec.RecurrenceID
+			pl.scope = calendar.ScopeThisOccurrence
+		}
+		pl.before = rec.Event.Clone()
+		pl.shown = pl.before
+	default:
+		pl.scope = req.Scope
+		if pl.scope == "" {
+			pl.scope = calendar.ScopeThisOccurrence
+		}
+		if rid == "" && pl.scope != calendar.ScopeEntireSeries {
+			return nil, apperr.New(apperr.CodeInvalid, "name the occurrence (ref with a recurrence ID) to change %s", pl.scope)
+		}
+		var occ *agenda.Occurrence
+		if rid != "" {
+			o, err := s.agenda.Occurrence(ctx, req.Ref)
+			if err != nil {
+				return nil, err
+			}
+			occ = &o
+		}
+		occurrence := func() *calendar.Event {
+			ev := occ.Event.Clone()
+			if !occ.Modified {
+				ev.Recurrence = nil
+				ev.RecurrenceID = rid
+				ev.Start, ev.End = occ.Start, occ.End
+			}
+			return ev
+		}
+		switch pl.scope {
+		case calendar.ScopeThisOccurrence:
+			pl.before = occurrence()
+			pl.shown = pl.before
+		case calendar.ScopeThisAndFuture:
+			pl.series = true
+			pl.before = rec.Event.Clone()
+			shown := occurrence()
+			shown.RecurrenceID = ""
+			shown.Recurrence = slices.Clone(rec.Event.Recurrence)
+			pl.shown = shown
+		case calendar.ScopeEntireSeries:
+			pl.series = true
+			pl.before = rec.Event.Clone()
+			pl.shown = pl.before
+			if occ != nil {
+				pl.shown = occurrence()
+				pl.shown.Recurrence = slices.Clone(rec.Event.Recurrence)
+				pl.shown.RecurrenceID = ""
+			}
+		default:
+			return nil, apperr.New(apperr.CodeInvalid, "scope must be this_occurrence, this_and_future or entire_series")
+		}
+	}
+	switch req.Operation {
+	case OpDelete:
+		pl.after = nil
+	case OpMove:
+		pl.after = pl.before.Clone()
+		if pl.scope != "" {
+			return nil, apperr.New(apperr.CodeInvalid, "recurring events cannot be moved to another calendar")
+		}
+	case OpRespond:
+		after := pl.shown.Clone()
+		found := false
+		for i := range after.Attendees {
+			if after.Attendees[i].Self {
+				after.Attendees[i].Response = req.Response
+				found = true
+			}
+		}
+		if !found {
+			return nil, apperr.New(apperr.CodeConflict, "the calendar's owner is not invited to this event")
+		}
+		pl.after = after
+	case OpUpdate:
+		if proposed != nil {
+			pl.after = proposed.Clone()
+			break
+		}
+		if req.Patch.Empty() {
+			return nil, apperr.New(apperr.CodeInvalid, "the update changes nothing")
+		}
+		after, err := req.Patch.apply(pl.shown, loc)
+		if err != nil {
+			return nil, apperr.New(apperr.CodeInvalid, "%v", err)
+		}
+		if pl.scope == calendar.ScopeEntireSeries && pl.shown != pl.before {
+			// The client edited one occurrence's times for the whole
+			// series: the master moves by as much.
+			if after, err = shiftSeries(pl.before, pl.shown, after, loc); err != nil {
+				return nil, apperr.New(apperr.CodeInvalid, "%v", err)
+			}
+		}
+		pl.after = after
+	default:
+		return nil, apperr.New(apperr.CodeInvalid, "unknown operation %q", req.Operation)
+	}
+	return pl, pl.times(loc)
+}
+
+// shiftSeries applies the changes made to one occurrence to the series
+// master: fields as they are, times by the same offset.
+func shiftSeries(master, occ, edited *calendar.Event, loc *time.Location) (*calendar.Event, error) {
+	out := edited.Clone()
+	out.RecurrenceID = ""
+	out.Start, out.End = master.Start, master.End
+	if edited.Start.Equal(occ.Start) && edited.End.Equal(occ.End) {
+		return out, nil
+	}
+	if edited.Start.IsDate() != occ.Start.IsDate() {
+		return nil, errors.New("a series cannot change between all-day and timed")
+	}
+	shift := func(m, o, e calendar.EventTime) (calendar.EventTime, error) {
+		if m.IsDate() {
+			a, _ := time.Parse(calendar.DateLayout, o.Date)
+			b, _ := time.Parse(calendar.DateLayout, e.Date)
+			d, err := calendar.AddDays(m.Date, int(b.Sub(a).Hours()/24))
+			return calendar.DateOf(d), err
+		}
+		oi, err := o.Instant(loc)
+		if err != nil {
+			return m, err
+		}
+		ei, err := e.Instant(loc)
+		if err != nil {
+			return m, err
+		}
+		mi, err := m.Instant(loc)
+		if err != nil {
+			return m, err
+		}
+		// Shift the wall clock so the series keeps its local time across
+		// daylight saving changes.
+		tz := e.TimeZone
+		if tz == "" {
+			tz = m.TimeZone
+		}
+		z := m.Location(loc)
+		ol, el := oi.In(z), ei.In(z)
+		ml := mi.In(z)
+		wall := time.Date(ml.Year(), ml.Month(), ml.Day(), ml.Hour(), ml.Minute(), ml.Second(), 0, z).
+			AddDate(0, 0, dayDiff(ol, el)).Add(clockDiff(ol, el))
+		return calendar.At(wall, tz), nil
+	}
+	var err error
+	if out.Start, err = shift(master.Start, occ.Start, edited.Start); err != nil {
+		return nil, err
+	}
+	out.End, err = shift(master.End, occ.End, edited.End)
+	return out, err
+}
+
+func dayDiff(a, b time.Time) int {
+	da := time.Date(a.Year(), a.Month(), a.Day(), 0, 0, 0, 0, time.UTC)
+	db := time.Date(b.Year(), b.Month(), b.Day(), 0, 0, 0, 0, time.UTC)
+	return int(db.Sub(da).Hours() / 24)
+}
+
+func clockDiff(a, b time.Time) time.Duration {
+	ca := time.Duration(a.Hour())*time.Hour + time.Duration(a.Minute())*time.Minute + time.Duration(a.Second())*time.Second
+	cb := time.Duration(b.Hour())*time.Hour + time.Duration(b.Minute())*time.Minute + time.Duration(b.Second())*time.Second
+	return cb - ca
+}
+
+// times sets the span shown in the queue and used for conflicts.
+func (pl *plan) times(loc *time.Location) error {
+	ev := pl.after
+	if ev == nil {
+		ev = pl.shown
+	}
+	start, err := ev.Start.Instant(loc)
+	if err != nil {
+		return apperr.New(apperr.CodeInvalid, "start: %v", err)
+	}
+	end, err := ev.End.Instant(loc)
+	if err != nil {
+		return apperr.New(apperr.CodeInvalid, "end: %v", err)
+	}
+	if end.Before(start) {
+		return apperr.New(apperr.CodeInvalid, "the event ends before it starts")
+	}
+	if ev.End.IsZero() {
+		end = start
+	}
+	pl.start, pl.end = start, end
+	return nil
+}
+
+// validate checks the wanted event of a create or update.
+func validateEvent(ev *calendar.Event) error {
+	if ev == nil {
+		return nil
+	}
+	var v apperr.Validation
+	v.Check(strings.TrimSpace(ev.Title) != "", "title", "must not be empty")
+	v.Check(len(ev.Title) <= 1024, "title", "is too long")
+	v.Check(len(ev.Description) <= 64<<10, "description", "is too long")
+	v.Check(!ev.Start.IsZero(), "start", "is required")
+	v.Check(!ev.End.IsZero(), "end", "is required")
+	v.Check(ev.Start.IsDate() == ev.End.IsDate(), "end", "must be a date when start is a date, and a time when start is a time")
+	for _, tz := range []string{ev.Start.TimeZone, ev.End.TimeZone} {
+		if tz != "" {
+			_, err := calendar.LoadLocation(tz)
+			v.Check(err == nil, "time_zone", "unknown time zone %q", tz)
+		}
+	}
+	for _, a := range ev.Attendees {
+		v.Check(strings.Contains(a.Email, "@"), "attendees", "%q is not an e-mail address", a.Email)
+	}
+	v.Check(len(ev.Attendees) <= 200, "attendees", "too many attendees")
+	return v.Err()
+}
+
+// conflicts lists busy events the change overlaps, on every active
+// calendar: double booking is about the person, not one calendar.
+func (s *Service) conflicts(ctx context.Context, pl *plan) ([]Conflict, error) {
+	if pl.after == nil || !pl.after.Busy() || pl.after.AllDay() || pl.after.Status == calendar.StatusCancelled {
+		return []Conflict{}, nil
+	}
+	cals, err := s.cat.Calendars(ctx, catalog.CalendarFilter{})
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for _, c := range cals {
+		if c.Active() {
+			ids = append(ids, c.ID)
+		}
+	}
+	skip := map[string]bool{}
+	if pl.rec != nil {
+		skip[pl.rec.ID] = true
+	}
+	occ, err := s.agenda.Conflicts(ctx, ids, pl.start, pl.end, skip)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Conflict, 0, len(occ))
+	for _, o := range occ {
+		private := o.Event.Visibility == calendar.VisibilityPrivate || o.Event.Visibility == calendar.VisibilityConfidential
+		out = append(out, Conflict{Ref: o.Ref, CalendarID: o.CalendarID, Title: o.Event.Title, Private: private, StartAt: o.StartAt, EndAt: o.EndAt})
+	}
+	return out, nil
+}
+
+func changeOf(req Request, pl *plan, clientID string, conflicts bool) policy.Change {
+	ch := policy.Change{Op: policy.Operation(req.Operation), Series: pl.series && pl.scope != calendar.ScopeThisOccurrence,
+		NotifyAttendees: req.SendUpdates != "" && req.SendUpdates != "none", Conflicts: conflicts}
+	if pl.rec != nil && clientID != "" && pl.rec.Origin.ClientID == clientID {
+		ch.ByOwner = true
+	}
+	if req.Operation == OpUpdate || req.Operation == OpCreate {
+		var before *calendar.Event
+		if pl.shown != nil {
+			before = pl.shown
+		}
+		for _, c := range calendar.Diff(before, pl.after) {
+			if c.Field == calendar.FieldAttendees && (len(c.Added) > 0 || len(c.Removed) > 0) {
+				ch.AttendeesChanged = true
+			}
+		}
+		if req.Operation == OpCreate && len(pl.after.Attendees) > 0 {
+			ch.AttendeesChanged = true
+		}
+	}
+	return ch
+}
+
+// requestHash identifies a request for idempotency.
+func requestHash(sub Submission) string {
+	b, _ := json.Marshal(struct {
+		R Request
+		J string
+	}{sub.Request, sub.Justification})
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}
+
+// NewID is the provider ID a proposal's create uses: base32hex (Google)
+// and stable, so a retried create finds what an earlier attempt made.
+func NewID(proposalID string) string {
+	sum := sha256.Sum256([]byte("chronicle:" + proposalID))
+	return "chr" + hex.EncodeToString(sum[:16])
+}
+
+// Submit records a change and, when the policy allows, applies it at once.
+// It returns the proposal in its final state for applied changes, pending
+// for changes that wait for a person.
+func (s *Service) Submit(ctx context.Context, sub Submission) (Proposal, error) {
+	req := sub.Request
+	if req.SendUpdates == "" {
+		req.SendUpdates = "none"
+	}
+	if !slices.Contains([]string{"none", "all", "external"}, req.SendUpdates) {
+		return Proposal{}, apperr.New(apperr.CodeInvalid, "send_updates must be none, all or external")
+	}
+	if req.Operation == OpRespond && !slices.Contains([]string{calendar.ResponseAccepted, calendar.ResponseDeclined, calendar.ResponseTentative}, req.Response) {
+		return Proposal{}, apperr.New(apperr.CodeInvalid, "response must be accepted, declined or tentative")
+	}
+	sub.Request = req
+	hash := requestHash(sub)
+	if sub.IdempotencyKey != "" && sub.ClientID != "" {
+		if p, ok, err := s.replay(ctx, sub.ClientID, sub.IdempotencyKey, hash); err != nil || ok {
+			return p, err
+		}
+	}
+	pl, err := s.plan(ctx, req, nil)
+	if err != nil {
+		return Proposal{}, err
+	}
+	if req.Operation == OpCreate || req.Operation == OpUpdate {
+		if err := validateEvent(pl.after); err != nil {
+			return Proposal{}, err
+		}
+	}
+	conflicts, err := s.conflicts(ctx, pl)
+	if err != nil {
+		return Proposal{}, err
+	}
+	ch := changeOf(req, pl, sub.ClientID, len(conflicts) > 0)
+	var d policy.Decision
+	if req.Operation == OpMove {
+		out, in := ch, ch
+		out.Op, in.Op = policy.OpMoveOut, policy.OpMoveIn
+		d = policy.Combine(policy.Decide(sub.Access, pl.cal.Restrictions, out), policy.Decide(sub.TargetAccess, pl.target.Restrictions, in))
+	} else {
+		d = policy.Decide(sub.Access, pl.cal.Restrictions, ch)
+	}
+	switch {
+	case d.NotFound:
+		return Proposal{}, apperr.New(apperr.CodeNotFound, "calendar not found")
+	case d.Outcome == policy.Refused:
+		return Proposal{}, apperr.New(apperr.CodeForbidden, "%s", d.Reason)
+	}
+	cfg, err := settings.Get[settings.Approvals](ctx, s.st.Read())
+	if err != nil {
+		return Proposal{}, err
+	}
+	id, err := ulid.NewPrefixed("prp")
+	if err != nil {
+		return Proposal{}, err
+	}
+	status := Pending
+	if d.Outcome == policy.Apply {
+		status = Approved
+	}
+	now := s.Now()
+	var expires int64
+	if status == Pending && cfg.ExpireHours > 0 {
+		expires = now.Add(time.Duration(cfg.ExpireHours) * time.Hour).UnixMilli()
+	}
+	baseHash, baseETag := "", ""
+	if pl.before != nil {
+		baseHash = calendar.ContentHash(pl.before)
+		baseETag = pl.object.ETag
+	}
+	var eventID any
+	if pl.rec != nil {
+		eventID = pl.rec.ID
+	}
+	var targetID any
+	if req.Operation == OpMove {
+		targetID = pl.target.ID
+	}
+	changes := calendar.Diff(pl.shown, pl.after)
+	title := ""
+	if pl.after != nil {
+		title = pl.after.Title
+	} else if pl.shown != nil {
+		title = pl.shown.Title
+	}
+	requester, _ := json.Marshal(sub.Requester)
+	reqJSON, _ := json.Marshal(req)
+	changesJSON, _ := json.Marshal(changes)
+	conflictsJSON, _ := json.Marshal(conflicts)
+	var original, proposed any
+	if pl.shown != nil {
+		b, _ := json.Marshal(pl.shown)
+		original = string(b)
+	}
+	if pl.after != nil {
+		b, _ := json.Marshal(stored{Event: pl.after})
+		proposed = string(b)
+	}
+	var clientID any
+	if sub.ClientID != "" {
+		clientID = sub.ClientID
+	}
+	decidedBy, reason := "", d.Reason
+	if status == Approved {
+		decidedBy = "policy:auto_approve"
+		reason = "the calendar applies this client's changes without approval"
+		if sub.Requester.Kind == "user" {
+			decidedBy = "user:" + sub.Requester.Name
+			reason = "made by a person"
+		}
+	}
+	err = s.st.Tx(ctx, "proposal.create", func(tx *sqlitedb.Tx) error {
+		var number int64
+		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(number), 0) + 1 FROM proposals`).Scan(&number); err != nil {
+			return err
+		}
+		decidedAt := int64(0)
+		if status == Approved {
+			decidedAt = tx.NowMillis()
+		}
+		_, err := tx.ExecContext(ctx, `INSERT INTO proposals (id, number, operation, calendar_id, target_calendar_id, event_id, recurrence_id, scope,
+			client_id, requester, status, title, start_at, end_at, original, proposed, request, changes, conflicts, base_etag, base_hash,
+			effective_access, send_updates, justification, correlation_id, idempotency_key, decided_by, decided_at, decision_reason, expires_at,
+			created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			id, number, req.Operation, pl.cal.ID, targetID, eventID, pl.recurrenceID, pl.scope, clientID, string(requester), string(status), title,
+			pl.start.UnixMilli(), pl.end.UnixMilli(), original, proposed, string(reqJSON), string(changesJSON), string(conflictsJSON), baseETag,
+			baseHash, string(sub.Access), req.SendUpdates, sub.Justification, sub.CorrelationID, sub.IdempotencyKey, decidedBy, decidedAt, reason,
+			expires, tx.NowMillis(), tx.NowMillis())
+		if err != nil {
+			return err
+		}
+		if sub.IdempotencyKey != "" && sub.ClientID != "" {
+			resp, _ := json.Marshal(map[string]string{"proposal_id": id})
+			if _, err := tx.ExecContext(ctx, `INSERT INTO idempotency_records (client_id, key, request_hash, response, created_at) VALUES (?, ?, ?, ?, ?)`,
+				sub.ClientID, sub.IdempotencyKey, hash, string(resp), tx.NowMillis()); err != nil {
+				if strings.Contains(err.Error(), "UNIQUE") {
+					return errReplay
+				}
+				return err
+			}
+		}
+		details := map[string]any{"operation": req.Operation, "calendar": pl.cal.Alias, "fields": calendar.FieldNames(changes), "conflicts": len(conflicts)}
+		if err := s.history(ctx, tx, id, "created", sub.Requester, details); err != nil {
+			return err
+		}
+		if status == Approved {
+			if err := s.history(ctx, tx, id, "approved", Actor{Kind: "policy", Name: decidedBy}, map[string]any{"reason": reason}); err != nil {
+				return err
+			}
+		}
+		if err := s.st.Record(ctx, tx, store.Change{Kind: "proposal", Action: "create", ID: id, Name: title, Version: 1,
+			Details: map[string]any{"number": number, "operation": req.Operation, "calendar": pl.cal.Alias, "status": status}}); err != nil {
+			return err
+		}
+		p, err := s.get(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		if status == Pending {
+			return s.emit(ctx, tx, p, "created", Pending, d.Reason, "", "")
+		}
+		return s.emit(ctx, tx, p, "approved", Approved, reason, "", decidedBy)
+	})
+	if errors.Is(err, errReplay) {
+		p, _, err := s.replay(ctx, sub.ClientID, sub.IdempotencyKey, hash)
+		return p, err
+	}
+	if err != nil {
+		return Proposal{}, err
+	}
+	if status == Approved {
+		return s.Execute(ctx, id)
+	}
+	return s.Get(ctx, id)
+}
+
+var errReplay = errors.New("replayed")
+
+// replay returns the proposal an earlier request with the same idempotency
+// key made.
+func (s *Service) replay(ctx context.Context, clientID, key, hash string) (Proposal, bool, error) {
+	var stored, resp string
+	err := s.st.Read().QueryRowContext(ctx, `SELECT request_hash, response FROM idempotency_records WHERE client_id = ? AND key = ?`, clientID, key).
+		Scan(&stored, &resp)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Proposal{}, false, nil
+	}
+	if err != nil {
+		return Proposal{}, false, err
+	}
+	if stored != hash {
+		return Proposal{}, false, apperr.New(apperr.CodeConflict, "the idempotency key was used for a different request")
+	}
+	var r struct {
+		ProposalID string `json:"proposal_id"`
+	}
+	_ = json.Unmarshal([]byte(resp), &r)
+	p, err := s.Get(ctx, r.ProposalID)
+	return p, err == nil, err
+}

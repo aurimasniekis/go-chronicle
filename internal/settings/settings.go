@@ -43,13 +43,13 @@ type General struct {
 
 // Sync is how calendars are kept up to date.
 type Sync struct {
-	IntervalMinutes       int `json:"interval_minutes" minimum:"1" maximum:"1440" doc:"How often each calendar is synchronized"`
-	HistoryDays           int `json:"history_days" minimum:"0" maximum:"3650" doc:"How far back events are kept"`
-	FutureDays            int `json:"future_days" minimum:"7" maximum:"3650" doc:"How far ahead recurring events are expanded"`
-	ReconcileHours        int `json:"reconcile_hours" minimum:"1" maximum:"720" doc:"How often a full resynchronization checks for missed changes"`
-	Concurrency           int `json:"concurrency" minimum:"1" maximum:"16" doc:"Calendars synchronized at once"`
-	StaleMinutes          int `json:"stale_minutes" minimum:"5" maximum:"10080" doc:"After how long without a successful sync data is reported stale"`
-	MaxBackoffMinutes     int `json:"max_backoff_minutes" minimum:"1" maximum:"1440" doc:"Longest wait between retries of a failing calendar"`
+	IntervalMinutes       int  `json:"interval_minutes" minimum:"1" maximum:"1440" doc:"How often each calendar is synchronized"`
+	HistoryDays           int  `json:"history_days" minimum:"0" maximum:"3650" doc:"How far back events are kept"`
+	FutureDays            int  `json:"future_days" minimum:"7" maximum:"3650" doc:"How far ahead recurring events are expanded"`
+	ReconcileHours        int  `json:"reconcile_hours" minimum:"1" maximum:"720" doc:"How often a full resynchronization checks for missed changes"`
+	Concurrency           int  `json:"concurrency" minimum:"1" maximum:"16" doc:"Calendars synchronized at once"`
+	StaleMinutes          int  `json:"stale_minutes" minimum:"5" maximum:"10080" doc:"After how long without a successful sync data is reported stale"`
+	MaxBackoffMinutes     int  `json:"max_backoff_minutes" minimum:"1" maximum:"1440" doc:"Longest wait between retries of a failing calendar"`
 	PublishInitialHistory bool `json:"publish_initial_history" doc:"Publish created events for everything found by a calendar's first synchronization (normally only a baseline is taken)"`
 }
 

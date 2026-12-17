@@ -36,11 +36,13 @@ import (
 
 	"github.com/aurimasniekis/go-chronicle/internal/agenda"
 	"github.com/aurimasniekis/go-chronicle/internal/catalog"
+	"github.com/aurimasniekis/go-chronicle/internal/clients"
 	"github.com/aurimasniekis/go-chronicle/internal/config"
 	"github.com/aurimasniekis/go-chronicle/internal/connector"
 	"github.com/aurimasniekis/go-chronicle/internal/eventstore"
 	"github.com/aurimasniekis/go-chronicle/internal/httpapi"
 	"github.com/aurimasniekis/go-chronicle/internal/identity"
+	"github.com/aurimasniekis/go-chronicle/internal/proposals"
 	"github.com/aurimasniekis/go-chronicle/internal/publish"
 	"github.com/aurimasniekis/go-chronicle/internal/settings"
 	"github.com/aurimasniekis/go-chronicle/internal/store"
@@ -72,8 +74,11 @@ type App struct {
 	Webhooks  *publish.Webhooks
 	Notifier  *publish.Notifier
 	Syncer    *syncer.Syncer
-	// API gives the OpenAPI document.
-	API huma.API
+	Proposals *proposals.Service
+	Clients   *clients.Service
+	// API gives the OpenAPI document; AgentAPI the agent API's.
+	API      huma.API
+	AgentAPI huma.API
 
 	cfg      config.Config
 	log      *slog.Logger
@@ -118,6 +123,16 @@ func New(ctx context.Context, cfg config.Config, o Options) (*App, error) {
 	a.Notifier = publish.NewNotifier(st, a.Catalog, a.Publisher, o.Log)
 	a.Syncer = syncer.New(st, a.Catalog, a.Connector, a.Events, a.Publisher, o.Log)
 	a.Catalog.Changed = func(accountID string) { a.Connector.Invalidate(accountID); a.Syncer.Wake() }
+	a.Proposals = proposals.New(st, a.Catalog, a.Connector, a.Events, a.Agenda, a.Publisher, o.Log)
+	a.Proposals.Window = func() eventstore.Window {
+		cfg, _ := settings.Get[settings.Sync](context.Background(), st.Read())
+		return syncer.Window(cfg, time.Now())
+	}
+	public := strings.TrimSuffix(cfg.PublicURL(), "/")
+	a.Proposals.URL = func(id string) string { return public + "/?proposal=" + id }
+	if a.Clients, err = clients.New(st, a.Catalog); err != nil {
+		return nil, errors.Join(err, st.Close())
+	}
 	if err := a.wire(ctx, o); err != nil {
 		return nil, errors.Join(err, st.Close())
 	}
@@ -261,6 +276,8 @@ func (a *App) routes(info buildinfo.Info) error {
 	httpapi.AddCalendars(ops, httpapi.Calendars{Store: a.Store, Catalog: a.Catalog, Connector: a.Connector, Syncer: a.Syncer,
 		Agenda: a.Agenda, Publisher: a.Publisher})
 	httpapi.AddPublishing(ops, httpapi.Publishing{Store: a.Store, Pulse: a.Pulse, Webhooks: a.Webhooks})
+	httpapi.AddProposals(ops, httpapi.Proposals{Proposals: a.Proposals, Clients: a.Clients})
+	httpapi.AddClients(ops, httpapi.Proposals{Proposals: a.Proposals, Clients: a.Clients})
 	httpapi.AddSystem(ops, info, a.health, a.Store.Chain)
 
 	api := http.NewServeMux()
@@ -281,6 +298,9 @@ func (a *App) routes(info buildinfo.Info) error {
 	mux.Handle("GET /healthz", a.health.Liveness())
 	mux.Handle("GET /readyz", a.health.Readiness())
 	mux.Handle("GET /metrics", a.authenticate(httpapi.Can(identity.SettingsRead).Guard(a.metrics.Handler())))
+	if err := a.mountAgents(mux, info.Version); err != nil {
+		return err
+	}
 	mux.Handle("/", ui)
 
 	a.handler = httpmw.Chain(
@@ -384,6 +404,7 @@ func (a *App) Run(ctx context.Context) error {
 	go a.Webhooks.Run(ctx)
 	go a.Notifier.Run(ctx)
 	go a.Syncer.Run(ctx)
+	go func() { _ = a.Proposals.Run(ctx) }()
 	a.health.MarkReady()
 	a.log.Info("chronicle is ready", "url", a.cfg.PublicURL(), "listen", group.Addr("api").String())
 	context.AfterFunc(ctx, a.health.MarkStopping)

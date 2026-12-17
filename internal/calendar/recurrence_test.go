@@ -161,7 +161,7 @@ func TestExdate(t *testing.T) {
 	t.Parallel()
 	loc := vilnius(t)
 	ev := &calendar.Event{UID: "x", Start: calendar.At(at(loc, 2026, 3, 9, 14, 0), "Europe/Vilnius"),
-		End: calendar.At(at(loc, 2026, 3, 9, 15, 0), "Europe/Vilnius"),
+		End:        calendar.At(at(loc, 2026, 3, 9, 15, 0), "Europe/Vilnius"),
 		Recurrence: []string{"RRULE:FREQ=DAILY;COUNT=5", "EXDATE;TZID=Europe/Vilnius:20260311T140000"}}
 	occ, err := calendar.Expand(ev, nil, at(loc, 2026, 3, 1, 0, 0), at(loc, 2026, 4, 1, 0, 0), loc)
 	if err != nil || len(occ) != 4 {

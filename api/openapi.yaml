@@ -1,0 +1,4850 @@
+components:
+  schemas:
+    AgendaOccurrence:
+      additionalProperties: false
+      properties:
+        all_day:
+          type: boolean
+        busy:
+          type: boolean
+        calendar_id:
+          type: string
+        end:
+          $ref: "#/components/schemas/CalendarEventTime"
+        end_at:
+          format: date-time
+          type: string
+        event:
+          $ref: "#/components/schemas/CalendarEvent"
+        event_id:
+          type: string
+        modified:
+          description: This occurrence differs from its series
+          type: boolean
+        origin:
+          $ref: "#/components/schemas/EventstoreOrigin"
+        recurrence_id:
+          type: string
+        recurring:
+          type: boolean
+        ref:
+          type: string
+        start:
+          $ref: "#/components/schemas/CalendarEventTime"
+        start_at:
+          format: date-time
+          type: string
+        status:
+          type: string
+      required:
+        - ref
+        - event_id
+        - calendar_id
+        - start
+        - end
+        - start_at
+        - end_at
+        - all_day
+        - status
+        - busy
+        - recurring
+        - event
+        - origin
+      type: object
+    ApperrFieldError:
+      additionalProperties: false
+      properties:
+        field:
+          type: string
+        message:
+          type: string
+      required:
+        - field
+        - message
+      type: object
+    AuditActor:
+      additionalProperties: false
+      properties:
+        channel:
+          type: string
+        id:
+          type: string
+        kind:
+          type: string
+        name:
+          type: string
+        run:
+          type: string
+        via:
+          type: string
+      type: object
+    AuditMeta:
+      additionalProperties: false
+      properties:
+        correlation_id:
+          type: string
+        ip:
+          format: ip
+          type: string
+        request_id:
+          type: string
+        user_agent:
+          type: string
+        via:
+          type: string
+      type: object
+    AuditTarget:
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+        kind:
+          type: string
+        name:
+          type: string
+      type: object
+    AuditchainResult:
+      additionalProperties: false
+      properties:
+        broken_at:
+          format: int64
+          type: integer
+        events:
+          format: int64
+          type: integer
+        head_hash:
+          contentEncoding: base64
+          type: string
+        head_seq:
+          format: int64
+          type: integer
+        ok:
+          type: boolean
+        problem:
+          type: string
+        pruned_through:
+          format: int64
+          type: integer
+      required:
+        - ok
+        - events
+      type: object
+    BuildinfoInfo:
+      additionalProperties: false
+      properties:
+        commit:
+          type: string
+        date:
+          type: string
+        go_version:
+          type: string
+        modified:
+          type: boolean
+        name:
+          type: string
+        platform:
+          type: string
+        version:
+          type: string
+      required:
+        - version
+        - go_version
+        - platform
+      type: object
+    CalendarAttendee:
+      additionalProperties: false
+      properties:
+        email:
+          type: string
+        name:
+          type: string
+        optional:
+          type: boolean
+        organizer:
+          type: boolean
+        resource:
+          type: boolean
+        response:
+          type: string
+        self:
+          type: boolean
+      required:
+        - email
+      type: object
+    CalendarConference:
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+        phone:
+          type: string
+        provider:
+          type: string
+        url:
+          type: string
+      type: object
+    CalendarEvent:
+      additionalProperties: false
+      properties:
+        attendees:
+          items:
+            $ref: "#/components/schemas/CalendarAttendee"
+          type:
+            - array
+            - "null"
+        conference:
+          $ref: "#/components/schemas/CalendarConference"
+        created:
+          format: date-time
+          type: string
+        description:
+          type: string
+        end:
+          $ref: "#/components/schemas/CalendarEventTime"
+        location:
+          type: string
+        organizer:
+          $ref: "#/components/schemas/CalendarPerson"
+        provider_id:
+          type: string
+        recurrence:
+          items:
+            type: string
+          type:
+            - array
+            - "null"
+        recurrence_id:
+          type: string
+        reminders:
+          $ref: "#/components/schemas/CalendarReminders"
+        sequence:
+          format: int64
+          type: integer
+        start:
+          $ref: "#/components/schemas/CalendarEventTime"
+        status:
+          type: string
+        title:
+          type: string
+        transparency:
+          type: string
+        uid:
+          type: string
+        updated:
+          format: date-time
+          type: string
+        url:
+          type: string
+        visibility:
+          type: string
+      required:
+        - uid
+        - status
+        - title
+        - start
+        - end
+      type: object
+    CalendarEventTime:
+      additionalProperties: false
+      properties:
+        date:
+          type: string
+        date_time:
+          format: date-time
+          type: string
+        floating:
+          type: boolean
+        time_zone:
+          type: string
+      type: object
+    CalendarFieldChange:
+      additionalProperties: false
+      properties:
+        added:
+          items:
+            type: string
+          type:
+            - array
+            - "null"
+        after: {}
+        before: {}
+        field:
+          type: string
+        removed:
+          items:
+            type: string
+          type:
+            - array
+            - "null"
+        responses:
+          items:
+            type: string
+          type:
+            - array
+            - "null"
+      required:
+        - field
+      type: object
+    CalendarPerson:
+      additionalProperties: false
+      properties:
+        email:
+          type: string
+        name:
+          type: string
+        self:
+          type: boolean
+      type: object
+    CalendarReminder:
+      additionalProperties: false
+      properties:
+        method:
+          type: string
+        minutes:
+          format: int64
+          type: integer
+      required:
+        - method
+        - minutes
+      type: object
+    CalendarReminders:
+      additionalProperties: false
+      properties:
+        overrides:
+          items:
+            $ref: "#/components/schemas/CalendarReminder"
+          type:
+            - array
+            - "null"
+        use_default:
+          type: boolean
+      type: object
+    CatalogAccount:
+      additionalProperties: false
+      properties:
+        calendars:
+          format: int64
+          type: integer
+        config:
+          $ref: "#/components/schemas/CatalogAccountConfig"
+        created_at:
+          format: date-time
+          type: string
+        credentials_hint:
+          description: What is stored, never the secret itself
+          type: string
+        email:
+          description: Calendar address of the account, used to recognize its own attendee entry
+          type: string
+        enabled:
+          type: boolean
+        id:
+          type: string
+        identity:
+          description: "The provider's name for the account: the Google address or the CalDAV principal"
+          type: string
+        last_error:
+          type: string
+        last_sync_at:
+          format: date-time
+          type: string
+        name:
+          type: string
+        provider:
+          enum:
+            - google
+            - caldav
+          type: string
+        slug:
+          type: string
+        status:
+          enum:
+            - pending
+            - ok
+            - error
+            - needs_reauth
+          type: string
+        updated_at:
+          format: date-time
+          type: string
+        version:
+          format: int64
+          type: integer
+      required:
+        - id
+        - slug
+        - provider
+        - name
+        - identity
+        - email
+        - config
+        - credentials_hint
+        - enabled
+        - status
+        - last_error
+        - last_sync_at
+        - calendars
+        - created_at
+        - updated_at
+        - version
+      type: object
+    CatalogAccountConfig:
+      additionalProperties: false
+      properties:
+        home:
+          type: string
+        scopes:
+          items:
+            type: string
+          type:
+            - array
+            - "null"
+        url:
+          type: string
+        username:
+          type: string
+        write:
+          type: boolean
+      type: object
+    CatalogCalendar:
+      additionalProperties: false
+      properties:
+        access_role:
+          type: string
+        account_active:
+          type: boolean
+        account_id:
+          type: string
+        account_name:
+          type: string
+        account_slug:
+          type: string
+        alias:
+          description: Stable short name clients and subjects use
+          type: string
+        capabilities:
+          $ref: "#/components/schemas/ProviderCapabilities"
+        color:
+          description: Effective color
+          type: string
+        color_override:
+          type: string
+        created_at:
+          format: date-time
+          type: string
+        description:
+          type: string
+        display_name:
+          type: string
+        id:
+          type: string
+        name:
+          description: Display name, or the provider's name when none is set
+          type: string
+        policy:
+          enum:
+            - hidden
+            - availability_only
+            - read_only
+            - approval_required
+            - auto_approve
+          type: string
+        primary:
+          type: boolean
+        provider:
+          enum:
+            - google
+            - caldav
+          type: string
+        provider_color:
+          type: string
+        provider_id:
+          type: string
+        provider_name:
+          type: string
+        publishing:
+          $ref: "#/components/schemas/CatalogPublishing"
+        removed:
+          description: The provider no longer lists the calendar
+          type: boolean
+        restrictions:
+          $ref: "#/components/schemas/PolicyRestrictions"
+        sync:
+          $ref: "#/components/schemas/CatalogSyncState"
+        sync_enabled:
+          type: boolean
+        timezone:
+          type: string
+        updated_at:
+          format: date-time
+          type: string
+        version:
+          format: int64
+          type: integer
+        visible:
+          description: Shown in the calendar views
+          type: boolean
+      required:
+        - id
+        - account_id
+        - account_name
+        - account_slug
+        - provider
+        - provider_id
+        - name
+        - provider_name
+        - display_name
+        - alias
+        - description
+        - color
+        - color_override
+        - provider_color
+        - timezone
+        - access_role
+        - capabilities
+        - primary
+        - removed
+        - sync_enabled
+        - visible
+        - policy
+        - restrictions
+        - publishing
+        - sync
+        - account_active
+        - created_at
+        - updated_at
+        - version
+      type: object
+    CatalogCalendarUpdate:
+      additionalProperties: false
+      properties:
+        alias:
+          description: Lowercase letters, digits, - and _
+          maxLength: 63
+          type: string
+        color_override:
+          description: "#rrggbb, or empty for the provider's color"
+          type: string
+        display_name:
+          maxLength: 200
+          type: string
+        policy:
+          enum:
+            - hidden
+            - availability_only
+            - read_only
+            - approval_required
+            - auto_approve
+          type: string
+        publishing:
+          $ref: "#/components/schemas/CatalogPublishing"
+        restrictions:
+          $ref: "#/components/schemas/PolicyRestrictions"
+        sync_enabled:
+          type: boolean
+        timezone:
+          description: IANA zone; empty keeps the provider's
+          type: string
+        visible:
+          type: boolean
+      required:
+        - display_name
+        - alias
+        - color_override
+        - timezone
+        - sync_enabled
+        - visible
+        - policy
+        - restrictions
+        - publishing
+      type: object
+    CatalogNotifications:
+      additionalProperties: false
+      properties:
+        at_end:
+          type: boolean
+        at_start:
+          type: boolean
+        offsets_minutes:
+          description: Minutes before the start at which an upcoming event is published, such as [15, 60]
+          items:
+            format: int64
+            type: integer
+          type:
+            - array
+            - "null"
+      required:
+        - offsets_minutes
+        - at_start
+        - at_end
+      type: object
+    CatalogPublishing:
+      additionalProperties: false
+      properties:
+        enabled:
+          type: boolean
+        events:
+          description: "Event actions published: created, updated, deleted, cancelled, rescheduled, upcoming, started, ended. Empty: all"
+          items:
+            type: string
+          type:
+            - array
+            - "null"
+        notifications:
+          $ref: "#/components/schemas/CatalogNotifications"
+        privacy:
+          enum:
+            - busy
+            - basic
+            - full
+          type: string
+      required:
+        - enabled
+        - privacy
+        - events
+        - notifications
+      type: object
+    CatalogSyncState:
+      additionalProperties: false
+      properties:
+        events:
+          format: int64
+          type: integer
+        failures:
+          format: int64
+          type: integer
+        initial_done:
+          type: boolean
+        last_attempt_at:
+          format: date-time
+          type: string
+        last_duration_ms:
+          format: int64
+          type: integer
+        last_error:
+          type: string
+        last_full_sync_at:
+          format: date-time
+          type: string
+        last_sync_at:
+          format: date-time
+          type: string
+        next_sync_at:
+          format: date-time
+          type: string
+        stale:
+          description: No successful synchronization for longer than the configured limit
+          type: boolean
+        status:
+          enum:
+            - pending
+            - syncing
+            - ok
+            - error
+            - disabled
+          type: string
+      required:
+        - status
+        - initial_done
+        - last_sync_at
+        - last_attempt_at
+        - last_full_sync_at
+        - next_sync_at
+        - failures
+        - last_error
+        - events
+        - last_duration_ms
+        - stale
+      type: object
+    ClientsClient:
+      additionalProperties: false
+      properties:
+        created_at:
+          format: date-time
+          type: string
+        description:
+          type: string
+        enabled:
+          type: boolean
+        expires_at:
+          format: date-time
+          type: string
+        grants:
+          items:
+            $ref: "#/components/schemas/ClientsGrant"
+          type:
+            - array
+            - "null"
+        id:
+          type: string
+        last_used_at:
+          format: date-time
+          type: string
+        name:
+          type: string
+        rate_per_minute:
+          format: int64
+          type: integer
+        request_count:
+          format: int64
+          type: integer
+        slug:
+          type: string
+        tokens:
+          items:
+            $ref: "#/components/schemas/ClientsToken"
+          type:
+            - array
+            - "null"
+        tools:
+          description: "Tools the client may call; empty: all"
+          items:
+            type: string
+          type:
+            - array
+            - "null"
+        updated_at:
+          format: date-time
+          type: string
+        version:
+          format: int64
+          type: integer
+      required:
+        - id
+        - slug
+        - name
+        - description
+        - enabled
+        - tools
+        - rate_per_minute
+        - request_count
+        - grants
+        - tokens
+        - created_at
+        - updated_at
+        - version
+      type: object
+    ClientsCreated:
+      additionalProperties: false
+      properties:
+        client:
+          $ref: "#/components/schemas/ClientsClient"
+        token:
+          description: Bearer token for the MCP endpoint; shown only now
+          type: string
+      required:
+        - client
+        - token
+      type: object
+    ClientsGrant:
+      additionalProperties: false
+      properties:
+        access:
+          enum:
+            - availability
+            - read
+            - propose
+            - write
+          type: string
+        calendar:
+          description: Alias of the calendar
+          type: string
+        calendar_id:
+          type: string
+        effective:
+          enum:
+            - hidden
+            - availability_only
+            - read_only
+            - approval_required
+            - auto_approve
+          type: string
+      required:
+        - calendar_id
+        - calendar
+        - access
+        - effective
+      type: object
+    ClientsGrantInput:
+      additionalProperties: false
+      properties:
+        access:
+          enum:
+            - availability
+            - read
+            - propose
+            - write
+          type: string
+        calendar:
+          description: Calendar ID or alias
+          type: string
+      required:
+        - calendar
+        - access
+      type: object
+    ClientsInput:
+      additionalProperties: false
+      properties:
+        description:
+          maxLength: 1000
+          type: string
+        enabled:
+          type: boolean
+        expires_at:
+          description: "The client stops working then; empty: never"
+          format: date-time
+          type: string
+        name:
+          maxLength: 100
+          minLength: 1
+          type: string
+        rate_per_minute:
+          description: Default 120; 0 keeps the default
+          format: int64
+          maximum: 10000
+          minimum: 0
+          type: integer
+        slug:
+          description: "Default: from the name"
+          maxLength: 63
+          type: string
+        tools:
+          description: "Tool names; empty: all"
+          items:
+            type: string
+          type:
+            - array
+            - "null"
+      required:
+        - name
+        - description
+        - enabled
+        - tools
+      type: object
+    ClientsRequest:
+      additionalProperties: false
+      properties:
+        at:
+          format: date-time
+          type: string
+        client_id:
+          type: string
+        duration_ms:
+          format: int64
+          type: integer
+        outcome:
+          type: string
+        request_id:
+          type: string
+        status:
+          format: int64
+          type: integer
+        tool:
+          type: string
+      required:
+        - at
+        - client_id
+        - tool
+        - outcome
+        - status
+        - duration_ms
+        - request_id
+      type: object
+    ClientsToken:
+      additionalProperties: false
+      properties:
+        created_at:
+          format: date-time
+          type: string
+        expires_at:
+          format: date-time
+          type: string
+        hint:
+          type: string
+        id:
+          type: string
+        last_used_at:
+          format: date-time
+          type: string
+        name:
+          type: string
+      required:
+        - id
+        - name
+        - hint
+        - created_at
+      type: object
+    ConnectorCalDAVInput:
+      additionalProperties: false
+      properties:
+        email:
+          description: Your calendar address, to recognize your attendee entry in invitations
+          maxLength: 320
+          type: string
+        name:
+          description: "Default: the username and host"
+          maxLength: 100
+          type: string
+        password:
+          maxLength: 1000
+          type: string
+          writeOnly: true
+        url:
+          description: Server or calendar home URL, such as https://dav.example.com/
+          maxLength: 2000
+          type: string
+        username:
+          maxLength: 200
+          type: string
+      required:
+        - name
+        - url
+        - username
+        - password
+      type: object
+    EventstoreOrigin:
+      additionalProperties: false
+      properties:
+        client_id:
+          type: string
+        proposal_id:
+          type: string
+      type: object
+    GoogleStartBody:
+      additionalProperties: false
+      properties:
+        url:
+          description: Send the browser here
+          type: string
+      required:
+        - url
+      type: object
+    HealthCheckResult:
+      additionalProperties: false
+      properties:
+        code:
+          type: string
+        detail:
+          type: string
+        duration_ms:
+          format: double
+          type: number
+        name:
+          type: string
+        required:
+          type: boolean
+        status:
+          type: string
+      required:
+        - name
+        - status
+        - required
+      type: object
+    HealthReport:
+      additionalProperties: false
+      properties:
+        checked_at:
+          format: date-time
+          type: string
+        checks:
+          items:
+            $ref: "#/components/schemas/HealthCheckResult"
+          type:
+            - array
+            - "null"
+        status:
+          type: string
+      required:
+        - status
+        - checks
+      type: object
+    HttpapiAccountUpdateBody:
+      additionalProperties: false
+      properties:
+        email:
+          maxLength: 320
+          type: string
+        enabled:
+          type: boolean
+        name:
+          maxLength: 100
+          minLength: 1
+          type: string
+        password:
+          description: "CalDAV only: a new password, checked before it is stored"
+          maxLength: 1000
+          type: string
+          writeOnly: true
+      required:
+        - name
+        - email
+        - enabled
+      type: object
+    HttpapiAuditEvent:
+      additionalProperties: false
+      properties:
+        action:
+          type: string
+        actor:
+          $ref: "#/components/schemas/AuditActor"
+        details:
+          additionalProperties: {}
+          type: object
+        id:
+          type: string
+        meta:
+          $ref: "#/components/schemas/AuditMeta"
+        outcome:
+          type: string
+        reason:
+          type: string
+        seq:
+          format: int64
+          type: integer
+        target:
+          $ref: "#/components/schemas/AuditTarget"
+        time:
+          format: date-time
+          type: string
+      required:
+        - seq
+        - action
+      type: object
+    HttpapiDecisionBody:
+      additionalProperties: false
+      properties:
+        note:
+          description: Shown in the history and sent with the event
+          maxLength: 2000
+          type: string
+      type: object
+    HttpapiEditApproveBody:
+      additionalProperties: false
+      properties:
+        note:
+          maxLength: 2000
+          type: string
+        patch:
+          $ref: "#/components/schemas/ProposalsPatch"
+      required:
+        - patch
+      type: object
+    HttpapiGrantsBody:
+      additionalProperties: false
+      properties:
+        grants:
+          items:
+            $ref: "#/components/schemas/ClientsGrantInput"
+          type:
+            - array
+            - "null"
+      required:
+        - grants
+      type: object
+    HttpapiPublishedEvent:
+      additionalProperties: false
+      properties:
+        calendar_id:
+          type: string
+        created_at:
+          format: date-time
+          type: string
+        event_id:
+          type: string
+        id:
+          type: string
+        pulse:
+          enum:
+            - queued
+            - skipped
+          type: string
+        subject:
+          type: string
+        summary:
+          type: string
+        type:
+          type: string
+        webhooks:
+          format: int64
+          type: integer
+      required:
+        - id
+        - type
+        - subject
+        - calendar_id
+        - event_id
+        - summary
+        - pulse
+        - webhooks
+        - created_at
+      type: object
+    HttpapiRejectBody:
+      additionalProperties: false
+      properties:
+        reason:
+          maxLength: 2000
+          type: string
+      type: object
+    HttpapiTokenBody:
+      additionalProperties: false
+      properties:
+        name:
+          maxLength: 100
+          type: string
+        ttl_days:
+          description: "0: never expires"
+          format: int64
+          maximum: 3650
+          minimum: 0
+          type: integer
+      required:
+        - name
+      type: object
+    HttpapiUserBody:
+      additionalProperties: false
+      properties:
+        disabled:
+          type: boolean
+        display_name:
+          maxLength: 200
+          type: string
+        password:
+          description: Sets a new password. Leave out to keep it, or for an account that signs in with SSO only.
+          type: string
+          writeOnly: true
+        roles:
+          description: viewer, operator, editor or admin
+          items:
+            type: string
+          type:
+            - array
+            - "null"
+        username:
+          maxLength: 64
+          type: string
+      required:
+        - username
+        - roles
+      type: object
+    IdentityUser:
+      additionalProperties: false
+      properties:
+        created_at:
+          format: date-time
+          type: string
+        disabled:
+          type: boolean
+        display_name:
+          type: string
+        has_password:
+          type: boolean
+        id:
+          type: string
+        roles:
+          items:
+            type: string
+          type:
+            - array
+            - "null"
+        two_factor_enabled:
+          type: boolean
+        updated_at:
+          format: date-time
+          type: string
+        username:
+          type: string
+      required:
+        - id
+        - username
+        - display_name
+        - roles
+        - disabled
+        - has_password
+        - two_factor_enabled
+        - created_at
+        - updated_at
+      type: object
+    ListAccountBody:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/CatalogAccount"
+          type:
+            - array
+            - "null"
+      required:
+        - items
+      type: object
+    ListCalendarBody:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/CatalogCalendar"
+          type:
+            - array
+            - "null"
+      required:
+        - items
+      type: object
+    ListClientBody:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/ClientsClient"
+          type:
+            - array
+            - "null"
+      required:
+        - items
+      type: object
+    ListDeliveryBody:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/PublishDelivery"
+          type:
+            - array
+            - "null"
+      required:
+        - items
+      type: object
+    ListHistoryEntryBody:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/ProposalsHistoryEntry"
+          type:
+            - array
+            - "null"
+      required:
+        - items
+      type: object
+    ListOccurrenceBody:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/AgendaOccurrence"
+          type:
+            - array
+            - "null"
+      required:
+        - items
+      type: object
+    ListProposalBody:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/ProposalsProposal"
+          type:
+            - array
+            - "null"
+      required:
+        - items
+      type: object
+    ListPublishedEventBody:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/HttpapiPublishedEvent"
+          type:
+            - array
+            - "null"
+      required:
+        - items
+      type: object
+    ListRequestBody:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/ClientsRequest"
+          type:
+            - array
+            - "null"
+      required:
+        - items
+      type: object
+    ListStringBody:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            type: string
+          type:
+            - array
+            - "null"
+      required:
+        - items
+      type: object
+    ListTypeInfoBody:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/PublishTypeInfo"
+          type:
+            - array
+            - "null"
+      required:
+        - items
+      type: object
+    ListUserBody:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/IdentityUser"
+          type:
+            - array
+            - "null"
+      required:
+        - items
+      type: object
+    ListWebhookBody:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/PublishWebhook"
+          type:
+            - array
+            - "null"
+      required:
+        - items
+      type: object
+    PageAuditEvent:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/HttpapiAuditEvent"
+          type:
+            - array
+            - "null"
+        next_cursor:
+          description: Cursor of the next page; absent on the last page
+          type: string
+      required:
+        - items
+      type: object
+    PolicyRestrictions:
+      additionalProperties: false
+      properties:
+        allow_attendee_changes:
+          type: boolean
+        allow_create:
+          type: boolean
+        allow_delete:
+          type: boolean
+        allow_invitations:
+          description: Lets changes e-mail attendees (Google sendUpdates)
+          type: boolean
+        allow_move_out:
+          description: Lets events move to another calendar
+          type: boolean
+        allow_responses:
+          description: Lets clients answer invitations
+          type: boolean
+        allow_series_changes:
+          type: boolean
+        allow_update:
+          type: boolean
+        approve_destructive:
+          type: boolean
+        conflicts:
+          enum:
+            - warn
+            - require_approval
+            - reject
+          type: string
+        hidden_fields:
+          items:
+            type: string
+          type:
+            - array
+            - "null"
+        own_events_only:
+          type: boolean
+      required:
+        - allow_create
+        - allow_update
+        - allow_delete
+        - allow_attendee_changes
+        - allow_series_changes
+        - allow_invitations
+        - allow_responses
+        - allow_move_out
+        - own_events_only
+        - approve_destructive
+        - conflicts
+        - hidden_fields
+      type: object
+    ProblemError:
+      additionalProperties: false
+      properties:
+        code:
+          description: Stable machine-readable error code
+          type: string
+        detail:
+          type: string
+        errors:
+          items:
+            $ref: "#/components/schemas/ApperrFieldError"
+          type:
+            - array
+            - "null"
+        instance:
+          type: string
+        status:
+          format: int64
+          type: integer
+        title:
+          type: string
+        type:
+          description: URI identifying the problem type
+          type: string
+      required:
+        - type
+        - title
+        - status
+        - code
+      type: object
+    ProposalsActor:
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+        kind:
+          enum:
+            - client
+            - user
+            - system
+            - policy
+          type: string
+        name:
+          type: string
+      required:
+        - kind
+        - name
+      type: object
+    ProposalsConflict:
+      additionalProperties: false
+      properties:
+        calendar_id:
+          type: string
+        end_at:
+          format: date-time
+          type: string
+        private:
+          type: boolean
+        ref:
+          type: string
+        start_at:
+          format: date-time
+          type: string
+        title:
+          type: string
+      required:
+        - ref
+        - calendar_id
+        - title
+        - start_at
+        - end_at
+      type: object
+    ProposalsHistoryEntry:
+      additionalProperties: false
+      properties:
+        action:
+          type: string
+        actor:
+          $ref: "#/components/schemas/ProposalsActor"
+        at:
+          format: date-time
+          type: string
+        details:
+          additionalProperties: {}
+          type: object
+      required:
+        - at
+        - action
+        - actor
+      type: object
+    ProposalsPatch:
+      additionalProperties: false
+      properties:
+        attendees:
+          items:
+            $ref: "#/components/schemas/CalendarAttendee"
+          type: array
+        description:
+          type: string
+        end:
+          $ref: "#/components/schemas/CalendarEventTime"
+        location:
+          type: string
+        recurrence:
+          items:
+            type: string
+          type: array
+        reminders:
+          $ref: "#/components/schemas/CalendarReminders"
+        start:
+          $ref: "#/components/schemas/CalendarEventTime"
+        title:
+          type: string
+        transparency:
+          type: string
+        visibility:
+          type: string
+      type: object
+    ProposalsProposal:
+      additionalProperties: false
+      properties:
+        all_day:
+          type: boolean
+        calendar:
+          description: Alias of the calendar
+          type: string
+        calendar_id:
+          type: string
+        changes:
+          items:
+            $ref: "#/components/schemas/CalendarFieldChange"
+          type:
+            - array
+            - "null"
+        client_id:
+          type: string
+        client_proposed:
+          $ref: "#/components/schemas/CalendarEvent"
+        conflicts:
+          items:
+            $ref: "#/components/schemas/ProposalsConflict"
+          type:
+            - array
+            - "null"
+        correlation_id:
+          type: string
+        created_at:
+          format: date-time
+          type: string
+        decided_at:
+          format: date-time
+          type: string
+        decided_by:
+          type: string
+        decision_reason:
+          type: string
+        edited:
+          type: boolean
+        effective_access:
+          type: string
+        end_at:
+          format: date-time
+          type: string
+        event_id:
+          description: Stored event changed; for create, the event made once applied
+          type: string
+        expires_at:
+          format: date-time
+          type: string
+        id:
+          type: string
+        justification:
+          type: string
+        last_error:
+          type: string
+        number:
+          format: int64
+          type: integer
+        operation:
+          enum:
+            - create
+            - update
+            - delete
+            - move
+            - respond
+          type: string
+        original:
+          $ref: "#/components/schemas/CalendarEvent"
+        proposed:
+          $ref: "#/components/schemas/CalendarEvent"
+        ref:
+          description: Occurrence reference of the changed event
+          type: string
+        request:
+          $ref: "#/components/schemas/ProposalsRequest"
+        requester:
+          $ref: "#/components/schemas/ProposalsActor"
+        result_event_id:
+          type: string
+        scope:
+          enum:
+            - ""
+            - this_occurrence
+            - this_and_future
+            - entire_series
+          type: string
+        send_updates:
+          enum:
+            - none
+            - all
+            - external
+          type: string
+        start_at:
+          format: date-time
+          type: string
+        status:
+          enum:
+            - pending
+            - approved
+            - applying
+            - applied
+            - rejected
+            - withdrawn
+            - expired
+            - stale
+            - failed
+          type: string
+        target_calendar:
+          type: string
+        target_calendar_id:
+          type: string
+        title:
+          type: string
+        updated_at:
+          format: date-time
+          type: string
+        version:
+          format: int64
+          type: integer
+      required:
+        - id
+        - number
+        - operation
+        - calendar_id
+        - calendar
+        - requester
+        - status
+        - title
+        - all_day
+        - changes
+        - conflicts
+        - request
+        - effective_access
+        - send_updates
+        - justification
+        - edited
+        - created_at
+        - updated_at
+        - version
+      type: object
+    ProposalsRequest:
+      additionalProperties: false
+      properties:
+        calendar:
+          type: string
+        event:
+          $ref: "#/components/schemas/CalendarEvent"
+        operation:
+          type: string
+        patch:
+          $ref: "#/components/schemas/ProposalsPatch"
+        ref:
+          type: string
+        response:
+          type: string
+        scope:
+          type: string
+        send_updates:
+          type: string
+        target:
+          type: string
+      required:
+        - operation
+        - calendar
+      type: object
+    ProviderCapabilities:
+      additionalProperties: false
+      properties:
+        attendees:
+          type: boolean
+        free_busy_only:
+          type: boolean
+        incremental_sync:
+          type: boolean
+        move:
+          type: boolean
+        read:
+          type: boolean
+        this_and_future:
+          type: boolean
+        write:
+          type: boolean
+      required:
+        - read
+        - write
+        - attendees
+        - this_and_future
+        - incremental_sync
+        - move
+      type: object
+    PublishDelivery:
+      additionalProperties: false
+      properties:
+        attempts:
+          format: int64
+          type: integer
+        created_at:
+          format: date-time
+          type: string
+        delivered_at:
+          format: date-time
+          type: string
+        duration_ms:
+          format: int64
+          type: integer
+        event_id:
+          type: string
+        event_type:
+          type: string
+        id:
+          type: string
+        last_error:
+          type: string
+        next_attempt_at:
+          format: date-time
+          type: string
+        response_status:
+          format: int64
+          type: integer
+        status:
+          enum:
+            - pending
+            - succeeded
+            - failed
+            - dead
+          type: string
+        webhook_id:
+          type: string
+      required:
+        - id
+        - webhook_id
+        - event_id
+        - event_type
+        - status
+        - attempts
+        - next_attempt_at
+        - response_status
+        - duration_ms
+        - last_error
+        - created_at
+        - delivered_at
+      type: object
+    PublishPulseStatus:
+      additionalProperties: false
+      properties:
+        client_id:
+          description: Pulse client named by the credentials
+          type: string
+        dead:
+          description: Events given up after repeated failures
+          format: int64
+          type: integer
+        error:
+          type: string
+        last_error:
+          description: Error of the latest failed publish
+          type: string
+        pending:
+          description: Events waiting in the outbox
+          format: int64
+          type: integer
+        published:
+          format: int64
+          type: integer
+        since:
+          format: date-time
+          type: string
+        state:
+          enum:
+            - disabled
+            - connecting
+            - connected
+            - error
+          type: string
+        url:
+          type: string
+      required:
+        - state
+        - pending
+        - published
+        - dead
+      type: object
+    PublishTypeInfo:
+      additionalProperties: false
+      properties:
+        description:
+          type: string
+        name:
+          description: Short name used in webhook filters, such as event.created
+          type: string
+        subject:
+          description: Subject pattern; <prefix> is the configured prefix, <calendar> the calendar alias
+          type: string
+        type:
+          description: CloudEvents type, such as chronicle.event.created.v1
+          type: string
+      required:
+        - type
+        - name
+        - subject
+        - description
+      type: object
+    PublishWebhook:
+      additionalProperties: false
+      properties:
+        calendars:
+          description: "Calendar IDs; empty: every calendar that publishes"
+          items:
+            type: string
+          type:
+            - array
+            - "null"
+        created_at:
+          format: date-time
+          type: string
+        enabled:
+          type: boolean
+        event_types:
+          description: "Event names or patterns such as event.* or proposal.applied; empty: all"
+          items:
+            type: string
+          type:
+            - array
+            - "null"
+        id:
+          type: string
+        last_delivery_at:
+          format: date-time
+          type: string
+        last_status:
+          type: string
+        max_attempts:
+          format: int64
+          type: integer
+        name:
+          type: string
+        privacy:
+          description: Most a delivery reveals; the calendar's own level still applies
+          enum:
+            - busy
+            - basic
+            - full
+          type: string
+        secret_hint:
+          type: string
+        slug:
+          type: string
+        timeout_s:
+          format: int64
+          type: integer
+        updated_at:
+          format: date-time
+          type: string
+        url:
+          type: string
+        version:
+          format: int64
+          type: integer
+      required:
+        - id
+        - slug
+        - name
+        - url
+        - enabled
+        - calendars
+        - event_types
+        - privacy
+        - secret_hint
+        - timeout_s
+        - max_attempts
+        - last_status
+        - last_delivery_at
+        - created_at
+        - updated_at
+        - version
+      type: object
+    PublishWebhookInput:
+      additionalProperties: false
+      properties:
+        calendars:
+          items:
+            type: string
+          type:
+            - array
+            - "null"
+        enabled:
+          type: boolean
+        event_types:
+          items:
+            type: string
+          type:
+            - array
+            - "null"
+        max_attempts:
+          description: Default 8
+          format: int64
+          maximum: 20
+          minimum: 1
+          type: integer
+        name:
+          maxLength: 100
+          minLength: 1
+          type: string
+        privacy:
+          enum:
+            - busy
+            - basic
+            - full
+          type: string
+        slug:
+          description: "Default: from the name"
+          maxLength: 63
+          type: string
+        timeout_s:
+          description: Default 10
+          format: int64
+          maximum: 60
+          minimum: 1
+          type: integer
+        url:
+          maxLength: 2000
+          type: string
+      required:
+        - name
+        - url
+        - enabled
+        - calendars
+        - event_types
+        - privacy
+      type: object
+    Rotate-webhook-secretResponse:
+      additionalProperties: false
+      properties:
+        secret:
+          type: string
+      required:
+        - secret
+      type: object
+    SettingsApprovals:
+      additionalProperties: false
+      properties:
+        default_restrictions:
+          $ref: "#/components/schemas/PolicyRestrictions"
+          description: Restrictions of newly discovered calendars
+        expire_hours:
+          description: "Pending proposals expire after this many hours; 0: never"
+          format: int64
+          maximum: 8760
+          minimum: 0
+          type: integer
+        expire_past:
+          description: Expire proposals whose event would already have started
+          type: boolean
+        include_pending_in_availability:
+          type: boolean
+      required:
+        - expire_hours
+        - expire_past
+        - include_pending_in_availability
+        - default_restrictions
+      type: object
+    SettingsCalDAV:
+      additionalProperties: false
+      properties:
+        allow_http:
+          description: Allow plain http:// CalDAV URLs (passwords travel unencrypted; only on a trusted network)
+          type: boolean
+        allowed_networks:
+          description: Private address ranges CalDAV servers may use, such as 127.0.0.1/32 or 10.0.0.0/8
+          items:
+            type: string
+          type:
+            - array
+            - "null"
+        timeout_seconds:
+          format: int64
+          maximum: 300
+          minimum: 5
+          type: integer
+      required:
+        - allowed_networks
+        - timeout_seconds
+        - allow_http
+      type: object
+    SettingsGeneral:
+      additionalProperties: false
+      properties:
+        buffer_minutes:
+          description: Default free time kept before and after meetings
+          format: int64
+          maximum: 240
+          minimum: 0
+          type: integer
+        date_format:
+          description: "iso: 2026-03-12; eu: 12/03/2026; us: 03/12/2026"
+          enum:
+            - iso
+            - eu
+            - us
+          type: string
+        default_view:
+          enum:
+            - week
+            - agenda
+          type: string
+        meeting_minutes:
+          description: Default meeting length
+          format: int64
+          maximum: 1440
+          minimum: 5
+          type: integer
+        service_name:
+          maxLength: 100
+          type: string
+        time_format:
+          enum:
+            - 24h
+            - 12h
+          type: string
+        timezone:
+          description: IANA zone of the owner, the default for display, availability and agendas
+          type: string
+        week_start:
+          enum:
+            - monday
+            - sunday
+            - saturday
+          type: string
+        workday_end:
+          description: HH:MM
+          pattern: ^([01][0-9]|2[0-4]):[0-5][0-9]$
+          type: string
+        workday_start:
+          description: HH:MM
+          pattern: ^([01][0-9]|2[0-3]):[0-5][0-9]$
+          type: string
+        working_days:
+          description: Days of the working week, such as monday
+          items:
+            type: string
+          type:
+            - array
+            - "null"
+      required:
+        - service_name
+        - timezone
+        - date_format
+        - time_format
+        - week_start
+        - default_view
+        - working_days
+        - workday_start
+        - workday_end
+        - meeting_minutes
+        - buffer_minutes
+      type: object
+    SettingsGoogle:
+      additionalProperties: false
+      properties:
+        clear_client_secret:
+          type: boolean
+          writeOnly: true
+        client_id:
+          maxLength: 512
+          type: string
+        client_secret:
+          description: Leave out to keep the stored one
+          maxLength: 512
+          type: string
+          writeOnly: true
+        has_client_secret:
+          readOnly: true
+          type: boolean
+        write:
+          description: "Ask Google for permission to change events (calendar.events); off: read-only access"
+          type: boolean
+      required:
+        - client_id
+        - has_client_secret
+        - write
+      type: object
+    SettingsPulse:
+      additionalProperties: false
+      properties:
+        ca:
+          description: PEM certificate of Pulse's CA, when it is not publicly trusted
+          maxLength: 16384
+          type: string
+        clear_credentials:
+          description: Remove the stored credentials
+          type: boolean
+          writeOnly: true
+        credentials:
+          description: A NATS .creds file for Chronicle; leave out to keep the stored one
+          maxLength: 16384
+          type: string
+          writeOnly: true
+        enabled:
+          type: boolean
+        has_credentials:
+          description: Credentials are stored
+          readOnly: true
+          type: boolean
+        prefix:
+          description: Subject prefix of published events
+          type: string
+        proposal_events:
+          description: Publish proposal created, decided and applied events
+          type: boolean
+        system_events:
+          description: Publish calendar and account health and policy changes
+          type: boolean
+        url:
+          description: NATS URL of Pulse, such as tls://pulse.example.com:4222
+          type: string
+      required:
+        - enabled
+        - url
+        - prefix
+        - proposal_events
+        - system_events
+        - has_credentials
+      type: object
+    SettingsRetention:
+      additionalProperties: false
+      properties:
+        audit_days:
+          description: "Audit events are deleted after this many days; 0: never"
+          format: int64
+          minimum: 0
+          type: integer
+        deleted_events_days:
+          description: Events of calendars no longer synchronized are kept this many days
+          format: int64
+          minimum: 0
+          type: integer
+        deliveries_days:
+          description: "Webhook deliveries and published events are deleted after this many days; 0: never"
+          format: int64
+          minimum: 0
+          type: integer
+        proposals_days:
+          description: "Decided proposals are deleted after this many days; 0: never"
+          format: int64
+          minimum: 0
+          type: integer
+        requests_days:
+          description: "The MCP request log is kept this many days; 0: never deleted"
+          format: int64
+          minimum: 0
+          type: integer
+      required:
+        - proposals_days
+        - audit_days
+        - deliveries_days
+        - requests_days
+        - deleted_events_days
+      type: object
+    SettingsSync:
+      additionalProperties: false
+      properties:
+        concurrency:
+          description: Calendars synchronized at once
+          format: int64
+          maximum: 16
+          minimum: 1
+          type: integer
+        future_days:
+          description: How far ahead recurring events are expanded
+          format: int64
+          maximum: 3650
+          minimum: 7
+          type: integer
+        history_days:
+          description: How far back events are kept
+          format: int64
+          maximum: 3650
+          minimum: 0
+          type: integer
+        interval_minutes:
+          description: How often each calendar is synchronized
+          format: int64
+          maximum: 1440
+          minimum: 1
+          type: integer
+        max_backoff_minutes:
+          description: Longest wait between retries of a failing calendar
+          format: int64
+          maximum: 1440
+          minimum: 1
+          type: integer
+        publish_initial_history:
+          description: Publish created events for everything found by a calendar's first synchronization (normally only a baseline is taken)
+          type: boolean
+        reconcile_hours:
+          description: How often a full resynchronization checks for missed changes
+          format: int64
+          maximum: 720
+          minimum: 1
+          type: integer
+        stale_minutes:
+          description: After how long without a successful sync data is reported stale
+          format: int64
+          maximum: 10080
+          minimum: 5
+          type: integer
+      required:
+        - interval_minutes
+        - history_days
+        - future_days
+        - reconcile_hours
+        - concurrency
+        - stale_minutes
+        - max_backoff_minutes
+        - publish_initial_history
+      type: object
+    SettingsWebhooks:
+      additionalProperties: false
+      properties:
+        allow_http:
+          description: Allow plain http:// webhook URLs
+          type: boolean
+        allowed_networks:
+          description: Private address ranges webhook destinations may use
+          items:
+            type: string
+          type:
+            - array
+            - "null"
+      required:
+        - allowed_networks
+        - allow_http
+      type: object
+    TokenIssuedBody:
+      additionalProperties: false
+      properties:
+        info:
+          $ref: "#/components/schemas/ClientsToken"
+        token:
+          description: Shown only now
+          type: string
+      required:
+        - token
+        - info
+      type: object
+    WebhookCreatedBody:
+      additionalProperties: false
+      properties:
+        secret:
+          description: Signing secret; shown only now
+          type: string
+        webhook:
+          $ref: "#/components/schemas/PublishWebhook"
+      required:
+        - webhook
+        - secret
+      type: object
+  securitySchemes:
+    session:
+      description: Browser session; unsafe requests also need X-CSRF-Token.
+      in: cookie
+      name: chronicle_session
+      type: apiKey
+    token:
+      description: API token.
+      scheme: bearer
+      type: http
+info:
+  description: Self-hosted calendar aggregation with MCP access policies, approvals and event publishing.
+  title: Chronicle
+  version: dev
+openapi: 3.1.0
+paths:
+  /accounts:
+    get:
+      description: Requires `calendars:read`.
+      operationId: list-accounts
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListAccountBody"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      security:
+        - session: []
+        - token: []
+      summary: List connected accounts
+      tags:
+        - Accounts
+      x-mcp-class: read
+      x-mcp-permission: calendars:read
+  /accounts/caldav:
+    post:
+      description: |-
+        Checks the server and credentials by discovery, stores the account and lists its calendars. New calendars are hidden from MCP clients.
+
+        Requires `accounts:manage`.
+      operationId: connect-caldav-account
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ConnectorCalDAVInput"
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CatalogAccount"
+          description: Created
+          headers:
+            ETag:
+              schema:
+                type: string
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      security:
+        - session: []
+        - token: []
+      summary: Connect a CalDAV account
+      tags:
+        - Accounts
+      x-mcp-class: write
+      x-mcp-permission: accounts:manage
+  /accounts/google/start:
+    post:
+      description: |-
+        Returns Google's consent page URL. Google sends the browser back to /api/v1/accounts/google/callback in the same session.
+
+        Requires `accounts:manage`.
+      operationId: start-google-connection
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GoogleStartBody"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      security:
+        - session: []
+        - token: []
+      summary: Start connecting a Google account
+      tags:
+        - Accounts
+      x-mcp-class: write
+      x-mcp-permission: accounts:manage
+  /accounts/{id}:
+    delete:
+      description: |-
+        Removes its calendars, events and proposals, and revokes a Google authorization.
+
+        Requires `accounts:manage`.
+      operationId: delete-account
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        "204":
+          description: No Content
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      security:
+        - session: []
+        - token: []
+      summary: Remove an account
+      tags:
+        - Accounts
+      x-mcp-class: destructive
+      x-mcp-permission: accounts:manage
+    get:
+      description: Requires `calendars:read`.
+      operationId: get-account
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CatalogAccount"
+          description: OK
+          headers:
+            ETag:
+              schema:
+                type: string
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      security:
+        - session: []
+        - token: []
+      summary: Get an account
+      tags:
+        - Accounts
+      x-mcp-class: read
+      x-mcp-permission: calendars:read
+    put:
+      description: Requires `accounts:manage`.
+      operationId: update-account
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+        - description: Entity tag of the resource version this update is based on
+          in: header
+          name: If-Match
+          schema:
+            description: Entity tag of the resource version this update is based on
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/HttpapiAccountUpdateBody"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CatalogAccount"
+          description: OK
+          headers:
+            ETag:
+              schema:
+                type: string
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      security:
+        - session: []
+        - token: []
+      summary: Change an account
+      tags:
+        - Accounts
+      x-mcp-class: write
+      x-mcp-permission: accounts:manage
+  /accounts/{id}/refresh:
+    post:
+      description: Requires `accounts:manage`.
+      operationId: refresh-account
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListCalendarBody"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      security:
+        - session: []
+        - token: []
+      summary: List an account's calendars again
+      tags:
+        - Accounts
+      x-mcp-class: write
+      x-mcp-permission: accounts:manage
+  /accounts/{id}/test:
+    post:
+      description: Requires `accounts:manage`.
+      operationId: test-account
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        "204":
+          description: No Content
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      security:
+        - session: []
+        - token: []
+      summary: Check an account's credentials
+      tags:
+        - Accounts
+      x-mcp-class: write
+      x-mcp-permission: accounts:manage
+  /audit-events:
+    get:
+      description: Requires `audit:read`.
+      operationId: list-audit-events
+      parameters:
+        - description: Opaque cursor from the next_cursor of a previous page
+          explode: false
+          in: query
+          name: cursor
+          schema:
+            description: Opaque cursor from the next_cursor of a previous page
+            type: string
+        - description: Maximum number of items
+          explode: false
+          in: query
+          name: limit
+          schema:
+            default: 50
+            description: Maximum number of items
+            format: int64
+            maximum: 200
+            minimum: 1
+            type: integer
+        - description: Exact action, such as user.update
+          explode: false
+          in: query
+          name: action
+          schema:
+            description: Exact action, such as user.update
+            type: string
+        - explode: false
+          in: query
+          name: actor_id
+          schema:
+            type: string
+        - explode: false
+          in: query
+          name: target_kind
+          schema:
+            type: string
+        - explode: false
+          in: query
+          name: target_id
+          schema:
+            type: string
+        - explode: false
+          in: query
+          name: outcome
+          schema:
+            enum:
+              - success
+              - failure
+              - denied
+            type: string
+        - explode: false
+          in: query
+          name: since
+          schema:
+            format: date-time
+            type: string
+        - explode: false
+          in: query
+          name: until
+          schema:
+            format: date-time
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PageAuditEvent"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      security:
+        - session: []
+        - token: []
+      summary: List audit events, newest first
+      tags:
+        - System
+      x-mcp-class: read
+      x-mcp-permission: audit:read
+  /audit-events/verify:
+    post:
+      description: Requires `audit:read`.
+      operationId: verify-audit-log
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuditchainResult"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      security:
+        - session: []
+        - token: []
+      summary: Check the audit log for tampering
+      tags:
+        - System
+      x-mcp-class: write
+      x-mcp-permission: audit:read
+  /calendars:
+    get:
+      description: Requires `calendars:read`.
+      operationId: list-calendars
+      parameters:
+        - description: Only this account's
+          explode: false
+          in: query
+          name: account
+          schema:
+            description: Only this account's
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListCalendarBody"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      security:
+        - session: []
+        - token: []
+      summary: List calendars
+      tags:
+        - Calendars
+      x-mcp-class: read
+      x-mcp-permission: calendars:read
+  /calendars/sync:
+    post:
+      description: Requires `calendars:manage`.
+      operationId: sync-all-calendars
+      responses:
+        "202":
+          description: Accepted
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      security:
+        - session: []
+        - token: []
+      summary: Synchronize every calendar now
+      tags:
+        - Calendars
+      x-mcp-class: write
+      x-mcp-permission: calendars:manage
+  /calendars/{id}:
+    get:
+      description: Requires `calendars:read`.
+      operationId: get-calendar
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CatalogCalendar"
+          description: OK
+          headers:
+            ETag:
+              schema:
+                type: string
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      security:
+        - session: []
+        - token: []
+      summary: Get a calendar
+      tags:
+        - Calendars
+      x-mcp-class: read
+      x-mcp-permission: calendars:read
+    put:
+      description: |-
+        Alias, display, synchronization, MCP policy, restrictions and publishing.
+
+        Requires `calendars:manage`.
+      operationId: update-calendar
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+        - description: Entity tag of the resource version this update is based on
+          in: header
+          name: If-Match
+          schema:
+            description: Entity tag of the resource version this update is based on
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CatalogCalendarUpdate"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CatalogCalendar"
+          description: OK
+          headers:
+            ETag:
+              schema:
+                type: string
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      security:
+        - session: []
+        - token: []
+      summary: Configure a calendar
+      tags:
+        - Calendars
+      x-mcp-class: write
+      x-mcp-permission: calendars:manage
+  /calendars/{id}/sync:
+    post:
+      description: Requires `calendars:manage`.
+      operationId: sync-calendar
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        "202":
+          description: Accepted
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      security:
+        - session: []
+        - token: []
+      summary: Synchronize a calendar now
+      tags:
+        - Calendars
+      x-mcp-class: write
+      x-mcp-permission: calendars:manage
+  /health:
+    get:
+      description: Requires `settings:read`.
+      operationId: get-health
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthReport"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      security:
+        - session: []
+        - token: []
+      summary: Health checks with details
+      tags:
+        - System
+      x-mcp-class: read
+      x-mcp-permission: settings:read
+  /mcp-clients:
+    get:
+      description: Requires `clients:read`.
+      operationId: list-mcp-clients
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListClientBody"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      security:
+        - session: []
+        - token: []
+      summary: List MCP clients
+      tags:
+        - MCP clients
+      x-mcp-class: read
+      x-mcp-permission: clients:read
+    post:
+      description: |-
+        Returns its first token once. A new client sees no calendar until it is granted some.
+
+        Requires `clients:manage`.
+      operationId: create-mcp-client
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ClientsInput"
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ClientsCreated"
+          description: Created
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      security:
+        - session: []
+        - token: []
+      summary: Add an MCP client
+      tags:
+        - MCP clients
+      x-mcp-class: write
+      x-mcp-permission: clients:manage
+  /mcp-clients/tools:
+    get:
+      description: Requires `clients:read`.
+      operationId: list-mcp-tools
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListStringBody"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      security:
+        - session: []
+        - token: []
+      summary: Tools a client can be limited to
+      tags:
+        - MCP clients
+      x-mcp-class: read
+      x-mcp-permission: clients:read
+  /mcp-clients/{id}:
+    delete:
+      description: |-
+        Revokes its tokens and withdraws its pending proposals.
+
+        Requires `clients:manage`.
+      operationId: delete-mcp-client
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        "204":
+          description: No Content
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      security:
+        - session: []
+        - token: []
+      summary: Remove an MCP client
+      tags:
+        - MCP clients
+      x-mcp-class: destructive
+      x-mcp-permission: clients:manage
+    get:
+      description: Requires `clients:read`.
+      operationId: get-mcp-client
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ClientsClient"
+          description: OK
+          headers:
+            ETag:
+              schema:
+                type: string
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      security:
+        - session: []
+        - token: []
+      summary: Get an MCP client
+      tags:
+        - MCP clients
+      x-mcp-class: read
+      x-mcp-permission: clients:read
+    put:
+      description: Requires `clients:manage`.
+      operationId: update-mcp-client
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+        - description: Entity tag of the resource version this update is based on
+          in: header
+          name: If-Match
+          schema:
+            description: Entity tag of the resource version this update is based on
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ClientsInput"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ClientsClient"
+          description: OK
+          headers:
+            ETag:
+              schema:
+                type: string
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      security:
+        - session: []
+        - token: []
+      summary: Change an MCP client
+      tags:
+        - MCP clients
+      x-mcp-class: write
+      x-mcp-permission: clients:manage
+  /mcp-clients/{id}/grants:
+    put:
+      description: |-
+        Replaces every grant. What the client can do is the lower of the grant and the calendar's policy.
+
+        Requires `clients:manage`.
+      operationId: set-mcp-client-grants
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/HttpapiGrantsBody"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ClientsClient"
+          description: OK
+          headers:
+            ETag:
+              schema:
+                type: string
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      security:
+        - session: []
+        - token: []
+      summary: Set the calendars a client may use
+      tags:
+        - MCP clients
+      x-mcp-class: write
+      x-mcp-permission: clients:manage
+  /mcp-clients/{id}/tokens:
+    post:
+      description: Requires `clients:manage`.
+      operationId: issue-mcp-client-token
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/HttpapiTokenBody"
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TokenIssuedBody"
+          description: Created
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      security:
+        - session: []
+        - token: []
+      summary: Issue a token for a client
+      tags:
+        - MCP clients
+      x-mcp-class: write
+      x-mcp-permission: clients:manage
+  /mcp-clients/{id}/tokens/{token}:
+    delete:
+      description: Requires `clients:manage`.
+      operationId: revoke-mcp-client-token
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: token
+          required: true
+          schema:
+            type: string
+      responses:
+        "204":
+          description: No Content
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      security:
+        - session: []
+        - token: []
+      summary: Revoke a client token
+      tags:
+        - MCP clients
+      x-mcp-class: destructive
+      x-mcp-permission: clients:manage
+  /mcp-requests:
+    get:
+      description: |-
+        Which tool, when and with what outcome; never arguments or results.
+
+        Requires `clients:read`.
+      operationId: list-mcp-requests
+      parameters:
+        - explode: false
+          in: query
+          name: client
+          schema:
+            type: string
+        - explode: false
+          in: query
+          name: limit
+          schema:
+            default: 100
+            format: int64
+            maximum: 500
+            minimum: 1
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListRequestBody"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      security:
+        - session: []
+        - token: []
+      summary: Latest tool calls of MCP clients
+      tags:
+        - MCP clients
+      x-mcp-class: read
+      x-mcp-permission: clients:read
+  /occurrences:
+    get:
+      description: |-
+        Occurrences of the synchronized calendars overlapping [from, to), by start. Private events show as busy without `events:private`.
+
+        Requires `calendars:read`.
+      operationId: list-occurrences
+      parameters:
+        - explode: false
+          in: query
+          name: from
+          required: true
+          schema:
+            format: date-time
+            type: string
+        - explode: false
+          in: query
+          name: to
+          required: true
+          schema:
+            format: date-time
+            type: string
+        - description: "Calendar IDs; default: every visible synchronized calendar"
+          explode: false
+          in: query
+          name: calendar
+          schema:
+            description: "Calendar IDs; default: every visible synchronized calendar"
+            items:
+              type: string
+            type:
+              - array
+              - "null"
+        - description: Text in the title, location or description
+          explode: false
+          in: query
+          name: q
+          schema:
+            description: Text in the title, location or description
+            type: string
+        - description: Include cancelled occurrences
+          explode: false
+          in: query
+          name: cancelled
+          schema:
+            description: Include cancelled occurrences
+            type: boolean
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListOccurrenceBody"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      security:
+        - session: []
+        - token: []
+      summary: List event occurrences in a range
+      tags:
+        - Events
+      x-mcp-class: read
+      x-mcp-permission: calendars:read
+  /occurrences/{ref}:
+    get:
+      description: |-
+        ref is an event ID, or an event ID, a colon and a recurrence ID.
+
+        Requires `calendars:read`.
+      operationId: get-occurrence
+      parameters:
+        - in: path
+          name: ref
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgendaOccurrence"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      security:
+        - session: []
+        - token: []
+      summary: Get an occurrence
+      tags:
+        - Events
+      x-mcp-class: read
+      x-mcp-permission: calendars:read
+  /proposals:
+    get:
+      description: |-
+        Newest first. Every change of an MCP client is a proposal, also the ones a calendar applies without approval.
+
+        Requires `proposals:read`.
+      operationId: list-proposals
+      parameters:
+        - description: "States to list; empty: all"
+          explode: false
+          in: query
+          name: status
+          schema:
+            description: "States to list; empty: all"
+            items:
+              type: string
+            type:
+              - array
+              - "null"
+        - description: Calendar ID
+          explode: false
+          in: query
+          name: calendar
+          schema:
+            description: Calendar ID
+            type: string
+        - description: MCP client ID
+          explode: false
+          in: query
+          name: client
+          schema:
+            description: MCP client ID
+            type: string
+        - description: Only proposals whose event ends after this
+          explode: false
+          in: query
+          name: from
+          schema:
+            description: Only proposals whose event ends after this
+            format: date-time
+            type: string
+        - description: Only proposals whose event starts before this
+          explode: false
+          in: query
+          name: to
+          schema:
+            description: Only proposals whose event starts before this
+            format: date-time
+            type: string
+        - description: Text in the title or justification
+          explode: false
+          in: query
+          name: q
+          schema:
+            description: Text in the title or justification
+            maxLength: 200
+            type: string
+        - description: "Page: only proposals numbered below this"
+          explode: false
+          in: query
+          name: before
+          schema:
+            description: "Page: only proposals numbered below this"
+            format: int64
+            type: integer
+        - explode: false
+          in: query
+          name: limit
+          schema:
+            default: 100
+            format: int64
+            maximum: 500
+            minimum: 1
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListProposalBody"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      security:
+        - session: []
+        - token: []
+      summary: List proposals
+      tags:
+        - Approvals
+      x-mcp-class: read
+      x-mcp-permission: proposals:read
+  /proposals/counts:
+    get:
+      description: Requires `proposals:read`.
+      operationId: count-proposals
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                additionalProperties:
+                  format: int64
+                  type: integer
+                type: object
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      security:
+        - session: []
+        - token: []
+      summary: Count proposals by state
+      tags:
+        - Approvals
+      x-mcp-class: read
+      x-mcp-permission: proposals:read
+  /proposals/{id}:
+    get:
+      description: |-
+        By ID or number.
+
+        Requires `proposals:read`.
+      operationId: get-proposal
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProposalsProposal"
+          description: OK
+          headers:
+            ETag:
+              schema:
+                type: string
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      security:
+        - session: []
+        - token: []
+      summary: Get a proposal
+      tags:
+        - Approvals
+      x-mcp-class: read
+      x-mcp-permission: proposals:read
+  /proposals/{id}/approve:
+    post:
+      description: |-
+        Applies the change at the provider unless the event changed since the proposal was made (then it becomes stale). Answers with the proposal in its new state.
+
+        Requires `proposals:review`.
+      operationId: approve-proposal
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+        - description: Entity tag of the resource version this update is based on
+          in: header
+          name: If-Match
+          schema:
+            description: Entity tag of the resource version this update is based on
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/HttpapiDecisionBody"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProposalsProposal"
+          description: OK
+          headers:
+            ETag:
+              schema:
+                type: string
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      security:
+        - session: []
+        - token: []
+      summary: Approve and apply a proposal
+      tags:
+        - Approvals
+      x-mcp-class: write
+      x-mcp-permission: proposals:review
+  /proposals/{id}/edit-approve:
+    post:
+      description: |-
+        For creates and updates. The client's version is kept beside yours.
+
+        Requires `proposals:review`.
+      operationId: edit-and-approve-proposal
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+        - description: Entity tag of the resource version this update is based on
+          in: header
+          name: If-Match
+          schema:
+            description: Entity tag of the resource version this update is based on
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/HttpapiEditApproveBody"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProposalsProposal"
+          description: OK
+          headers:
+            ETag:
+              schema:
+                type: string
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      security:
+        - session: []
+        - token: []
+      summary: Change a proposal, then approve and apply it
+      tags:
+        - Approvals
+      x-mcp-class: write
+      x-mcp-permission: proposals:review
+  /proposals/{id}/history:
+    get:
+      description: Requires `proposals:read`.
+      operationId: get-proposal-history
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListHistoryEntryBody"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      security:
+        - session: []
+        - token: []
+      summary: What happened to a proposal
+      tags:
+        - Approvals
+      x-mcp-class: read
+      x-mcp-permission: proposals:read
+  /proposals/{id}/reject:
+    post:
+      description: Requires `proposals:review`.
+      operationId: reject-proposal
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+        - description: Entity tag of the resource version this update is based on
+          in: header
+          name: If-Match
+          schema:
+            description: Entity tag of the resource version this update is based on
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/HttpapiRejectBody"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProposalsProposal"
+          description: OK
+          headers:
+            ETag:
+              schema:
+                type: string
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      security:
+        - session: []
+        - token: []
+      summary: Reject a proposal
+      tags:
+        - Approvals
+      x-mcp-class: write
+      x-mcp-permission: proposals:review
+  /proposals/{id}/retry:
+    post:
+      description: Requires `proposals:review`.
+      operationId: retry-proposal
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProposalsProposal"
+          description: OK
+          headers:
+            ETag:
+              schema:
+                type: string
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      security:
+        - session: []
+        - token: []
+      summary: Apply a failed proposal again
+      tags:
+        - Approvals
+      x-mcp-class: write
+      x-mcp-permission: proposals:review
+  /publishing/event-types:
+    get:
+      description: Requires `publishing:read`.
+      operationId: list-event-types
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListTypeInfoBody"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      security:
+        - session: []
+        - token: []
+      summary: List published event types
+      tags:
+        - Publishing
+      x-mcp-class: read
+      x-mcp-permission: publishing:read
+  /publishing/events:
+    get:
+      description: Requires `publishing:read`.
+      operationId: list-published-events
+      parameters:
+        - explode: false
+          in: query
+          name: calendar
+          schema:
+            type: string
+        - explode: false
+          in: query
+          name: limit
+          schema:
+            default: 100
+            format: int64
+            maximum: 500
+            minimum: 1
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListPublishedEventBody"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      security:
+        - session: []
+        - token: []
+      summary: List recently published events
+      tags:
+        - Publishing
+      x-mcp-class: read
+      x-mcp-permission: publishing:read
+  /publishing/pulse:
+    get:
+      description: Requires `publishing:read`.
+      operationId: get-pulse-status
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PublishPulseStatus"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      security:
+        - session: []
+        - token: []
+      summary: Pulse connection and outbox
+      tags:
+        - Publishing
+      x-mcp-class: read
+      x-mcp-permission: publishing:read
+  /publishing/pulse/test:
+    post:
+      description: Requires `publishing:manage`.
+      operationId: test-pulse
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PublishPulseStatus"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      security:
+        - session: []
+        - token: []
+      summary: Connect to Pulse with the current settings
+      tags:
+        - Publishing
+      x-mcp-class: write
+      x-mcp-permission: publishing:manage
+  /settings/approvals:
+    get:
+      description: Requires `settings:read`.
+      operationId: get-settings-approvals
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SettingsApprovals"
+          description: OK
+          headers:
+            ETag:
+              schema:
+                type: string
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      security:
+        - session: []
+        - token: []
+      summary: Get approval settings
+      tags:
+        - Settings
+      x-mcp-class: read
+      x-mcp-permission: settings:read
+    put:
+      description: Requires `settings:manage`.
+      operationId: update-settings-approvals
+      parameters:
+        - description: Entity tag of the resource version this update is based on
+          in: header
+          name: If-Match
+          schema:
+            description: Entity tag of the resource version this update is based on
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SettingsApprovals"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SettingsApprovals"
+          description: OK
+          headers:
+            ETag:
+              schema:
+                type: string
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      security:
+        - session: []
+        - token: []
+      summary: Change approval settings
+      tags:
+        - Settings
+      x-mcp-class: write
+      x-mcp-permission: settings:manage
+  /settings/caldav:
+    get:
+      description: Requires `settings:read`.
+      operationId: get-settings-caldav
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SettingsCalDAV"
+          description: OK
+          headers:
+            ETag:
+              schema:
+                type: string
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      security:
+        - session: []
+        - token: []
+      summary: Get CalDAV network rules
+      tags:
+        - Settings
+      x-mcp-class: read
+      x-mcp-permission: settings:read
+    put:
+      description: Requires `settings:manage`.
+      operationId: update-settings-caldav
+      parameters:
+        - description: Entity tag of the resource version this update is based on
+          in: header
+          name: If-Match
+          schema:
+            description: Entity tag of the resource version this update is based on
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SettingsCalDAV"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SettingsCalDAV"
+          description: OK
+          headers:
+            ETag:
+              schema:
+                type: string
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      security:
+        - session: []
+        - token: []
+      summary: Change CalDAV network rules
+      tags:
+        - Settings
+      x-mcp-class: write
+      x-mcp-permission: settings:manage
+  /settings/general:
+    get:
+      description: Requires `settings:read`.
+      operationId: get-settings-general
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SettingsGeneral"
+          description: OK
+          headers:
+            ETag:
+              schema:
+                type: string
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      security:
+        - session: []
+        - token: []
+      summary: Get general settings
+      tags:
+        - Settings
+      x-mcp-class: read
+      x-mcp-permission: settings:read
+    put:
+      description: Requires `settings:manage`.
+      operationId: update-settings-general
+      parameters:
+        - description: Entity tag of the resource version this update is based on
+          in: header
+          name: If-Match
+          schema:
+            description: Entity tag of the resource version this update is based on
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SettingsGeneral"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SettingsGeneral"
+          description: OK
+          headers:
+            ETag:
+              schema:
+                type: string
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      security:
+        - session: []
+        - token: []
+      summary: Change general settings
+      tags:
+        - Settings
+      x-mcp-class: write
+      x-mcp-permission: settings:manage
+  /settings/google:
+    get:
+      description: Requires `settings:read`.
+      operationId: get-settings-google
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SettingsGoogle"
+          description: OK
+          headers:
+            ETag:
+              schema:
+                type: string
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      security:
+        - session: []
+        - token: []
+      summary: Get the Google OAuth client
+      tags:
+        - Settings
+      x-mcp-class: read
+      x-mcp-permission: settings:read
+    put:
+      description: Requires `settings:manage`.
+      operationId: update-settings-google
+      parameters:
+        - description: Entity tag of the resource version this update is based on
+          in: header
+          name: If-Match
+          schema:
+            description: Entity tag of the resource version this update is based on
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SettingsGoogle"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SettingsGoogle"
+          description: OK
+          headers:
+            ETag:
+              schema:
+                type: string
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      security:
+        - session: []
+        - token: []
+      summary: Change the Google OAuth client
+      tags:
+        - Settings
+      x-mcp-class: write
+      x-mcp-permission: settings:manage
+  /settings/pulse:
+    get:
+      description: Requires `publishing:read`.
+      operationId: get-settings-pulse
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SettingsPulse"
+          description: OK
+          headers:
+            ETag:
+              schema:
+                type: string
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      security:
+        - session: []
+        - token: []
+      summary: Get the Pulse connection
+      tags:
+        - Settings
+      x-mcp-class: read
+      x-mcp-permission: publishing:read
+    put:
+      description: Requires `publishing:manage`.
+      operationId: update-settings-pulse
+      parameters:
+        - description: Entity tag of the resource version this update is based on
+          in: header
+          name: If-Match
+          schema:
+            description: Entity tag of the resource version this update is based on
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SettingsPulse"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SettingsPulse"
+          description: OK
+          headers:
+            ETag:
+              schema:
+                type: string
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      security:
+        - session: []
+        - token: []
+      summary: Change the Pulse connection
+      tags:
+        - Settings
+      x-mcp-class: write
+      x-mcp-permission: publishing:manage
+  /settings/retention:
+    get:
+      description: Requires `settings:read`.
+      operationId: get-settings-retention
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SettingsRetention"
+          description: OK
+          headers:
+            ETag:
+              schema:
+                type: string
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      security:
+        - session: []
+        - token: []
+      summary: Get retention settings
+      tags:
+        - Settings
+      x-mcp-class: read
+      x-mcp-permission: settings:read
+    put:
+      description: Requires `settings:manage`.
+      operationId: update-settings-retention
+      parameters:
+        - description: Entity tag of the resource version this update is based on
+          in: header
+          name: If-Match
+          schema:
+            description: Entity tag of the resource version this update is based on
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SettingsRetention"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SettingsRetention"
+          description: OK
+          headers:
+            ETag:
+              schema:
+                type: string
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      security:
+        - session: []
+        - token: []
+      summary: Change retention settings
+      tags:
+        - Settings
+      x-mcp-class: write
+      x-mcp-permission: settings:manage
+  /settings/sync:
+    get:
+      description: Requires `settings:read`.
+      operationId: get-settings-sync
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SettingsSync"
+          description: OK
+          headers:
+            ETag:
+              schema:
+                type: string
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      security:
+        - session: []
+        - token: []
+      summary: Get synchronization settings
+      tags:
+        - Settings
+      x-mcp-class: read
+      x-mcp-permission: settings:read
+    put:
+      description: Requires `settings:manage`.
+      operationId: update-settings-sync
+      parameters:
+        - description: Entity tag of the resource version this update is based on
+          in: header
+          name: If-Match
+          schema:
+            description: Entity tag of the resource version this update is based on
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SettingsSync"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SettingsSync"
+          description: OK
+          headers:
+            ETag:
+              schema:
+                type: string
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      security:
+        - session: []
+        - token: []
+      summary: Change synchronization settings
+      tags:
+        - Settings
+      x-mcp-class: write
+      x-mcp-permission: settings:manage
+  /settings/webhooks:
+    get:
+      description: Requires `settings:read`.
+      operationId: get-settings-webhooks
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SettingsWebhooks"
+          description: OK
+          headers:
+            ETag:
+              schema:
+                type: string
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      security:
+        - session: []
+        - token: []
+      summary: Get webhook network rules
+      tags:
+        - Settings
+      x-mcp-class: read
+      x-mcp-permission: settings:read
+    put:
+      description: Requires `settings:manage`.
+      operationId: update-settings-webhooks
+      parameters:
+        - description: Entity tag of the resource version this update is based on
+          in: header
+          name: If-Match
+          schema:
+            description: Entity tag of the resource version this update is based on
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SettingsWebhooks"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SettingsWebhooks"
+          description: OK
+          headers:
+            ETag:
+              schema:
+                type: string
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      security:
+        - session: []
+        - token: []
+      summary: Change webhook network rules
+      tags:
+        - Settings
+      x-mcp-class: write
+      x-mcp-permission: settings:manage
+  /users:
+    get:
+      description: Requires `users:manage`.
+      operationId: list-users
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListUserBody"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      security:
+        - session: []
+        - token: []
+      summary: List users
+      tags:
+        - Users
+      x-mcp-class: read
+      x-mcp-permission: users:manage
+    post:
+      description: Requires `users:manage`.
+      operationId: create-user
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/HttpapiUserBody"
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/IdentityUser"
+          description: Created
+          headers:
+            ETag:
+              schema:
+                type: string
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      security:
+        - session: []
+        - token: []
+      summary: Create a user
+      tags:
+        - Users
+      x-mcp-class: write
+      x-mcp-permission: users:manage
+  /users/{id}:
+    delete:
+      description: Requires `users:manage`.
+      operationId: delete-user
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        "204":
+          description: No Content
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      security:
+        - session: []
+        - token: []
+      summary: Delete a user
+      tags:
+        - Users
+      x-mcp-class: destructive
+      x-mcp-permission: users:manage
+    get:
+      description: Requires `users:manage`.
+      operationId: get-user
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/IdentityUser"
+          description: OK
+          headers:
+            ETag:
+              schema:
+                type: string
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      security:
+        - session: []
+        - token: []
+      summary: Get a user
+      tags:
+        - Users
+      x-mcp-class: read
+      x-mcp-permission: users:manage
+    put:
+      description: |-
+        A new password or disabling the account ends its sessions.
+
+        Requires `users:manage`.
+      operationId: update-user
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+        - description: Entity tag of the resource version this update is based on
+          in: header
+          name: If-Match
+          schema:
+            description: Entity tag of the resource version this update is based on
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/HttpapiUserBody"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/IdentityUser"
+          description: OK
+          headers:
+            ETag:
+              schema:
+                type: string
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      security:
+        - session: []
+        - token: []
+      summary: Update a user
+      tags:
+        - Users
+      x-mcp-class: write
+      x-mcp-permission: users:manage
+  /users/{id}/reset-two-factor:
+    post:
+      description: Requires `users:manage`.
+      operationId: reset-user-two-factor
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        "204":
+          description: No Content
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      security:
+        - session: []
+        - token: []
+      summary: Turn a user's second factor off
+      tags:
+        - Users
+      x-mcp-class: write
+      x-mcp-permission: users:manage
+  /version:
+    get:
+      operationId: get-version
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BuildinfoInfo"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      security:
+        - session: []
+        - token: []
+      summary: Server version
+      tags:
+        - System
+      x-mcp-class: read
+  /webhook-deliveries/{id}/redeliver:
+    post:
+      description: Requires `publishing:manage`.
+      operationId: redeliver-webhook-delivery
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PublishDelivery"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      security:
+        - session: []
+        - token: []
+      summary: Send a delivery again
+      tags:
+        - Webhooks
+      x-mcp-class: write
+      x-mcp-permission: publishing:manage
+  /webhooks:
+    get:
+      description: Requires `publishing:read`.
+      operationId: list-webhooks
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListWebhookBody"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      security:
+        - session: []
+        - token: []
+      summary: List webhooks
+      tags:
+        - Webhooks
+      x-mcp-class: read
+      x-mcp-permission: publishing:read
+    post:
+      description: Requires `publishing:manage`.
+      operationId: create-webhook
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PublishWebhookInput"
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WebhookCreatedBody"
+          description: Created
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      security:
+        - session: []
+        - token: []
+      summary: Add a webhook
+      tags:
+        - Webhooks
+      x-mcp-class: write
+      x-mcp-permission: publishing:manage
+  /webhooks/{id}:
+    delete:
+      description: Requires `publishing:manage`.
+      operationId: delete-webhook
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        "204":
+          description: No Content
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      security:
+        - session: []
+        - token: []
+      summary: Remove a webhook
+      tags:
+        - Webhooks
+      x-mcp-class: destructive
+      x-mcp-permission: publishing:manage
+    get:
+      description: Requires `publishing:read`.
+      operationId: get-webhook
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PublishWebhook"
+          description: OK
+          headers:
+            ETag:
+              schema:
+                type: string
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      security:
+        - session: []
+        - token: []
+      summary: Get a webhook
+      tags:
+        - Webhooks
+      x-mcp-class: read
+      x-mcp-permission: publishing:read
+    put:
+      description: Requires `publishing:manage`.
+      operationId: update-webhook
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+        - description: Entity tag of the resource version this update is based on
+          in: header
+          name: If-Match
+          schema:
+            description: Entity tag of the resource version this update is based on
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PublishWebhookInput"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PublishWebhook"
+          description: OK
+          headers:
+            ETag:
+              schema:
+                type: string
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      security:
+        - session: []
+        - token: []
+      summary: Change a webhook
+      tags:
+        - Webhooks
+      x-mcp-class: write
+      x-mcp-permission: publishing:manage
+  /webhooks/{id}/deliveries:
+    get:
+      description: Requires `publishing:read`.
+      operationId: list-webhook-deliveries
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListDeliveryBody"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      security:
+        - session: []
+        - token: []
+      summary: List a webhook's deliveries
+      tags:
+        - Webhooks
+      x-mcp-class: read
+      x-mcp-permission: publishing:read
+  /webhooks/{id}/rotate-secret:
+    post:
+      description: Requires `publishing:manage`.
+      operationId: rotate-webhook-secret
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Rotate-webhook-secretResponse"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      security:
+        - session: []
+        - token: []
+      summary: Replace a webhook's signing secret
+      tags:
+        - Webhooks
+      x-mcp-class: write
+      x-mcp-permission: publishing:manage
+  /webhooks/{id}/test:
+    post:
+      description: Requires `publishing:manage`.
+      operationId: test-webhook
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PublishDelivery"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      security:
+        - session: []
+        - token: []
+      summary: Send a test delivery
+      tags:
+        - Webhooks
+      x-mcp-class: write
+      x-mcp-permission: publishing:manage
+servers:
+  - url: /api/v1

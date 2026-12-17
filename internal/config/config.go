@@ -4,9 +4,12 @@
 package config
 
 import (
+	"encoding/base64"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -24,6 +27,64 @@ type Config struct {
 	Log       Log       `yaml:"log"`
 	Bootstrap Bootstrap `yaml:"bootstrap"`
 	Google    Google    `yaml:"google"`
+	Pulse     Pulse     `yaml:"pulse"`
+}
+
+// Pulse fixes the connection to Pulse. What is set here overrides the
+// settings in the database, which then cannot be changed in the interface or
+// the API; setting the URL also turns publishing on.
+type Pulse struct {
+	URL         string        `yaml:"url" desc:"NATS URL of Pulse, such as tls://pulse.example.com:4222; turns publishing on and overrides the setting in the database."`
+	Credentials config.Secret `yaml:"credentials" desc:"The NATS .creds file Pulse issued for Chronicle, as it is or in base64; overrides the credentials in the database."`
+	CAFile      string        `yaml:"ca_file" desc:"File with the PEM certificate of Pulse's CA, when it is not publicly trusted; overrides the setting in the database."`
+	Prefix      string        `yaml:"prefix" desc:"Subject prefix of published events, such as evt.chronicle; overrides the setting in the database."`
+}
+
+// Resolve reads what the Pulse fields point to: the credentials decoded from
+// base64 when they are not a .creds file as they are, and the CA file. The
+// errors never contain the credentials.
+func (p Pulse) Resolve() (creds, ca string, err error) {
+	if v := strings.TrimSpace(p.Credentials.Value()); v != "" {
+		if creds, err = decodeCreds(v); err != nil {
+			return "", "", fmt.Errorf("pulse.credentials: %w", err)
+		}
+	}
+	if p.CAFile != "" {
+		b, rerr := os.ReadFile(p.CAFile)
+		if rerr != nil {
+			var pe *fs.PathError
+			if errors.As(rerr, &pe) {
+				rerr = pe.Err
+			}
+			return "", "", fmt.Errorf("pulse.ca_file: cannot read the file: %w", rerr)
+		}
+		ca = string(b)
+	}
+	return creds, ca, nil
+}
+
+//nolint:gosec // a PEM header, not a credential
+const credsMarker = "-----BEGIN NATS USER JWT-----"
+
+// decodeCreds accepts the .creds file itself or its base64 (standard or URL
+// alphabet, padded or not, line breaks allowed) and returns the file.
+func decodeCreds(v string) (string, error) {
+	if strings.Contains(v, credsMarker) {
+		return v + "\n", nil
+	}
+	clean := strings.Map(func(r rune) rune {
+		if r == '\n' || r == '\r' || r == ' ' || r == '\t' {
+			return -1
+		}
+		return r
+	}, v)
+	clean = strings.TrimRight(clean, "=")
+	for _, enc := range []*base64.Encoding{base64.RawStdEncoding, base64.RawURLEncoding} {
+		if b, err := enc.DecodeString(clean); err == nil && strings.Contains(string(b), credsMarker) {
+			return strings.TrimSpace(string(b)) + "\n", nil
+		}
+	}
+	return "", errors.New("is neither a NATS .creds file nor its base64")
 }
 
 // Google fixes the Google OAuth client. What is set here overrides the

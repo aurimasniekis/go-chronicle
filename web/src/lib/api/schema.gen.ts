@@ -2141,6 +2141,8 @@ export interface components {
             enabled: boolean;
             /** @description Credentials are stored */
             readonly has_credentials: boolean;
+            /** @description Fields set by the server's configuration (enabled, url, prefix, ca, credentials): shown as effective, read-only */
+            readonly managed_fields?: string[] | null;
             /** @description Subject prefix of published events */
             prefix: string;
             /** @description Publish proposal created, decided and applied events */

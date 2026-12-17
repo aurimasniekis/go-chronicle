@@ -41,7 +41,9 @@ func sectionOf[T settings.Section](secret string, hook func(Hooks) func()) secti
 		s.read, s.manage = identity.PublishingRead, identity.PublishingManage
 	}
 	s.get = func(ctx context.Context, st *store.Store) (any, error) {
-		v, err := settings.Get[T](ctx, st.Read())
+		// The values in effect, so a configuration that sets a managed field
+		// agrees with the server and plans no difference.
+		v, err := settings.Effective[T](ctx, st)
 		return shown(v), err
 	}
 	s.stored = func(ctx context.Context, st *store.Store) (bool, error) {
@@ -89,7 +91,10 @@ func sectionOf[T settings.Section](secret string, hook func(Hooks) func()) secti
 		if err := settings.Guard(ctx, st, &v); err != nil {
 			return nil, err
 		}
-		out, err := settings.Put(ctx, st, v, nil)
+		if _, err := settings.Put(ctx, st, v, nil); err != nil {
+			return nil, err
+		}
+		out, err := settings.Effective[T](ctx, st)
 		return shown(out), err
 	}
 	return s

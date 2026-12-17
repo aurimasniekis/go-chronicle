@@ -37,8 +37,12 @@ Every non-secret key is also a flag named by its dotted key, e.g.
 | `bootstrap.password` | `CHRONICLE_BOOTSTRAP_PASSWORD`, `CHRONICLE_BOOTSTRAP_PASSWORD_FILE` | none | Password of the first administrator, used only while no user exists. Without it and without users, the server logs that `chronicle create-admin` is needed. |
 | `google.client_id` | `CHRONICLE_GOOGLE_CLIENT_ID` | none | Google OAuth client ID (ends in `.apps.googleusercontent.com`). When set it overrides the Google setting in the database, which becomes read-only. |
 | `google.client_secret` | `CHRONICLE_GOOGLE_CLIENT_SECRET`, `CHRONICLE_GOOGLE_CLIENT_SECRET_FILE` | none | Google OAuth client secret, overriding the stored one the same way. `write` and `push` remain settings. |
+| `pulse.url` | `CHRONICLE_PULSE_URL` | none | NATS URL of Pulse, such as `tls://pulse.example.com:4222`. When set it turns publishing on and overrides the `enabled` and `url` settings, which become read-only. |
+| `pulse.credentials` | `CHRONICLE_PULSE_CREDENTIALS`, `CHRONICLE_PULSE_CREDENTIALS_FILE` | none | The NATS `.creds` file Pulse issued for Chronicle, as it is or in base64 (the file form suits a secret mount). Overrides the stored credentials. |
+| `pulse.ca_file` | `CHRONICLE_PULSE_CA_FILE` | none | File with the PEM certificate of Pulse's CA, when it is not publicly trusted. Overrides the `ca` setting. |
+| `pulse.prefix` | `CHRONICLE_PULSE_PREFIX` | `evt.chronicle` | Subject prefix of published events. Overrides the `prefix` setting. |
 
-Secrets (`secrets.master_key`, `bootstrap.password`, `google.client_secret`) may be given as the
+Secrets (`secrets.master_key`, `bootstrap.password`, `google.client_secret`, `pulse.credentials`) may be given as the
 variable, as `<NAME>_FILE` (the file's content), or as a reference
 `file:/path` or `env:NAME`. In the YAML file only references are accepted.
 
@@ -80,11 +84,13 @@ log:
 ## Settings
 
 A setting can be fixed by the bootstrap configuration instead (today the Google
-OAuth client, see above). The configured value wins over the stored one: the API
+OAuth client and the Pulse connection, see above). The configured value wins over the stored one: the API
 shows the effective value and lists the field in `managed_fields`, the web
 interface shows it read-only, and changing it through the API is refused. The
 database keeps whatever was stored before, and it applies again if the
-configuration is removed.
+configuration is removed. Terraform (`tl_chronicle_settings`) reads the effective
+values too, so a configuration that sets a managed field to the managed value plans
+no difference; setting it to another value is refused.
 
 Settings are stored per section in the `settings` table, validated on
 write, and versioned: `PUT` needs the section's `ETag` in `If-Match`.

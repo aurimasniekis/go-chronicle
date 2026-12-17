@@ -214,8 +214,19 @@ Implementation: `internal/publish/pulse.go`, `internal/publish/publish.go`.
 | `clear_credentials` | false | Remove stored credentials. |
 | `ca` | none | PEM of a private CA for the NATS TLS connection. |
 
-`GET /api/v1/publishing/pulse` shows the connection state and outbox
-backlog; `POST /api/v1/publishing/pulse/test` connects once. The readiness
+The connection can instead be fixed by the server's configuration:
+`CHRONICLE_PULSE_URL` (setting it also turns publishing on),
+`CHRONICLE_PULSE_CREDENTIALS` or `CHRONICLE_PULSE_CREDENTIALS_FILE` (the `.creds`
+file or its base64), `CHRONICLE_PULSE_CA_FILE` and `CHRONICLE_PULSE_PREFIX`; see
+[configuration](configuration.md#bootstrap-configuration). Fields set there override
+the stored ones, are listed in the section's `managed_fields` (`enabled`, `url`,
+`prefix`, `ca`, `credentials`), show read-only in the web interface, and a `PUT`
+that changes them is refused with a 422. `proposal_events` and `system_events` stay
+settings. Chronicle refuses to start when the URL, prefix, credentials or CA do not
+pass the same checks as the settings.
+
+`GET /api/v1/publishing/pulse` shows the connection state, the Pulse client ID
+named by the credentials, and the outbox backlog; `POST /api/v1/publishing/pulse/test` connects once. The readiness
 check reports Pulse as an optional dependency.
 
 <!-- #endregion pulse -->

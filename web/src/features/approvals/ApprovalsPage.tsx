@@ -97,7 +97,7 @@ export function ApprovalsPage({ search, onSearch }: Props) {
   return (
     <PageContainer wide>
       <PageHeader title="Approvals" icon={Inbox} description="Changes MCP clients proposed on calendars that need your approval." />
-      <nav aria-label="Filter proposals" className="mb-4 flex gap-1 overflow-x-auto border-b border-subtle">
+      <nav aria-label="Filter proposals" className="no-scrollbar mb-4 flex gap-1 overflow-x-auto overflow-y-hidden border-b border-subtle">
         {visibleFilters.map((f) => {
           const n = total(f.status)
           const active = f.id === filter.id

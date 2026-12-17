@@ -69,8 +69,9 @@ export function WeekView({ days, items, calendars, prefs, onOpen, selected, busy
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-x-auto rounded-lg border border-subtle bg-surface">
       <div className={cn('flex min-h-0 min-w-[44rem] flex-1 flex-col transition-opacity', busy && 'opacity-60')}>
-        {/* Day headers */}
-        <div className="grid shrink-0 border-b border-subtle" style={grid}>
+        {/* Day headers. Every row keeps the gutter of the hours' scrollbar,
+            so the columns line up with the grid below. */}
+        <div className="grid shrink-0 border-b border-subtle overflow-hidden [scrollbar-gutter:stable]" style={grid}>
           <div className="flex items-end justify-end px-1.5 pb-1.5 text-[10px] text-muted" title={tz}>
             {zoneLabel(now, tz)}
           </div>
@@ -92,7 +93,7 @@ export function WeekView({ days, items, calendars, prefs, onOpen, selected, busy
         </div>
 
         {/* All-day lane */}
-        <div className="grid shrink-0 border-b border-subtle" style={grid}>
+        <div className="grid shrink-0 border-b border-subtle overflow-hidden [scrollbar-gutter:stable]" style={grid}>
           <div className="px-1.5 py-1 text-right text-[10px] leading-5 text-muted">All day</div>
           <div className="relative grid gap-y-0.5 py-1" style={{ gridColumn: `2 / span ${days.length}`, gridTemplateColumns: `repeat(${days.length}, minmax(0, 1fr))`, gridAutoRows: '20px', minHeight: 28 }}>
             {days.map((d, i) => (
@@ -118,7 +119,7 @@ export function WeekView({ days, items, calendars, prefs, onOpen, selected, busy
         </div>
 
         {/* Hours */}
-        <div ref={scroller} className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain">
+        <div ref={scroller} className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain [scrollbar-gutter:stable]">
           <div className="grid" style={{ ...grid, height: px(DAY_MINUTES) }}>
             <div className="relative" aria-hidden="true">
               {Array.from({ length: 23 }, (_, i) => i + 1).map((h) => (

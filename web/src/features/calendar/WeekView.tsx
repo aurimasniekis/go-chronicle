@@ -119,7 +119,9 @@ export function WeekView({ days, items, calendars, prefs, onOpen, selected, busy
         </div>
 
         {/* Hours */}
-        <div ref={scroller} className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain [scrollbar-gutter:stable]">
+        {/* A scrolling region must be reachable by keyboard (WCAG 2.1.1), so it takes focus. */}
+        {/* eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex */}
+        <div ref={scroller} role="region" aria-label="Hours of the week" tabIndex={0} className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain [scrollbar-gutter:stable] outline-none focus-visible:ring-2 focus-visible:ring-accent/40">
           <div className="grid" style={{ ...grid, height: px(DAY_MINUTES) }}>
             <div className="relative" aria-hidden="true">
               {Array.from({ length: 23 }, (_, i) => i + 1).map((h) => (

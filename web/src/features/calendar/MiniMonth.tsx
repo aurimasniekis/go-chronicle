@@ -90,7 +90,7 @@ export function MiniMonth({ value, today, weekStart, range, onPick }: Props) {
               onKeyDown={onKey}
               className={cn(
                 'mx-auto flex size-7 items-center justify-center rounded-md text-[12px] tabular transition-colors duration-150 ease-standard hover:bg-surface-hover',
-                inMonth ? 'text-secondary' : 'text-muted/60',
+                inMonth ? 'text-secondary' : 'text-muted',
                 inRange && 'bg-surface-hover text-primary',
                 d === today && 'font-semibold text-accent-fg',
                 d === value && 'bg-accent-solid text-on-accent hover:bg-accent-solid-hover',

@@ -224,14 +224,3 @@ export const api = {
   postVersioned: callVersioned('post'),
   putVersioned: callVersioned('put'),
 }
-
-/**
- * versionTag is the entity tag the server gives a resource of this version
- * (humakit.ETag of the version number: the first 16 bytes of its SHA-256, in
- * hex), for updates of items read from a list, which carries no ETag headers.
- */
-export async function versionTag(version: number): Promise<string> {
-  const sum = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(version)))
-  const hex = [...new Uint8Array(sum).slice(0, 16)].map((b) => b.toString(16).padStart(2, '0')).join('')
-  return `"${hex}"`
-}

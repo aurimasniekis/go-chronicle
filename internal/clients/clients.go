@@ -19,6 +19,7 @@ import (
 	"github.com/aurimasniekis/go-x/apperr"
 	"github.com/aurimasniekis/go-x/auth/sqlstore"
 	"github.com/aurimasniekis/go-x/auth/token"
+	"github.com/aurimasniekis/go-x/humakit"
 	"github.com/aurimasniekis/go-x/sqlitedb"
 	"github.com/aurimasniekis/go-x/ulid"
 
@@ -55,6 +56,8 @@ type Client struct {
 	CreatedAt     time.Time `json:"created_at"`
 	UpdatedAt     time.Time `json:"updated_at"`
 	Version       int64     `json:"version"`
+	// ETag is the tag to send as If-Match when changing this version.
+	humakit.ETagField
 }
 
 // VersionOf is the ETag source.
@@ -425,6 +428,64 @@ func (s *Service) IssueToken(ctx context.Context, ref, name string, ttl time.Dur
 			Details: map[string]any{"token": rec.ID, "name": name}})
 	})
 	return raw, Token{ID: rec.ID, Name: rec.Name, Hint: rec.Hint, CreatedAt: rec.CreatedAt, ExpiresAt: rec.ExpiresAt}, err
+}
+
+// TokenChange renames a token or changes when it expires; nil leaves a field
+// as it is.
+type TokenChange struct {
+	Name *string `json:"name,omitempty" maxLength:"100"`
+	// TTLDays counts from now; 0 means the token never expires.
+	TTLDays *int `json:"ttl_days,omitempty" minimum:"0" maximum:"3650" doc:"New lifetime counted from now; 0: never expires. Revives an expired token."`
+}
+
+// UpdateToken renames a token or changes its expiry, without re-issuing it.
+func (s *Service) UpdateToken(ctx context.Context, ref, tokenID string, ch TokenChange) (Token, error) {
+	cur, err := s.Get(ctx, ref)
+	if err != nil {
+		return Token{}, err
+	}
+	rec, err := s.tokens.Get(ctx, tokenID)
+	if err != nil || rec.OwnerID != cur.ID || !rec.RevokedAt.IsZero() {
+		return Token{}, apperr.New(apperr.CodeNotFound, "token %q not found", tokenID)
+	}
+	details := map[string]any{"token": tokenID}
+	if ch.Name != nil {
+		name := strings.TrimSpace(*ch.Name)
+		if name == "" {
+			name = "token"
+		}
+		if err := s.tokens.Rename(ctx, tokenID, name); err != nil {
+			return Token{}, tokenError(err)
+		}
+		details["name"] = name
+	}
+	if ch.TTLDays != nil {
+		var exp time.Time
+		if *ch.TTLDays > 0 {
+			exp = time.Now().Add(time.Duration(*ch.TTLDays) * 24 * time.Hour)
+		}
+		if err := s.tokens.SetExpiry(ctx, tokenID, exp); err != nil {
+			return Token{}, tokenError(err)
+		}
+		details["expires_at"] = exp
+	}
+	if rec, err = s.tokens.Get(ctx, tokenID); err != nil {
+		return Token{}, err
+	}
+	err = s.st.Tx(ctx, "mcp_client.token", func(tx *sqlitedb.Tx) error {
+		return s.st.Record(ctx, tx, store.Change{Kind: "mcp_client", Action: "update_token", ID: cur.ID, Name: cur.Name, Details: details})
+	})
+	return Token{ID: rec.ID, Name: rec.Name, Hint: rec.Hint, CreatedAt: rec.CreatedAt, ExpiresAt: rec.ExpiresAt, LastUsedAt: rec.LastUsedAt}, err
+}
+
+func tokenError(err error) error {
+	switch {
+	case errors.Is(err, token.ErrNotFound):
+		return apperr.New(apperr.CodeNotFound, "token not found")
+	case errors.Is(err, token.ErrInvalidName), errors.Is(err, token.ErrInvalidTTL), errors.Is(err, token.ErrInvalidParent):
+		return apperr.New(apperr.CodeInvalid, "%s", err)
+	}
+	return err
 }
 
 // RevokeToken revokes one token of a client.

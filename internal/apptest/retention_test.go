@@ -116,3 +116,67 @@ func TestGoogleHookIsReachable(t *testing.T) {
 	s.Anonymous().WithoutCSRF().Want(204, "POST", "/hooks/google", nil, nil, h)
 	s.Anonymous().Want(405, "GET", "/hooks/google", nil, nil)
 }
+
+// TestClientTokenUpdate: a token is renamed and its expiry changed in place;
+// the raw token keeps working, and an expired one is revived.
+func TestClientTokenUpdate(t *testing.T) {
+	s := apptest.New(t)
+	admin := s.Admin()
+	var made struct {
+		Token  string `json:"token"`
+		Client struct {
+			ID     string `json:"id"`
+			Tokens []struct {
+				ID string `json:"id"`
+			} `json:"tokens"`
+		} `json:"client"`
+	}
+	admin.Want(201, "POST", "/api/v1/mcp-clients", map[string]any{"name": "Agent", "enabled": true}, &made)
+	if len(made.Client.Tokens) != 1 {
+		t.Fatalf("tokens: %+v", made.Client.Tokens)
+	}
+	path := "/api/v1/mcp-clients/" + made.Client.ID + "/tokens/" + made.Client.Tokens[0].ID
+	var tok struct {
+		Name      string    `json:"name"`
+		ExpiresAt time.Time `json:"expires_at"`
+	}
+	admin.Want(200, "PATCH", path, map[string]any{"name": "laptop", "ttl_days": 30}, &tok)
+	if tok.Name != "laptop" || time.Until(tok.ExpiresAt) < 29*24*time.Hour || time.Until(tok.ExpiresAt) > 31*24*time.Hour {
+		t.Fatalf("after update: %+v", tok)
+	}
+	tok.ExpiresAt = time.Time{} // omitted when it never expires
+	admin.Want(200, "PATCH", path, map[string]any{"ttl_days": 0}, &tok)
+	if tok.Name != "laptop" || !tok.ExpiresAt.IsZero() {
+		t.Fatalf("never expires: %+v", tok)
+	}
+	s.WithToken(made.Token).Want(200, "GET", "/agent/v1/calendars", nil, nil)
+	admin.Want(422, "PATCH", path, map[string]any{"ttl_days": 5000}, nil)
+	admin.Want(404, "PATCH", "/api/v1/mcp-clients/"+made.Client.ID+"/tokens/tok_unknown", map[string]any{"name": "x"}, nil)
+}
+
+// TestListETags: listed items carry the tag a single read sends as ETag, and
+// it is accepted as If-Match.
+func TestListETags(t *testing.T) {
+	s := apptest.New(t)
+	admin := s.Admin()
+	admin.Want(201, "POST", "/api/v1/mcp-clients", map[string]any{"name": "Agent", "enabled": true}, nil)
+	var list struct {
+		Items []struct {
+			ID   string `json:"id"`
+			ETag string `json:"etag"`
+		} `json:"items"`
+	}
+	admin.Want(200, "GET", "/api/v1/mcp-clients", nil, &list)
+	if len(list.Items) != 1 || list.Items[0].ETag == "" {
+		t.Fatalf("list: %+v", list.Items)
+	}
+	var one struct {
+		ETag string `json:"etag"`
+	}
+	h := admin.Want(200, "GET", "/api/v1/mcp-clients/"+list.Items[0].ID, nil, &one)
+	if h.Get("ETag") != list.Items[0].ETag || one.ETag != list.Items[0].ETag {
+		t.Fatalf("header %s, body %s, list %s", h.Get("ETag"), one.ETag, list.Items[0].ETag)
+	}
+	admin.Want(200, "PUT", "/api/v1/mcp-clients/"+list.Items[0].ID, map[string]any{"name": "Agent 2", "enabled": true},
+		nil, http.Header{"If-Match": {list.Items[0].ETag}})
+}

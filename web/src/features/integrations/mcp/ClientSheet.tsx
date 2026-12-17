@@ -4,6 +4,7 @@ import { KeyRound, Pencil, RotateCcw, Trash2 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
+import { Dialog, DialogContent, DialogFooter } from '@/components/ui/dialog'
 import { EmptyState, ErrorState, Skeleton } from '@/components/ui/feedback'
 import { Field } from '@/components/ui/field'
 import { Input, NativeSelect } from '@/components/ui/input'
@@ -15,7 +16,7 @@ import { RelativeTime } from '@/components/ui/time'
 import { CalendarDot } from '@/features/calendars/CalendarDot'
 import type { Policy } from '@/features/calendars/policy'
 import { PolicyBadge } from '@/features/calendars/status'
-import { api, errorMessage, versionTag } from '@/lib/api/client'
+import { api, errorMessage } from '@/lib/api/client'
 import { calendarsQuery } from '@/lib/api/queries'
 import type { Calendar } from '@/lib/api/types'
 import { formatCount, formatDate, formatDateTime } from '@/lib/format'
@@ -128,10 +129,10 @@ function Grants({ client, manage }: { client: McpClient; manage: boolean }) {
   }, [fromServer])
 
   const save = useAppMutation({
-    mutationFn: async () =>
+    mutationFn: () =>
       api.put('/mcp-clients/{id}/grants', {
         path: { id: client.id },
-        ifMatch: await versionTag(client.version),
+        ifMatch: client.etag,
         body: { grants: Object.entries(draft).flatMap(([calendar, access]) => (access === 'none' ? [] : [{ calendar, access }])) },
       }),
     invalidate: [['mcp-clients']],
@@ -232,6 +233,7 @@ function Tokens({ client, manage }: { client: McpClient; manage: boolean }) {
   const [ttl, setTtl] = React.useState('90')
   const [issued, setIssued] = React.useState<{ token: string; expires?: string }>()
   const [revoking, setRevoking] = React.useState<McpToken>()
+  const [editing, setEditing] = React.useState<McpToken>()
   const issue = useAppMutation({
     mutationFn: () => api.post('/mcp-clients/{id}/tokens', { path: { id: client.id }, body: { name: name.trim() || 'token', ttl_days: Number(ttl) } }),
     invalidate: [['mcp-clients']],
@@ -267,9 +269,15 @@ function Tokens({ client, manage }: { client: McpClient; manage: boolean }) {
                 </p>
               </div>
               {manage && (
-                <Button size="sm" variant="danger" onClick={() => setRevoking(t)}>
-                  Revoke
-                </Button>
+                <>
+                  <Button size="sm" onClick={() => setEditing(t)} aria-label={`Edit the token ${t.name}`}>
+                    <Pencil className="size-3.5" aria-hidden="true" />
+                    Edit
+                  </Button>
+                  <Button size="sm" variant="danger" onClick={() => setRevoking(t)}>
+                    Revoke
+                  </Button>
+                </>
               )}
             </li>
           ))}
@@ -307,6 +315,7 @@ function Tokens({ client, manage }: { client: McpClient; manage: boolean }) {
         </form>
       )}
       {issued && <TokenDialog client={client.name} slug={client.slug} token={issued.token} expires={issued.expires} onClose={() => setIssued(undefined)} />}
+      {editing && <EditToken client={client} token={editing} onClose={() => setEditing(undefined)} />}
       {revoking && (
         <ConfirmDialog
           open
@@ -319,5 +328,62 @@ function Tokens({ client, manage }: { client: McpClient; manage: boolean }) {
         />
       )}
     </div>
+  )
+}
+
+/** EditToken renames a token or gives it a new lifetime; the token itself stays the same. */
+function EditToken({ client, token, onClose }: { client: McpClient; token: McpToken; onClose: () => void }) {
+  const [name, setName] = React.useState(token.name)
+  const [ttl, setTtl] = React.useState('keep')
+  const save = useAppMutation({
+    mutationFn: () =>
+      api.patch('/mcp-clients/{id}/tokens/{token}', {
+        path: { id: client.id, token: token.id },
+        body: { name: name.trim() || 'token', ...(ttl === 'keep' ? {} : { ttl_days: Number(ttl) }) },
+      }),
+    invalidate: [['mcp-clients']],
+    silentErrors: true,
+    success: 'The token was saved.',
+    onSuccess: onClose,
+  })
+  const expired = set(token.expires_at) && new Date(token.expires_at ?? 0) < new Date()
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent title={`Edit the token ${token.name}`} description={`…${token.hint}. Whatever uses it keeps working; nothing has to be reconfigured.`} size="md">
+        <form
+          noValidate
+          autoComplete="off"
+          className="flex flex-col gap-4"
+          onSubmit={(e) => {
+            e.preventDefault()
+            save.mutate()
+          }}
+        >
+          {save.error && <Notice tone="danger">{errorMessage(save.error)}</Notice>}
+          <Field label="Name">{(p) => <Input {...p} value={name} onChange={(e) => setName(e.target.value)} />}</Field>
+          <Field
+            label="Expires"
+            hint={expired ? 'It has expired; a new lifetime makes it work again.' : 'A new lifetime counts from now.'}
+          >
+            {(p) => (
+              <NativeSelect {...p} value={ttl} onChange={(e) => setTtl(e.target.value)}>
+                <option value="keep">{set(token.expires_at) ? `Keep: ${expired ? 'expired' : 'expires'} ${formatDate(token.expires_at)}` : 'Keep: does not expire'}</option>
+                {LIFETIMES.map((l) => (
+                  <option key={l.value} value={l.value}>
+                    {l.value === '0' ? l.label : `${l.label} from now`}
+                  </option>
+                ))}
+              </NativeSelect>
+            )}
+          </Field>
+          <DialogFooter className="mt-2">
+            <Button onClick={onClose}>Cancel</Button>
+            <Button type="submit" variant="primary" disabled={save.isPending}>
+              {save.isPending ? 'Saving…' : 'Save'}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
   )
 }

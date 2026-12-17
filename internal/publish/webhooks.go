@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/aurimasniekis/go-x/apperr"
+	"github.com/aurimasniekis/go-x/humakit"
 	"github.com/aurimasniekis/go-x/netpolicy"
 	"github.com/aurimasniekis/go-x/sqlitedb"
 	"github.com/aurimasniekis/go-x/ulid"
@@ -50,6 +51,8 @@ type Webhook struct {
 	CreatedAt   time.Time `json:"created_at"`
 	UpdatedAt   time.Time `json:"updated_at"`
 	Version     int64     `json:"version"`
+	// ETag is the tag to send as If-Match when changing this version.
+	humakit.ETagField
 }
 
 // VersionOf is the ETag source.

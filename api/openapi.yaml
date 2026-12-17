@@ -338,6 +338,9 @@ components:
           type: string
         enabled:
           type: boolean
+        etag:
+          description: "Entity tag of this version: send it as If-Match when updating"
+          type: string
         id:
           type: string
         identity:
@@ -435,6 +438,9 @@ components:
         description:
           type: string
         display_name:
+          type: string
+        etag:
+          description: "Entity tag of this version: send it as If-Match when updating"
           type: string
         id:
           type: string
@@ -673,6 +679,9 @@ components:
           type: string
         enabled:
           type: boolean
+        etag:
+          description: "Entity tag of this version: send it as If-Match when updating"
+          type: string
         expires_at:
           format: date-time
           type: string
@@ -878,6 +887,19 @@ components:
         - name
         - hint
         - created_at
+      type: object
+    ClientsTokenChange:
+      additionalProperties: false
+      properties:
+        name:
+          maxLength: 100
+          type: string
+        ttl_days:
+          description: "New lifetime counted from now; 0: never expires. Revives an expired token."
+          format: int64
+          maximum: 3650
+          minimum: 0
+          type: integer
       type: object
     ConnectorCalDAVInput:
       additionalProperties: false
@@ -1605,6 +1627,9 @@ components:
         end_at:
           format: date-time
           type: string
+        etag:
+          description: "Entity tag of this version: send it as If-Match when updating"
+          type: string
         event_id:
           description: Stored event changed; for create, the event made once applied
           type: string
@@ -1879,6 +1904,9 @@ components:
           type: string
         enabled:
           type: boolean
+        etag:
+          description: "Entity tag of this version: send it as If-Match when updating"
+          type: string
         event_types:
           description: "Event names or patterns such as event.* or proposal.applied; empty: all"
           items:
@@ -3238,6 +3266,50 @@ paths:
       tags:
         - MCP clients
       x-mcp-class: destructive
+      x-mcp-permission: clients:manage
+    patch:
+      description: |-
+        The token keeps working unchanged; a new expiry counts from now and can revive an expired token.
+
+        Requires `clients:manage`.
+      operationId: update-mcp-client-token
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: token
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ClientsTokenChange"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ClientsToken"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      security:
+        - session: []
+        - token: []
+      summary: Rename a client token or change its expiry
+      tags:
+        - MCP clients
+      x-mcp-class: write
       x-mcp-permission: clients:manage
   /mcp-requests:
     get:

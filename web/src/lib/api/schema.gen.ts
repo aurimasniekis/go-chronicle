@@ -439,7 +439,13 @@ export interface paths {
         delete: operations["revoke-mcp-client-token"];
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * Rename a client token or change its expiry
+         * @description The token keeps working unchanged; a new expiry counts from now and can revive an expired token.
+         *
+         *     Requires `clients:manage`.
+         */
+        patch: operations["update-mcp-client-token"];
         trace?: never;
     };
     "/mcp-requests": {
@@ -1344,6 +1350,8 @@ export interface components {
             /** @description Calendar address of the account, used to recognize its own attendee entry */
             email: string;
             enabled: boolean;
+            /** @description Entity tag of this version: send it as If-Match when updating */
+            etag?: string;
             id: string;
             /** @description The provider's name for the account: the Google address or the CalDAV principal */
             identity: string;
@@ -1384,6 +1392,8 @@ export interface components {
             created_at: string;
             description: string;
             display_name: string;
+            /** @description Entity tag of this version: send it as If-Match when updating */
+            etag?: string;
             id: string;
             /** @description Display name, or the provider's name when none is set */
             name: string;
@@ -1468,6 +1478,8 @@ export interface components {
             created_at: string;
             description: string;
             enabled: boolean;
+            /** @description Entity tag of this version: send it as If-Match when updating */
+            etag?: string;
             /** Format: date-time */
             expires_at?: string;
             grants: components["schemas"]["ClientsGrant"][] | null;
@@ -1549,6 +1561,14 @@ export interface components {
             /** Format: date-time */
             last_used_at?: string;
             name: string;
+        };
+        ClientsTokenChange: {
+            name?: string;
+            /**
+             * Format: int64
+             * @description New lifetime counted from now; 0: never expires. Revives an expired token.
+             */
+            ttl_days?: number;
         };
         ConnectorCalDAVInput: {
             /** @description Your calendar address, to recognize your attendee entry in invitations */
@@ -1810,6 +1830,8 @@ export interface components {
             effective_access: string;
             /** Format: date-time */
             end_at?: string;
+            /** @description Entity tag of this version: send it as If-Match when updating */
+            etag?: string;
             /** @description Stored event changed; for create, the event made once applied */
             event_id?: string;
             /** Format: date-time */
@@ -1924,6 +1946,8 @@ export interface components {
             /** Format: date-time */
             created_at: string;
             enabled: boolean;
+            /** @description Entity tag of this version: send it as If-Match when updating */
+            etag?: string;
             /** @description Event names or patterns such as event.* or proposal.applied; empty: all */
             event_types: string[] | null;
             id: string;
@@ -2968,6 +2992,42 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemError"];
+                };
+            };
+        };
+    };
+    "update-mcp-client-token": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ClientsTokenChange"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClientsToken"];
+                };
             };
             /** @description Error */
             default: {

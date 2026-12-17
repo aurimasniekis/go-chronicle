@@ -21,8 +21,19 @@ type List[T any] struct {
 
 func listOf[T any](items []T) *List[T] {
 	out := &List[T]{}
+	for i := range items {
+		tag(&items[i])
+	}
 	out.Body.Items = items
 	return out
+}
+
+// tag fills the etag field of a resource that has one (humakit.ETagField),
+// so a client can send it as If-Match without fetching the item again.
+func tag[T any](v *T) {
+	if t, ok := any(v).(interface{ SetETag(string) }); ok {
+		t.SetETag(etagOf(*v))
+	}
 }
 
 // Versioned is a resource with the entity tag a later update must name.
@@ -35,6 +46,7 @@ func versioned[T any](v T, err error) (*Versioned[T], error) {
 	if err != nil {
 		return nil, err
 	}
+	tag(&v)
 	return &Versioned[T]{ETag: etagOf(v), Body: v}, nil
 }
 

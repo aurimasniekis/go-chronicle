@@ -270,6 +270,16 @@ func AddClients(ops *Operations, d Proposals) {
 			out.Body.Token, out.Body.Info = raw, info
 			return out, err
 		})
+	Add(ops, huma.Operation{OperationID: "update-mcp-client-token", Method: http.MethodPatch, Path: "/mcp-clients/{id}/tokens/{token}", Summary: "Rename a client token or change its expiry",
+		Description: "The token keeps working unchanged; a new expiry counts from now and can revive an expired token.", Tags: tags}, manage,
+		func(ctx context.Context, in *struct {
+			ByID
+			Token string `path:"token"`
+			Body  clients.TokenChange
+		}) (*struct{ Body clients.Token }, error) {
+			t, err := d.Clients.UpdateToken(ctx, in.ID, in.Token, in.Body)
+			return &struct{ Body clients.Token }{Body: t}, err
+		})
 	Add(ops, huma.Operation{OperationID: "revoke-mcp-client-token", Method: http.MethodDelete, Path: "/mcp-clients/{id}/tokens/{token}", Summary: "Revoke a client token", Tags: tags}, manage,
 		func(ctx context.Context, in *struct {
 			ByID

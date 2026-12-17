@@ -1,6 +1,6 @@
 # Backup and retention
 
-Chronicle has no backup command. Everything it keeps is in the data directory
+`chronicle backup` takes a consistent copy of the database. Everything it keeps is in the data directory
 (`data.dir`, default `./data`; `/data` in the container image), plus the
 master key when it is supplied from outside, as it should be
 ([installation](installation.md#before-going-live)).
@@ -25,13 +25,35 @@ the settings exist only in the database.
 The database uses SQLite's write-ahead log, so copying `chronicle.db` alone
 while the server runs can miss recent writes. Either:
 
+- run `chronicle backup`, which works while the server runs (below), or
 - stop the server and copy the data directory (the database with its `-wal`
-  file), or
-- take a consistent copy while it runs with the `sqlite3` command-line tool:
+  file).
 
-  ```sh
-  sqlite3 data/chronicle.db "VACUUM INTO '/backups/chronicle-$(date +%F).db'"
-  ```
+### `chronicle backup`
+
+```sh
+chronicle backup [-dir <data dir>/backups] [-keep 7]
+```
+
+It reads the same configuration as `serve` (`data.dir`, `data.database`, or
+the `CHRONICLE_DATA_*` variables; see [configuration](configuration.md)). It
+opens the database read-only without taking the lock the server holds, writes a
+consistent copy (`VACUUM INTO`, which holds every transaction committed when it
+started and does not block the server's writes), checks the copy with
+`PRAGMA integrity_check`, and names it by UTC time:
+`chronicle-20261217T031500Z.db`. It then deletes all but the newest `-keep`
+copies (default 7); only files with that name pattern are ever deleted. The
+path of the new copy is printed.
+
+It writes only below the backup directory, `/data/backups` in the container,
+so it runs in a read-only container; from the host, for example from a daily
+timer:
+
+```sh
+docker exec chronicle chronicle backup
+```
+
+The copy does not contain the master key: back that up separately, as above.
 
 ## Restoring
 

@@ -19,6 +19,7 @@ generated from Conventional Commits by the release workflow.
 - Google OAuth client from configuration (`CHRONICLE_GOOGLE_CLIENT_ID`, `CHRONICLE_GOOGLE_CLIENT_SECRET[_FILE]`), overriding and locking the stored setting.
 - Terraform support through TerraLink (`tl_chronicle_*` resources and data sources).
 - Documentation site (VitePress).
+- `chronicle backup` writes a consistent, timestamped copy of the database while the server runs and prunes old copies.
 - `http.management_listen` (`CHRONICLE_HTTP_MANAGEMENT_LISTEN`): a second listener serving `/metrics` without
   authentication, `/healthz` and `/readyz`; `chronicle healthcheck` uses it when set. New gauge
   `chronicle_pulse_outbox_pending`.

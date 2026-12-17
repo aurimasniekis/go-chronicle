@@ -23,6 +23,15 @@ type Config struct {
 	Secrets   Secrets   `yaml:"secrets"`
 	Log       Log       `yaml:"log"`
 	Bootstrap Bootstrap `yaml:"bootstrap"`
+	Google    Google    `yaml:"google"`
+}
+
+// Google fixes the Google OAuth client. What is set here overrides the
+// setting in the database, which then cannot be changed in the interface or
+// the API.
+type Google struct {
+	ClientID     string        `yaml:"client_id" desc:"Google OAuth client ID; overrides the setting in the database, which becomes read-only."`
+	ClientSecret config.Secret `yaml:"client_secret" desc:"Google OAuth client secret; overrides the setting in the database, which becomes read-only."`
 }
 
 // HTTP configures the listener.
@@ -93,6 +102,9 @@ func (c Config) Validate() error {
 		if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") || strings.Trim(u.Path, "/") != "" {
 			errs = append(errs, fmt.Errorf("http.external_url: %q is not an http(s) origin", c.HTTP.ExternalURL))
 		}
+	}
+	if id := strings.TrimSpace(c.Google.ClientID); id != "" && !strings.HasSuffix(id, ".apps.googleusercontent.com") {
+		errs = append(errs, errors.New("google.client_id: not an OAuth client ID ending in .apps.googleusercontent.com"))
 	}
 	if (c.HTTP.TLSCert == "") != (c.HTTP.TLSKey == "") {
 		errs = append(errs, errors.New("http.tls_cert and http.tls_key must be set together"))

@@ -104,6 +104,9 @@ type Google struct {
 	// rather than at the next poll. Google delivers only to https URLs with a
 	// valid certificate, so it needs Chronicle's public URL to be https.
 	Push bool `json:"push" doc:"Ask Google to notify Chronicle of changes (needs an https public URL); polling continues as a safety net"`
+	// Managed lists the fields the configuration sets; they are shown with
+	// their effective values and cannot be changed through the API.
+	Managed []string `json:"managed_fields,omitempty" readOnly:"true" doc:"Fields set by the server's configuration (client_id, client_secret): shown as effective, read-only"`
 }
 
 // CalDAV are the network rules of CalDAV accounts.
@@ -243,6 +246,7 @@ func Put[T Section](ctx context.Context, st *store.Store, v T, check func(T) err
 		newSecret, clear = strings.TrimSpace(p.ClientSecret), p.ClearClientSecret
 		p.ClientSecret, p.ClearClientSecret, p.HasClientSecret = "", false, false
 		p.ClientID = strings.TrimSpace(p.ClientID)
+		p.Managed = nil
 	}
 	if newSecret != "" {
 		sealed, err := st.Keys.Seal(store.KeySecret, sealContext(Name[T]()), []byte(newSecret))

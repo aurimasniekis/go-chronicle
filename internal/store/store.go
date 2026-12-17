@@ -60,8 +60,11 @@ type Store struct {
 	Audit *audit.Recorder
 	Chain *auditchain.Store
 	// Changes wakes the readers of the change feed after a commit.
-	Changes  *pubsub.Bus[changefeed.Change]
-	recorder *changefeed.Recorder
+	Changes *pubsub.Bus[changefeed.Change]
+	// Overrides are the settings the configuration fixes (see
+	// settings.Overrides); the settings package owns the type.
+	Overrides any
+	recorder  *changefeed.Recorder
 }
 
 // Open opens the database at path, creating it and its directory, and brings

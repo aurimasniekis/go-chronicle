@@ -125,7 +125,7 @@ func (s *Service) channels(ctx context.Context) (map[string]channel, error) {
 // none, renews those about to expire or pointing at an old address, and
 // closes those of calendars that should no longer be watched.
 func (s *Service) Reconcile(ctx context.Context) error {
-	cfg, err := settings.Get[settings.Google](ctx, s.st.Read())
+	cfg, err := settings.Effective[settings.Google](ctx, s.st)
 	if err != nil {
 		return err
 	}

@@ -2124,6 +2124,8 @@ export interface components {
             /** @description Leave out to keep the stored one */
             client_secret?: string;
             readonly has_client_secret: boolean;
+            /** @description Fields set by the server's configuration (client_id, client_secret): shown as effective, read-only */
+            readonly managed_fields?: string[] | null;
             /** @description Ask Google to notify Chronicle of changes (needs an https public URL); polling continues as a safety net */
             push: boolean;
             /** @description Ask Google for permission to change events (calendar.events); off: read-only access */

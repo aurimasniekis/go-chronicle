@@ -14,5 +14,6 @@ generated from Conventional Commits by the release workflow.
   an approval queue for proposed changes, and per-client tokens and rate limits.
 - Publishing of calendar and proposal events to Pulse (NATS) and webhooks.
 - Web interface (React), administration API with RBAC, audit log, retention, metrics and health checks.
+- Google OAuth client from configuration (`CHRONICLE_GOOGLE_CLIENT_ID`, `CHRONICLE_GOOGLE_CLIENT_SECRET[_FILE]`), overriding and locking the stored setting.
 - Terraform support through TerraLink (`tl_chronicle_*` resources and data sources).
 - Documentation site (VitePress).

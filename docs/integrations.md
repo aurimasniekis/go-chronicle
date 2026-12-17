@@ -43,6 +43,14 @@ unless the external URL is `https://...` or contains `://localhost` or
 | `write` | Default on. Off asks Google for read-only access; calendars of accounts connected that way are read-only for MCP clients. |
 | `push` | Default on. Google notifies Chronicle when a calendar changes ([push notifications](#push-notifications)); needs an `https` public URL. |
 
+`client_id` and `client_secret` can instead be fixed by the server's configuration
+(`CHRONICLE_GOOGLE_CLIENT_ID`, `CHRONICLE_GOOGLE_CLIENT_SECRET` or
+`CHRONICLE_GOOGLE_CLIENT_SECRET_FILE`; see [configuration](configuration.md#bootstrap-configuration)).
+They then override the stored values, the section lists them in `managed_fields`
+(the effective `client_id`, and `has_client_secret` true; the secret itself is never
+returned), the web interface shows them read-only, and a `PUT` that changes them is
+refused with a 422 naming the field. `write` and `push` stay settings.
+
 ### Push notifications
 
 With `push` on and an `https` public URL (`http.external_url`), Chronicle

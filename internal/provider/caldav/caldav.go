@@ -21,6 +21,7 @@ import (
 	"path"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -430,7 +431,7 @@ func safeName(s string) bool {
 		return false
 	}
 	for _, r := range s {
-		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_' || r == '.') {
+		if !nameRune(r) {
 			return false
 		}
 	}
@@ -588,9 +589,7 @@ func (c *Client) change(ctx context.Context, m provider.Mutation, w *timeWriter,
 				}
 				ov.Props[name] = slices.Clone(props)
 			}
-			for _, ch := range master.Children {
-				ov.Children = append(ov.Children, ch)
-			}
+			ov.Children = append(ov.Children, master.Children...)
 			rid, err := w.recurrenceIDProp(master, m.RecurrenceID)
 			if err != nil {
 				return provider.Result{}, provider.Errorf(provider.KindInvalid, "%v", err)
@@ -722,7 +721,9 @@ func removeComponent(cal *ical.Calendar, comp *ical.Component) {
 func bumpSequence(c *ical.Component, now time.Time) {
 	seq := 0
 	if s := text(c, ical.PropSequence); s != "" {
-		fmt.Sscanf(s, "%d", &seq)
+		if n, err := strconv.Atoi(strings.TrimSpace(s)); err == nil {
+			seq = n
+		}
 	}
 	xical.SetText(c.Props, ical.PropSequence, fmt.Sprint(seq+1))
 	c.Props.SetDateTime(ical.PropDateTimeStamp, now.UTC())
@@ -773,4 +774,9 @@ func classify(err error, mutating bool) error {
 		return &provider.Error{Kind: provider.KindTransient, Msg: msg, Uncertain: mutating, Err: err}
 	}
 	return &provider.Error{Kind: provider.KindPermanent, Msg: "the CalDAV request failed", Err: err}
+}
+
+// nameRune reports whether r may appear in a generated object name.
+func nameRune(r rune) bool {
+	return r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_' || r == '.'
 }

@@ -24,6 +24,7 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=${VERSION}"
 
 FROM gcr.io/distroless/static-debian12:nonroot
 COPY --from=build /out/chronicle /usr/local/bin/chronicle
+COPY LICENSE NOTICE /usr/share/doc/chronicle/
 ENV CHRONICLE_HTTP_LISTEN=0.0.0.0:8090 \
     CHRONICLE_DATA_DIR=/data
 VOLUME /data

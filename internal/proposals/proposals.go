@@ -42,7 +42,6 @@ import (
 	"github.com/aurimasniekis/go-chronicle/internal/catalog"
 	"github.com/aurimasniekis/go-chronicle/internal/connector"
 	"github.com/aurimasniekis/go-chronicle/internal/eventstore"
-	"github.com/aurimasniekis/go-chronicle/internal/policy"
 	"github.com/aurimasniekis/go-chronicle/internal/publish"
 	"github.com/aurimasniekis/go-chronicle/internal/store"
 )
@@ -438,8 +437,11 @@ func (s *Service) ref(p Proposal, status Status) publish.ProposalRef {
 // emit publishes a proposal event.
 func (s *Service) emit(ctx context.Context, tx *sqlitedb.Tx, p Proposal, action string, status Status, reason, errMsg, decidedBy string) error {
 	cal, err := s.cat.Calendar(ctx, p.CalendarID)
-	if err != nil {
+	if apperr.CodeOf(err) == apperr.CodeNotFound {
 		return nil // the calendar is gone; nothing to publish for it
+	}
+	if err != nil {
+		return err
 	}
 	return s.publisher.Proposal(ctx, tx, action, cal, s.ref(p, status), p.Original, p.Proposed, reason, errMsg, decidedBy)
 }
@@ -451,8 +453,6 @@ func (s *Service) Wake() {
 	default:
 	}
 }
-
-func (s *Service) access(cal catalog.Calendar) policy.Access { return cal.PolicyView().Policy }
 
 func describe(p Proposal) string {
 	what := p.Title

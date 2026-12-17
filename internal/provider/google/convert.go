@@ -290,9 +290,13 @@ func validID(id string) bool {
 		return false
 	}
 	for _, r := range id {
-		if !(r >= 'a' && r <= 'v' || r >= '0' && r <= '9') {
+		if !base32hexRune(r) {
 			return false
 		}
 	}
 	return true
 }
+
+// base32hexRune reports whether r is a lowercase base32hex digit, the
+// alphabet of Google event IDs.
+func base32hexRune(r rune) bool { return r >= 'a' && r <= 'v' || r >= '0' && r <= '9' }

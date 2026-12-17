@@ -9,7 +9,6 @@ package agentapi
 import (
 	"context"
 	"errors"
-	"fmt"
 	"github.com/aurimasniekis/go-x/httpmw"
 	"net/http"
 	"net/netip"
@@ -411,11 +410,4 @@ func (a *api) occurrence(ctx context.Context, c clients.Client, ref string) (age
 		return o, acc, notFound
 	}
 	return o, acc, nil
-}
-
-func plural(n int, one string) string {
-	if n == 1 {
-		return fmt.Sprintf("1 %s", one)
-	}
-	return fmt.Sprintf("%d %ss", n, one)
 }

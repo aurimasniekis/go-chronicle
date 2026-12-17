@@ -49,7 +49,7 @@ const (
 // never be read as a person's token.
 //
 //nolint:gochecknoglobals // read-only table names
-var MCPTables = sqlstore.Tables{
+var MCPTables = sqlstore.Tables{ //nolint:gosec // G101: table names, not credentials
 	Sessions: "mcp_auth_sessions", APITokens: "mcp_auth_tokens", OIDCStates: "mcp_auth_oidc_states", LoginThrottle: "mcp_auth_throttle",
 }
 

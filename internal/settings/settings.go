@@ -360,7 +360,7 @@ func validPrefix(p string) bool {
 			return false
 		}
 		for _, r := range t {
-			if !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '_' || r == '-') {
+			if !tokenRune(r) {
 				return false
 			}
 		}
@@ -380,4 +380,9 @@ func (g General) Zone() *time.Location {
 func validPrefixCIDR(s string) bool {
 	_, err := netip.ParsePrefix(s)
 	return err == nil
+}
+
+// tokenRune reports whether r may appear in a subject token.
+func tokenRune(r rune) bool {
+	return r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '_' || r == '-'
 }

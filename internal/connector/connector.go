@@ -392,7 +392,7 @@ func (c *Connector) FinishGoogle(ctx context.Context, userID, sessionID, state, 
 	if err != nil {
 		return catalog.Account{}, apperr.New(apperr.CodeUnavailable, "reading the Google account failed: %s", errorMessage(err))
 	}
-	stored, _ := json.Marshal(&oauth2.Token{RefreshToken: tok.RefreshToken, TokenType: tok.TokenType})
+	stored, _ := json.Marshal(&oauth2.Token{RefreshToken: tok.RefreshToken, TokenType: tok.TokenType}) //nolint:gosec // G117: the refresh token is the credential, stored sealed
 	acc, _, err := c.cat.CreateAccount(ctx, catalog.NewAccount{
 		Provider: provider.Google, Name: email, Identity: email, Email: email,
 		Config:      catalog.AccountConfig{Write: write, Scopes: strings.Fields(scopes)},

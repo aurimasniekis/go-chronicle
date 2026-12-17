@@ -171,7 +171,7 @@ const (
 	// KindInvalid: the provider refused the data.
 	KindInvalid ErrorKind = "invalid"
 	// KindSyncTokenExpired: start again with a full sync.
-	KindSyncTokenExpired ErrorKind = "sync_token_expired"
+	KindSyncTokenExpired ErrorKind = "sync_token_expired" //nolint:gosec // G101: an error kind, not a credential
 	// KindPermanent: anything else that retrying will not fix.
 	KindPermanent ErrorKind = "permanent"
 )

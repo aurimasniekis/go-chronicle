@@ -9,13 +9,11 @@
 package terralink
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
-	"slices"
 	"strings"
 
 	"github.com/aurimasniekis/go-x/apperr"
@@ -269,20 +267,6 @@ func canonical(v any) string {
 	return string(out)
 }
 
-// canonicalRaw is canonical for JSON text, or the text itself when it is not
-// JSON.
-func canonicalRaw(raw string) string {
-	var b bytes.Buffer
-	if json.Compact(&b, []byte(raw)) != nil {
-		return raw
-	}
-	var v any
-	if json.Unmarshal(b.Bytes(), &v) != nil {
-		return raw
-	}
-	return canonical(v)
-}
-
 // str is an optional string attribute: null for an empty value.
 func str(s string) *string {
 	if s == "" {
@@ -317,24 +301,6 @@ func optionalList[T any](server []T, prior []T) []T {
 		return []T{}
 	}
 	return server
-}
-
-// sameSet reports whether two lists hold the same values, in any order.
-func sameSet[T comparable](a, b []T) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for _, v := range a {
-		if !slices.Contains(b, v) {
-			return false
-		}
-	}
-	for _, v := range b {
-		if !slices.Contains(a, v) {
-			return false
-		}
-	}
-	return true
 }
 
 // configDecoder is the configuration of a request, for write-only values.

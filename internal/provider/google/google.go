@@ -36,7 +36,7 @@ const (
 // Endpoint is Google's OAuth endpoint.
 //
 //nolint:gochecknoglobals // read-only endpoint
-var Endpoint = oauth2.Endpoint{
+var Endpoint = oauth2.Endpoint{ //nolint:gosec // G101: Google's public OAuth endpoints, not credentials
 	AuthURL:   "https://accounts.google.com/o/oauth2/v2/auth",
 	TokenURL:  "https://oauth2.googleapis.com/token",
 	AuthStyle: oauth2.AuthStyleInParams,

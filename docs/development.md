@@ -155,14 +155,24 @@ are kept). Tables are `STRICT`; times are Unix milliseconds.
 
 ## CI
 
-`.github/workflows/ci.yml`:
+`.github/workflows/ci.yml` (actions pinned by commit SHA, like go-playhead
+and go-orbit):
 
 | Job | Steps |
 | --- | --- |
-| Go | Starts Radicale, `make lint`, race tests including the CalDAV and application tests, checks `api/openapi.yaml` is current. |
-| Web | Type check, lint, unit tests, build. |
-| E2E | Starts Radicale, `make web build`, Playwright with `CHRONICLE_TEST_CALDAV_URL`; uploads the report. |
-| Image | Docker build. |
+| Go | `gofmt`, `go vet`, golangci-lint, starts Radicale, checks `api/openapi.yaml` is current, race tests including the CalDAV and application tests, `govulncheck`, a static build. |
+| Web | Checks the API types are current, type check, lint, unit tests, build, `pnpm audit`. |
+| E2E | Starts Radicale, `make e2e` (Playwright with `CHRONICLE_TEST_CALDAV_URL`); uploads the report on failure. |
+| Docker | Builds the image, runs `chronicle version`, checks LICENSE and NOTICE are in it. |
+
+## Releases
+
+A `v*` tag runs `.github/workflows/release.yml`: GoReleaser (`.goreleaser.yml`)
+builds archives for Linux, macOS and Windows on amd64 and arm64 with
+checksums into a draft GitHub release, and the multi-arch image is pushed to
+`ghcr.io/aurimasniekis/chronicle` and `docker.io/aurimasniekis/chronicle`
+(with provenance and SBOM; the `DOCKERHUB_TOKEN` secret). Record changes in
+`CHANGELOG.md`.
 
 ## Container image
 

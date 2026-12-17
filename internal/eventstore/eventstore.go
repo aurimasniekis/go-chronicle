@@ -1,0 +1,507 @@
+// Package eventstore keeps the local copy of provider events: the raw
+// objects, their normalized components and the occurrences of series within
+// a bounded window. Both synchronization and applied proposals write through
+// it, so every change is detected, diffed and published the same way.
+package eventstore
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/aurimasniekis/go-x/sqlitedb"
+	"github.com/aurimasniekis/go-x/ulid"
+
+	"github.com/aurimasniekis/go-chronicle/internal/calendar"
+	"github.com/aurimasniekis/go-chronicle/internal/catalog"
+	"github.com/aurimasniekis/go-chronicle/internal/provider"
+	"github.com/aurimasniekis/go-chronicle/internal/store"
+)
+
+// Origin says how Chronicle came to change an event.
+type Origin struct {
+	ClientID   string `json:"client_id,omitempty"`
+	ProposalID string `json:"proposal_id,omitempty"`
+}
+
+// Change is one change of an event component.
+type Change struct {
+	// Kind is created, updated, deleted, cancelled or rescheduled.
+	Kind         string
+	EventID      string
+	RecurrenceID string
+	Calendar     catalog.Calendar
+	Before       *calendar.Event
+	After        *calendar.Event
+	Fields       []calendar.FieldChange
+	Origin       Origin
+}
+
+// Emitter publishes changes, inside the transaction that made them.
+type Emitter interface {
+	EventChanged(ctx context.Context, tx *sqlitedb.Tx, ch Change) error
+}
+
+// Window is the range occurrences are materialized in.
+type Window struct{ From, To time.Time }
+
+// Options of a write.
+type Options struct {
+	// Emit publishes the changes (not during a calendar's first sync).
+	Emit   bool
+	Origin Origin
+	Window Window
+}
+
+// Store writes events.
+type Store struct {
+	st   *store.Store
+	emit Emitter
+	log  *slog.Logger
+
+	mu    sync.Mutex
+	locks map[string]*sync.Mutex
+}
+
+// New returns a Store. emit may be nil.
+func New(st *store.Store, emit Emitter, log *slog.Logger) *Store {
+	return &Store{st: st, emit: emit, log: log, locks: map[string]*sync.Mutex{}}
+}
+
+// Lock serializes work on a calendar between synchronization and applied
+// changes, so an older listing never overwrites a newer write. It returns
+// the unlock function.
+func (s *Store) Lock(calendarID string) func() {
+	s.mu.Lock()
+	l, ok := s.locks[calendarID]
+	if !ok {
+		l = &sync.Mutex{}
+		s.locks[calendarID] = l
+	}
+	s.mu.Unlock()
+	l.Lock()
+	return l.Unlock
+}
+
+type row struct {
+	id, objectID, hash string
+	version            int64
+	ev                 calendar.Event
+}
+
+func (s *Store) component(ctx context.Context, tx *sqlitedb.Tx, calID, uid, rid string) (*row, error) {
+	var r row
+	var data string
+	err := tx.QueryRowContext(ctx, `SELECT id, object_id, content_hash, version, data FROM calendar_events
+		WHERE calendar_id = ? AND uid = ? AND recurrence_id = ?`, calID, uid, rid).Scan(&r.id, &r.objectID, &r.hash, &r.version, &data)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal([]byte(data), &r.ev); err != nil {
+		return nil, err
+	}
+	return &r, nil
+}
+
+func (s *Store) objectComponents(ctx context.Context, tx *sqlitedb.Tx, objectID string) ([]row, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT id, object_id, content_hash, version, data FROM calendar_events WHERE object_id = ?`, objectID)
+	return store.Collect(rows, err, func(r *sql.Rows) (row, error) {
+		var v row
+		var data string
+		if err := r.Scan(&v.id, &v.objectID, &v.hash, &v.version, &data); err != nil {
+			return v, err
+		}
+		return v, json.Unmarshal([]byte(data), &v.ev)
+	})
+}
+
+// Put stores an object as the provider has it, and returns what changed.
+func (s *Store) Put(ctx context.Context, tx *sqlitedb.Tx, cal catalog.Calendar, obj provider.Object, o Options) ([]Change, error) {
+	now := tx.NowMillis()
+	var objectID, etag string
+	err := tx.QueryRowContext(ctx, `SELECT id, etag FROM calendar_objects WHERE calendar_id = ? AND provider_ref = ?`, cal.ID, obj.Ref).Scan(&objectID, &etag)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		if objectID, err = ulid.NewPrefixed("obj"); err != nil {
+			return nil, err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO calendar_objects (id, calendar_id, provider_ref, etag, raw, synced_at) VALUES (?, ?, ?, ?, ?, ?)`,
+			objectID, cal.ID, obj.Ref, obj.ETag, obj.Raw, now); err != nil {
+			return nil, err
+		}
+	case err != nil:
+		return nil, err
+	default:
+		if etag != "" && etag == obj.ETag {
+			return nil, nil
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE calendar_objects SET etag = ?, raw = ?, synced_at = ? WHERE id = ?`, obj.ETag, obj.Raw, now, objectID); err != nil {
+			return nil, err
+		}
+	}
+	old, err := s.objectComponents(ctx, tx, objectID)
+	if err != nil {
+		return nil, err
+	}
+	loc := cal.Location(time.UTC)
+	var changes []Change
+	present := map[string]bool{}
+	uids := map[string]bool{}
+	originJSON, _ := json.Marshal(o.Origin)
+	for i := range obj.Events {
+		ev := obj.Events[i]
+		ev.RecurrenceID, err = calendar.NormalizeRecurrenceKey(ev.RecurrenceID)
+		if err != nil {
+			continue
+		}
+		uids[ev.UID] = true
+		startAt, endAt := bounds(&ev, loc)
+		data, err := json.Marshal(ev)
+		if err != nil {
+			return nil, err
+		}
+		hash := calendar.ContentHash(&ev)
+		cur, err := s.component(ctx, tx, cal.ID, ev.UID, ev.RecurrenceID)
+		if err != nil {
+			return nil, err
+		}
+		if cur == nil {
+			id, err := ulid.NewPrefixed("evt")
+			if err != nil {
+				return nil, err
+			}
+			if _, err := tx.ExecContext(ctx, `INSERT INTO calendar_events (id, calendar_id, object_id, provider_id, uid, recurrence_id, status, title,
+				all_day, start_at, end_at, recurring, data, content_hash, origin, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				id, cal.ID, objectID, ev.ProviderID, ev.UID, ev.RecurrenceID, ev.Status, ev.Title, ev.AllDay(), startAt, endAt, ev.IsRecurring(),
+				string(data), hash, string(originJSON), now, now); err != nil {
+				return nil, err
+			}
+			present[id] = true
+			kind := "created"
+			if ev.RecurrenceID != "" && ev.Status == calendar.StatusCancelled {
+				kind = "cancelled"
+			}
+			changes = append(changes, Change{Kind: kind, EventID: id, RecurrenceID: ev.RecurrenceID, Calendar: cal, After: &ev, Origin: o.Origin})
+			continue
+		}
+		present[cur.id] = true
+		if cur.hash == hash {
+			if _, err := tx.ExecContext(ctx, `UPDATE calendar_events SET object_id = ?, provider_id = ?, data = ? WHERE id = ?`,
+				objectID, ev.ProviderID, string(data), cur.id); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		q := `UPDATE calendar_events SET object_id = ?, provider_id = ?, status = ?, title = ?, all_day = ?, start_at = ?, end_at = ?, recurring = ?,
+			data = ?, content_hash = ?, updated_at = ?, version = version + 1`
+		args := []any{objectID, ev.ProviderID, ev.Status, ev.Title, ev.AllDay(), startAt, endAt, ev.IsRecurring(), string(data), hash, now}
+		if o.Origin != (Origin{}) {
+			q += `, origin = ?`
+			args = append(args, string(originJSON))
+		}
+		if _, err := tx.ExecContext(ctx, q+` WHERE id = ?`, append(args, cur.id)...); err != nil {
+			return nil, err
+		}
+		before := cur.ev
+		fields := calendar.Diff(&before, &ev)
+		changes = append(changes, Change{Kind: calendar.ChangeKind(&before, &ev, fields), EventID: cur.id, RecurrenceID: ev.RecurrenceID,
+			Calendar: cal, Before: &before, After: &ev, Fields: fields, Origin: o.Origin})
+	}
+	for _, r := range old {
+		if present[r.id] {
+			continue
+		}
+		uids[r.ev.UID] = true
+		if _, err := tx.ExecContext(ctx, `DELETE FROM calendar_events WHERE id = ?`, r.id); err != nil {
+			return nil, err
+		}
+		before := r.ev
+		changes = append(changes, Change{Kind: "deleted", EventID: r.id, RecurrenceID: r.ev.RecurrenceID, Calendar: cal, Before: &before, Origin: o.Origin})
+	}
+	for uid := range uids {
+		if err := s.materialize(ctx, tx, cal, uid, o.Window); err != nil {
+			return nil, err
+		}
+	}
+	return changes, s.finish(ctx, tx, cal, changes, o)
+}
+
+// Remove deletes an object the provider no longer has.
+func (s *Store) Remove(ctx context.Context, tx *sqlitedb.Tx, cal catalog.Calendar, ref string, o Options) ([]Change, error) {
+	var objectID string
+	err := tx.QueryRowContext(ctx, `SELECT id FROM calendar_objects WHERE calendar_id = ? AND provider_ref = ?`, cal.ID, ref).Scan(&objectID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return s.removeObject(ctx, tx, cal, objectID, o, time.Time{})
+}
+
+func (s *Store) removeObject(ctx context.Context, tx *sqlitedb.Tx, cal catalog.Calendar, objectID string, o Options, emitAfter time.Time) ([]Change, error) {
+	old, err := s.objectComponents(ctx, tx, objectID)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM calendar_objects WHERE id = ?`, objectID); err != nil {
+		return nil, err
+	}
+	var changes []Change
+	uids := map[string]bool{}
+	loc := cal.Location(time.UTC)
+	for _, r := range old {
+		uids[r.ev.UID] = true
+		before := r.ev
+		if !emitAfter.IsZero() && !before.IsRecurring() {
+			// A full listing bounded in time: an event that ended before the
+			// bound was not listed because it is old, not because it is gone.
+			if _, end := bounds(&before, loc); end < emitAfter.UnixMilli() {
+				continue
+			}
+		}
+		changes = append(changes, Change{Kind: "deleted", EventID: r.id, RecurrenceID: r.ev.RecurrenceID, Calendar: cal, Before: &before, Origin: o.Origin})
+	}
+	for uid := range uids {
+		if err := s.materialize(ctx, tx, cal, uid, o.Window); err != nil {
+			return nil, err
+		}
+	}
+	return changes, s.finish(ctx, tx, cal, changes, o)
+}
+
+// Prune removes the objects of a full listing that the provider did not
+// list. since is the listing's lower bound (zero: none).
+func (s *Store) Prune(ctx context.Context, tx *sqlitedb.Tx, cal catalog.Calendar, seen []string, since time.Time, o Options) ([]Change, error) {
+	listed := make(map[string]bool, len(seen))
+	for _, r := range seen {
+		listed[r] = true
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT id, provider_ref FROM calendar_objects WHERE calendar_id = ?`, cal.ID)
+	objs, err := store.Collect(rows, err, func(r *sql.Rows) ([2]string, error) {
+		var v [2]string
+		return v, r.Scan(&v[0], &v[1])
+	})
+	if err != nil {
+		return nil, err
+	}
+	var all []Change
+	for _, obj := range objs {
+		if listed[obj[1]] {
+			continue
+		}
+		ch, err := s.removeObject(ctx, tx, cal, obj[0], o, since)
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, ch...)
+	}
+	return all, nil
+}
+
+func (s *Store) finish(ctx context.Context, tx *sqlitedb.Tx, cal catalog.Calendar, changes []Change, o Options) error {
+	if len(changes) == 0 {
+		return nil
+	}
+	for _, ch := range changes {
+		if err := s.st.Notify(ctx, tx, store.Change{Kind: "event", Action: ch.Kind, ID: ch.EventID}); err != nil {
+			return err
+		}
+		if o.Emit && s.emit != nil {
+			if err := s.emit.EventChanged(ctx, tx, ch); err != nil {
+				return err
+			}
+		}
+	}
+	_, err := tx.ExecContext(ctx, `UPDATE calendar_sync_state SET events_count = (SELECT COUNT(*) FROM calendar_events WHERE calendar_id = ?)
+		WHERE calendar_id = ?`, cal.ID, cal.ID)
+	return err
+}
+
+// bounds returns the stored start and end of a component in milliseconds:
+// for a series, its first occurrence's start and the end of its rule (or
+// far in the future).
+func bounds(ev *calendar.Event, loc *time.Location) (start, end int64) {
+	s, err := ev.Start.Instant(loc)
+	if err != nil {
+		return 0, 0
+	}
+	e, err := ev.End.Instant(loc)
+	if err != nil || e.Before(s) {
+		e = s
+	}
+	if ev.IsRecurring() {
+		e = seriesEnd(ev, s)
+	}
+	return s.UnixMilli(), e.UnixMilli()
+}
+
+// farFuture marks series without an end.
+var farFuture = time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC) //nolint:gochecknoglobals // constant
+
+func seriesEnd(ev *calendar.Event, start time.Time) time.Time {
+	for _, l := range ev.Recurrence {
+		name, value, _ := strings.Cut(l, ":")
+		if !strings.EqualFold(strings.SplitN(name, ";", 2)[0], "RRULE") {
+			continue
+		}
+		up := strings.ToUpper(value)
+		if !strings.Contains(up, "UNTIL=") && !strings.Contains(up, "COUNT=") {
+			return farFuture
+		}
+	}
+	occ, err := calendar.Expand(ev, nil, start, farFuture, time.UTC)
+	if err != nil || len(occ) == 0 {
+		return farFuture
+	}
+	return occ[len(occ)-1].EndAt
+}
+
+// materialize rewrites the occurrences of one UID in a calendar.
+func (s *Store) materialize(ctx context.Context, tx *sqlitedb.Tx, cal catalog.Calendar, uid string, w Window) error {
+	rows, err := tx.QueryContext(ctx, `SELECT id, object_id, content_hash, version, data FROM calendar_events WHERE calendar_id = ? AND uid = ?`, cal.ID, uid)
+	comps, err := store.Collect(rows, err, func(r *sql.Rows) (row, error) {
+		var v row
+		var data string
+		if err := r.Scan(&v.id, &v.objectID, &v.hash, &v.version, &data); err != nil {
+			return v, err
+		}
+		return v, json.Unmarshal([]byte(data), &v.ev)
+	})
+	if err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM calendar_occurrences WHERE calendar_id = ? AND event_id IN (SELECT id FROM calendar_events
+		WHERE calendar_id = ? AND uid = ?)`, cal.ID, cal.ID, uid); err != nil {
+		return err
+	}
+	var master *row
+	var overrides []*calendar.Event
+	byRID := map[string]string{}
+	for i := range comps {
+		if comps[i].ev.RecurrenceID == "" {
+			master = &comps[i]
+			continue
+		}
+		overrides = append(overrides, &comps[i].ev)
+		byRID[comps[i].ev.RecurrenceID] = comps[i].id
+	}
+	loc := cal.Location(time.UTC)
+	insert := func(eventID string, o calendar.Occurrence, overrideID string) error {
+		var ov any
+		if overrideID != "" {
+			ov = overrideID
+		}
+		transparent := o.Event != nil && o.Event.Transparency == calendar.Transparent
+		_, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO calendar_occurrences (event_id, recurrence_id, calendar_id, override_id, start_at, end_at,
+			all_day, start_date, end_date, status, transparent) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			eventID, o.RecurrenceID, cal.ID, ov, o.StartAt.UnixMilli(), o.EndAt.UnixMilli(), o.AllDay, o.Start.Date, o.End.Date, o.Status(), transparent)
+		return err
+	}
+	if master == nil {
+		// Only modified instances of a series the calendar does not have
+		// (an invitation to one occurrence): each stands alone.
+		for i := range comps {
+			if comps[i].ev.Status == calendar.StatusCancelled {
+				continue
+			}
+			single := comps[i].ev
+			rid := single.RecurrenceID
+			single.RecurrenceID = ""
+			occ, err := calendar.Expand(&single, nil, time.Time{}, farFuture, loc)
+			if err != nil {
+				return err
+			}
+			for _, o := range occ {
+				o.RecurrenceID = rid
+				if err := insert(comps[i].id, o, ""); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}
+	from, to := w.From, w.To
+	if !master.ev.IsRecurring() {
+		from, to = time.Time{}, farFuture
+	}
+	occ, err := calendar.Expand(&master.ev, overrides, from, to, loc)
+	if err != nil && !errors.Is(err, calendar.ErrExpansionLimit) {
+		s.log.Warn("expanding a series failed", "calendar", cal.ID, "uid", uid, "error", err)
+		return nil
+	}
+	for _, o := range occ {
+		ovID := ""
+		if o.Override != nil {
+			ovID = byRID[o.RecurrenceID]
+		}
+		if err := insert(master.id, o, ovID); err != nil {
+			return fmt.Errorf("occurrence %s: %w", o.RecurrenceID, err)
+		}
+	}
+	return nil
+}
+
+// Rematerialize expands every series of a calendar again for a new window,
+// as time moves on.
+func (s *Store) Rematerialize(ctx context.Context, tx *sqlitedb.Tx, cal catalog.Calendar, w Window) error {
+	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT uid FROM calendar_events WHERE calendar_id = ? AND recurring = 1`, cal.ID)
+	uids, err := store.Collect(rows, err, func(r *sql.Rows) (string, error) {
+		var u string
+		return u, r.Scan(&u)
+	})
+	if err != nil {
+		return err
+	}
+	for _, u := range uids {
+		if err := s.materialize(ctx, tx, cal, u, w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Known returns the stored ETags of a calendar's objects by ref.
+func (s *Store) Known(ctx context.Context, calendarID string) (map[string]string, error) {
+	rows, err := s.st.Read().QueryContext(ctx, `SELECT provider_ref, etag FROM calendar_objects WHERE calendar_id = ?`, calendarID)
+	list, err := store.Collect(rows, err, func(r *sql.Rows) ([2]string, error) {
+		var v [2]string
+		return v, r.Scan(&v[0], &v[1])
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]string, len(list))
+	for _, v := range list {
+		out[v[0]] = v[1]
+	}
+	return out, nil
+}
+
+// Object reads a stored object with its components, masters first.
+func (s *Store) Object(ctx context.Context, objectID string) (*provider.Object, error) {
+	var o provider.Object
+	err := s.st.Read().QueryRowContext(ctx, `SELECT provider_ref, etag, raw FROM calendar_objects WHERE id = ?`, objectID).Scan(&o.Ref, &o.ETag, &o.Raw)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.st.Read().QueryContext(ctx, `SELECT data FROM calendar_events WHERE object_id = ? ORDER BY recurrence_id != '', recurrence_id`, objectID)
+	o.Events, err = store.Collect(rows, err, func(r *sql.Rows) (calendar.Event, error) {
+		var data string
+		var ev calendar.Event
+		if err := r.Scan(&data); err != nil {
+			return ev, err
+		}
+		return ev, json.Unmarshal([]byte(data), &ev)
+	})
+	return &o, err
+}

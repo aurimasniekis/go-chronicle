@@ -1,0 +1,479 @@
+// Package google is the Google Calendar adapter: OAuth connection, calendar
+// list, incremental sync with sync tokens and changes through the Calendar
+// API v3 with ETag preconditions.
+package google
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+	"time"
+
+	"golang.org/x/oauth2"
+	gcal "google.golang.org/api/calendar/v3"
+	"google.golang.org/api/googleapi"
+	"google.golang.org/api/option"
+
+	"github.com/aurimasniekis/go-chronicle/internal/calendar"
+	"github.com/aurimasniekis/go-chronicle/internal/provider"
+)
+
+// Scopes. Chronicle asks for the least it needs: the calendar list read-only
+// and events (read-only when writes are off).
+const (
+	ScopeCalendarList   = "https://www.googleapis.com/auth/calendar.calendarlist.readonly"
+	ScopeEvents         = "https://www.googleapis.com/auth/calendar.events"
+	ScopeEventsReadOnly = "https://www.googleapis.com/auth/calendar.events.readonly"
+)
+
+// Endpoint is Google's OAuth endpoint.
+//
+//nolint:gochecknoglobals // read-only endpoint
+var Endpoint = oauth2.Endpoint{
+	AuthURL:   "https://accounts.google.com/o/oauth2/v2/auth",
+	TokenURL:  "https://oauth2.googleapis.com/token",
+	AuthStyle: oauth2.AuthStyleInParams,
+}
+
+// RevokeURL revokes a refresh token.
+const RevokeURL = "https://oauth2.googleapis.com/revoke"
+
+// Scopes returns the scopes to ask for.
+func Scopes(write bool) []string {
+	if write {
+		return []string{ScopeCalendarList, ScopeEvents}
+	}
+	return []string{ScopeCalendarList, ScopeEventsReadOnly}
+}
+
+// Config connects one Google account.
+type Config struct {
+	OAuth *oauth2.Config
+	// Token holds the refresh token.
+	Token *oauth2.Token
+	// Write is false when the account was authorized read-only.
+	Write bool
+	// APIBase replaces https://www.googleapis.com/calendar/v3/ in tests.
+	APIBase string
+	// HTTP is the base client (for timeouts). Default: 30 s timeout.
+	HTTP *http.Client
+}
+
+// Client is a connected Google account. It is safe for concurrent use.
+type Client struct {
+	svc   *gcal.Service
+	write bool
+}
+
+// New connects an account.
+func New(ctx context.Context, cfg Config) (*Client, error) {
+	base := cfg.HTTP
+	if base == nil {
+		base = &http.Client{Timeout: 30 * time.Second}
+	}
+	ctx = context.WithValue(ctx, oauth2.HTTPClient, base)
+	ts := cfg.OAuth.TokenSource(ctx, cfg.Token)
+	hc := oauth2.NewClient(ctx, ts)
+	hc.Timeout = base.Timeout
+	opts := []option.ClientOption{option.WithHTTPClient(hc)}
+	if cfg.APIBase != "" {
+		opts = append(opts, option.WithEndpoint(cfg.APIBase))
+	}
+	svc, err := gcal.NewService(ctx, opts...)
+	if err != nil {
+		return nil, fmt.Errorf("google: %w", err)
+	}
+	return &Client{svc: svc, write: cfg.Write}, nil
+}
+
+// PrimaryEmail returns the ID of the primary calendar, which is the
+// account's e-mail address.
+func (c *Client) PrimaryEmail(ctx context.Context) (string, error) {
+	cal, err := c.svc.CalendarList.Get("primary").Context(ctx).Do()
+	if err != nil {
+		return "", classify(err, false)
+	}
+	return cal.Id, nil
+}
+
+// ListCalendars lists the calendars the account can read.
+func (c *Client) ListCalendars(ctx context.Context) ([]provider.CalendarInfo, error) {
+	var out []provider.CalendarInfo
+	err := c.svc.CalendarList.List().MinAccessRole("reader").ShowHidden(true).MaxResults(250).Pages(ctx, func(l *gcal.CalendarList) error {
+		for _, e := range l.Items {
+			if e.Deleted {
+				continue
+			}
+			name := e.SummaryOverride
+			if name == "" {
+				name = e.Summary
+			}
+			writable := c.write && (e.AccessRole == "owner" || e.AccessRole == "writer")
+			out = append(out, provider.CalendarInfo{
+				ProviderID: e.Id, Name: name, Description: e.Description, Color: e.BackgroundColor,
+				Timezone: e.TimeZone, AccessRole: e.AccessRole, Primary: e.Primary,
+				Capabilities: provider.Capabilities{
+					Read: true, Write: writable, Attendees: writable, ThisAndFuture: writable,
+					IncrementalSync: true, Move: writable,
+				},
+			})
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, classify(err, false)
+	}
+	return out, nil
+}
+
+// Sync lists changes since the token, or everything since req.Since.
+func (c *Client) Sync(ctx context.Context, req provider.SyncRequest) (provider.SyncResult, error) {
+	res := provider.SyncResult{Full: req.Token == ""}
+	call := c.svc.Events.List(req.CalendarID).ShowDeleted(true).SingleEvents(false).MaxResults(2500)
+	if req.Token != "" {
+		call = call.SyncToken(req.Token)
+	} else if !req.Since.IsZero() {
+		call = call.TimeMin(req.Since.UTC().Format(time.RFC3339))
+	}
+	err := call.Pages(ctx, func(page *gcal.Events) error {
+		for _, ev := range page.Items {
+			// A cancelled series or single event is a deletion; a cancelled
+			// occurrence is an override saying the occurrence is gone.
+			if ev.Status == calendar.StatusCancelled && ev.RecurringEventId == "" {
+				res.Deleted = append(res.Deleted, ev.Id)
+				continue
+			}
+			obj, err := objectOf(ev)
+			if err != nil {
+				continue // a malformed event is skipped, not fatal for the calendar
+			}
+			res.Changed = append(res.Changed, obj)
+			if res.Full {
+				res.Seen = append(res.Seen, obj.Ref)
+			}
+		}
+		if page.NextSyncToken != "" {
+			res.Token = page.NextSyncToken
+		}
+		return nil
+	})
+	if err != nil {
+		var ge *googleapi.Error
+		if errors.As(err, &ge) && ge.Code == http.StatusGone {
+			return res, &provider.Error{Kind: provider.KindSyncTokenExpired, Status: ge.Code, Msg: "the sync token expired; a full sync follows"}
+		}
+		return res, classify(err, false)
+	}
+	return res, nil
+}
+
+func objectOf(ev *gcal.Event) (provider.Object, error) {
+	n, err := normalize(ev)
+	if err != nil {
+		return provider.Object{}, err
+	}
+	raw, err := json.Marshal(ev)
+	if err != nil {
+		return provider.Object{}, err
+	}
+	return provider.Object{Ref: ev.Id, ETag: ev.Etag, Raw: raw, Events: []calendar.Event{n}}, nil
+}
+
+// Get reads one event.
+func (c *Client) Get(ctx context.Context, calendarID, ref string) (*provider.Object, error) {
+	ev, err := c.svc.Events.Get(calendarID, ref).Context(ctx).Do()
+	if err != nil {
+		return nil, classify(err, false)
+	}
+	obj, err := objectOf(ev)
+	if err != nil {
+		return nil, provider.Errorf(provider.KindInvalid, "the event cannot be read: %v", err)
+	}
+	return &obj, nil
+}
+
+// Find reads the event a create with newID made, or nil.
+func (c *Client) Find(ctx context.Context, calendarID, newID string) (*provider.Object, error) {
+	obj, err := c.Get(ctx, calendarID, newID)
+	if provider.KindOf(err) == provider.KindNotFound {
+		return nil, nil
+	}
+	return obj, err
+}
+
+func sendUpdates(s string) string {
+	switch s {
+	case "all":
+		return "all"
+	case "external":
+		return "externalOnly"
+	}
+	return "none"
+}
+
+// Apply makes a change.
+func (c *Client) Apply(ctx context.Context, m provider.Mutation) (provider.Result, error) {
+	if !c.write {
+		return provider.Result{}, provider.Errorf(provider.KindForbidden, "the Google account was connected read-only")
+	}
+	switch m.Op {
+	case "create":
+		return c.create(ctx, m)
+	case "update", "respond":
+		return c.update(ctx, m)
+	case "delete":
+		return c.delete(ctx, m)
+	}
+	return provider.Result{}, provider.Errorf(provider.KindUnsupported, "operation %q", m.Op)
+}
+
+func (c *Client) create(ctx context.Context, m provider.Mutation) (provider.Result, error) {
+	g := fullEvent(m.After, m.Zone)
+	if validID(m.NewID) {
+		g.Id = m.NewID
+	}
+	if m.After.UID != "" && !strings.HasSuffix(m.After.UID, "@google.com") {
+		g.ICalUID = m.After.UID
+	}
+	call := c.svc.Events.Insert(m.CalendarID, g).SendUpdates(sendUpdates(m.SendUpdates)).Context(ctx)
+	if m.After.Conference != nil && m.After.Conference.URL == "" && strings.Contains(strings.ToLower(m.After.Conference.Provider), "meet") {
+		g.ConferenceData = &gcal.ConferenceData{CreateRequest: &gcal.CreateConferenceRequest{
+			RequestId: m.NewID, ConferenceSolutionKey: &gcal.ConferenceSolutionKey{Type: "hangoutsMeet"},
+		}}
+		call = call.ConferenceDataVersion(1)
+	}
+	ev, err := call.Do()
+	if err != nil {
+		// The ID is taken: an earlier attempt made the event.
+		var ge *googleapi.Error
+		if errors.As(err, &ge) && ge.Code == http.StatusConflict && g.Id != "" {
+			obj, gerr := c.Get(ctx, m.CalendarID, g.Id)
+			if gerr == nil {
+				return provider.Result{Objects: []provider.Object{*obj}, UID: obj.Events[0].UID}, nil
+			}
+		}
+		return provider.Result{}, classify(err, true)
+	}
+	obj, err := objectOf(ev)
+	if err != nil {
+		return provider.Result{}, provider.Errorf(provider.KindInvalid, "Google returned an event that cannot be read")
+	}
+	return provider.Result{Objects: []provider.Object{obj}, UID: obj.Events[0].UID}, nil
+}
+
+func (c *Client) patch(ctx context.Context, m provider.Mutation, id, etag string, p *gcal.Event) (*gcal.Event, error) {
+	call := c.svc.Events.Patch(m.CalendarID, id, p).SendUpdates(sendUpdates(m.SendUpdates)).Context(ctx)
+	if etag != "" {
+		call.Header().Set("If-Match", etag)
+	}
+	ev, err := call.Do()
+	if err != nil {
+		return nil, classify(err, false)
+	}
+	return ev, nil
+}
+
+func (c *Client) update(ctx context.Context, m provider.Mutation) (provider.Result, error) {
+	if m.Target == nil || m.Before == nil || m.After == nil {
+		return provider.Result{}, provider.Errorf(provider.KindInvalid, "update without the current event")
+	}
+	seriesID := m.Target.Ref
+	if len(m.Target.Events) > 0 && m.Target.Events[0].RecurrenceID != "" {
+		// The target is an override object: its series has the ID before "_".
+		seriesID, _, _ = strings.Cut(m.Target.Ref, "_")
+	}
+	switch m.Scope {
+	case "", calendar.ScopeEntireSeries:
+		ev, err := c.patch(ctx, m, m.Target.Ref, m.Target.ETag, patchOf(m.Before, m.After, m.Zone))
+		if err != nil {
+			return provider.Result{}, err
+		}
+		return c.result(ev)
+	case calendar.ScopeThisOccurrence:
+		id, etag := instanceID(seriesID, m.RecurrenceID), ""
+		if len(m.Target.Events) > 0 && m.Target.Events[0].RecurrenceID == m.RecurrenceID {
+			id, etag = m.Target.Ref, m.Target.ETag
+		}
+		ev, err := c.patch(ctx, m, id, etag, patchOf(m.Before, m.After, m.Zone))
+		if err != nil {
+			return provider.Result{}, err
+		}
+		return c.result(ev)
+	case calendar.ScopeThisAndFuture:
+		return c.splitSeries(ctx, m, seriesID)
+	}
+	return provider.Result{}, provider.Errorf(provider.KindUnsupported, "recurrence scope %q", m.Scope)
+}
+
+// splitSeries ends the series before the occurrence and, for an update,
+// starts a new series from it with the changes. The two calls are not
+// atomic: if the second fails, the series has ended early and the error says
+// so.
+func (c *Client) splitSeries(ctx context.Context, m provider.Mutation, seriesID string) (provider.Result, error) {
+	cut, allDay, err := calendar.ParseRecurrenceKey(m.RecurrenceID)
+	if err != nil {
+		return provider.Result{}, provider.Errorf(provider.KindInvalid, "recurrence ID %q", m.RecurrenceID)
+	}
+	master, err := c.Get(ctx, m.CalendarID, seriesID)
+	if err != nil {
+		return provider.Result{}, err
+	}
+	cur := master.Events[0]
+	_ = allDay
+	ended, tail, err := calendar.SplitRecurrence(&cur, cut, m.Zone)
+	if err != nil {
+		return provider.Result{}, provider.Errorf(provider.KindInvalid, "%v", err)
+	}
+	p := &gcal.Event{Recurrence: ended}
+	ev, err := c.patch(ctx, m, master.Ref, master.ETag, p)
+	if err != nil {
+		return provider.Result{}, err
+	}
+	res, err := c.result(ev)
+	if err != nil || m.Op == "delete" {
+		return res, err
+	}
+	next := m.After.Clone()
+	next.RecurrenceID, next.UID, next.ProviderID = "", "", ""
+	if len(next.Recurrence) == 0 || slices.Equal(next.Recurrence, cur.Recurrence) || (m.Before != nil && slices.Equal(next.Recurrence, m.Before.Recurrence)) {
+		next.Recurrence = tail
+	}
+	more, err := c.create(ctx, provider.Mutation{CalendarID: m.CalendarID, After: next, NewID: m.NewID, SendUpdates: m.SendUpdates, Zone: m.Zone})
+	if err != nil {
+		return res, fmt.Errorf("the series now ends before the change, but its new part could not be created: %w", err)
+	}
+	res.Objects = append(res.Objects, more.Objects...)
+	res.UID = more.UID
+	return res, nil
+}
+
+func (c *Client) delete(ctx context.Context, m provider.Mutation) (provider.Result, error) {
+	if m.Target == nil {
+		return provider.Result{}, provider.Errorf(provider.KindInvalid, "delete without the current event")
+	}
+	seriesID := m.Target.Ref
+	if len(m.Target.Events) > 0 && m.Target.Events[0].RecurrenceID != "" {
+		seriesID, _, _ = strings.Cut(m.Target.Ref, "_")
+	}
+	switch m.Scope {
+	case "", calendar.ScopeEntireSeries:
+		call := c.svc.Events.Delete(m.CalendarID, seriesID).SendUpdates(sendUpdates(m.SendUpdates)).Context(ctx)
+		if seriesID == m.Target.Ref && m.Target.ETag != "" {
+			call.Header().Set("If-Match", m.Target.ETag)
+		}
+		if err := call.Do(); err != nil {
+			if provider.KindOf(classify(err, false)) == provider.KindNotFound {
+				return provider.Result{Deleted: []string{seriesID}}, nil
+			}
+			return provider.Result{}, classify(err, false)
+		}
+		return provider.Result{Deleted: []string{seriesID}}, nil
+	case calendar.ScopeThisOccurrence:
+		id := instanceID(seriesID, m.RecurrenceID)
+		ev, err := c.patch(ctx, m, id, "", &gcal.Event{Status: calendar.StatusCancelled})
+		if err != nil {
+			return provider.Result{}, err
+		}
+		return c.result(ev)
+	case calendar.ScopeThisAndFuture:
+		return c.splitSeries(ctx, m, seriesID)
+	}
+	return provider.Result{}, provider.Errorf(provider.KindUnsupported, "recurrence scope %q", m.Scope)
+}
+
+func (c *Client) result(ev *gcal.Event) (provider.Result, error) {
+	obj, err := objectOf(ev)
+	if err != nil {
+		return provider.Result{}, provider.Errorf(provider.KindInvalid, "Google returned an event that cannot be read")
+	}
+	return provider.Result{Objects: []provider.Object{obj}, UID: obj.Events[0].UID, RecurrenceID: obj.Events[0].RecurrenceID}, nil
+}
+
+// Move moves an event to another calendar of the same account.
+func (c *Client) Move(ctx context.Context, calendarID, ref, destination string) (*provider.Object, error) {
+	ev, err := c.svc.Events.Move(calendarID, ref, destination).Context(ctx).Do()
+	if err != nil {
+		return nil, classify(err, false)
+	}
+	obj, err := objectOf(ev)
+	if err != nil {
+		return nil, provider.Errorf(provider.KindInvalid, "Google returned an event that cannot be read")
+	}
+	return &obj, nil
+}
+
+// classify turns a Google API error into a provider error. mutating says the
+// request may have changed data, so a transport failure is uncertain.
+func classify(err error, mutating bool) error {
+	if err == nil {
+		return nil
+	}
+	var ge *googleapi.Error
+	if errors.As(err, &ge) {
+		e := provider.FromStatus(ge.Code, googleMessage(ge), ge.Header)
+		if ge.Code == http.StatusForbidden {
+			for _, item := range ge.Errors {
+				if item.Reason == "rateLimitExceeded" || item.Reason == "userRateLimitExceeded" {
+					e.Kind = provider.KindRateLimited
+					if e.RetryAfter == 0 {
+						e.RetryAfter = 30 * time.Second
+					}
+				}
+			}
+		}
+		e.Err = err
+		return e
+	}
+	var re *oauth2.RetrieveError
+	if errors.As(err, &re) {
+		switch re.ErrorCode {
+		case "invalid_grant", "unauthorized_client", "invalid_client":
+			return &provider.Error{Kind: provider.KindAuth, Msg: "Google refused the stored authorization (" + re.ErrorCode + "); reconnect the account"}
+		}
+		return &provider.Error{Kind: provider.KindTransient, Msg: "refreshing the Google access token failed"}
+	}
+	if errors.Is(err, context.Canceled) {
+		return err
+	}
+	var ue *url.Error
+	var ne net.Error
+	if errors.As(err, &ue) || errors.As(err, &ne) || errors.Is(err, context.DeadlineExceeded) {
+		return &provider.Error{Kind: provider.KindTransient, Msg: "Google could not be reached", Uncertain: mutating, Err: err}
+	}
+	return &provider.Error{Kind: provider.KindPermanent, Msg: "Google request failed", Err: err}
+}
+
+func googleMessage(ge *googleapi.Error) string {
+	msg := ge.Message
+	if msg == "" && len(ge.Errors) > 0 {
+		msg = ge.Errors[0].Message
+	}
+	if len(msg) > 300 {
+		msg = msg[:300]
+	}
+	return msg
+}
+
+// Revoke revokes a refresh token at Google.
+func Revoke(ctx context.Context, hc *http.Client, refreshToken string) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, RevokeURL, strings.NewReader(url.Values{"token": {refreshToken}}.Encode()))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	resp, err := hc.Do(req)
+	if err != nil {
+		return err
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode >= 300 && resp.StatusCode != http.StatusBadRequest {
+		return fmt.Errorf("google: revoke answered %d", resp.StatusCode)
+	}
+	return nil
+}

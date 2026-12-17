@@ -1,0 +1,34 @@
+# syntax=docker/dockerfile:1.7
+# Chronicle: the web interface built with Node, embedded into one static Go
+# binary, run as an unprivileged user on a distroless base.
+
+FROM node:24-alpine AS web
+WORKDIR /src/web
+RUN corepack enable
+COPY web/package.json web/pnpm-lock.yaml ./
+RUN pnpm install --frozen-lockfile
+COPY web/ ./
+COPY api/ /src/api/
+RUN mkdir -p /src/internal/webui/dist && pnpm run build
+
+FROM golang:1.27-alpine AS build
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY cmd/ cmd/
+COPY internal/ internal/
+COPY migrations/ migrations/
+COPY --from=web /src/internal/webui/dist/ internal/webui/dist/
+ARG VERSION=dev
+RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /out/chronicle ./cmd/chronicle
+
+FROM gcr.io/distroless/static-debian12:nonroot
+COPY --from=build /out/chronicle /usr/local/bin/chronicle
+ENV CHRONICLE_HTTP_LISTEN=0.0.0.0:8090 \
+    CHRONICLE_DATA_DIR=/data
+VOLUME /data
+EXPOSE 8090
+USER nonroot:nonroot
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s CMD ["/usr/local/bin/chronicle", "healthcheck"]
+ENTRYPOINT ["/usr/local/bin/chronicle"]
+CMD ["serve"]

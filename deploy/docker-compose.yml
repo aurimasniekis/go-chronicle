@@ -1,0 +1,29 @@
+# Chronicle with a local CalDAV server to try it out:
+#   docker compose -f deploy/docker-compose.yml up --build
+# Then open http://localhost:8090 and sign in as admin with
+# CHRONICLE_BOOTSTRAP_PASSWORD. Inside the network the CalDAV server is
+# http://radicale:5232/ (allow its network under Settings → CalDAV).
+services:
+  chronicle:
+    build:
+      context: ..
+    ports:
+      - "127.0.0.1:8090:8090"
+    environment:
+      CHRONICLE_HTTP_EXTERNAL_URL: http://localhost:8090
+      CHRONICLE_BOOTSTRAP_PASSWORD: ${CHRONICLE_BOOTSTRAP_PASSWORD:-change-me-now}
+      # In production keep the key that seals credentials outside the data
+      # volume: CHRONICLE_SECRETS_MASTER_KEY.
+    volumes:
+      - chronicle-data:/data
+    restart: unless-stopped
+
+  radicale:
+    image: tomsquest/docker-radicale:latest
+    volumes:
+      - ./radicale/config:/config/config:ro
+      - ./radicale/users:/config/users:ro
+    restart: unless-stopped
+
+volumes:
+  chronicle-data:

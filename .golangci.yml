@@ -1,0 +1,47 @@
+version: "2"
+run:
+  timeout: 5m
+linters:
+  default: none
+  enable:
+    - errcheck
+    - govet
+    - ineffassign
+    - staticcheck
+    - unused
+    - bodyclose
+    - gosec
+    - misspell
+    - nilerr
+    - rowserrcheck
+    - sqlclosecheck
+  settings:
+    errcheck:
+      exclude-functions:
+        - (*database/sql.Tx).Rollback
+        - (*database/sql.Rows).Close
+        - (io.Closer).Close
+        - (*os.File).Close
+        - (*database/sql.DB).Close
+        - (*github.com/aurimasniekis/go-chronicle/internal/store.Store).Close
+        - (net/http.ResponseWriter).Write
+        - fmt.Fprint
+        - fmt.Fprintf
+        - fmt.Fprintln
+    gosec:
+      excludes:
+        - G104 # covered by errcheck with explicit exclusions
+        - G304 # file paths are operator-supplied
+        - G115 # integer conversions are bounds-checked where needed
+  exclusions:
+    rules:
+      - path: _test\.go
+        linters: [gosec, errcheck, bodyclose]
+      # The operator CLI reads files and URLs the operator names on the
+      # command line by design.
+      - path: cmd/chronicle/
+        linters: [gosec]
+        text: "G703|G704"
+formatters:
+  enable:
+    - gofmt

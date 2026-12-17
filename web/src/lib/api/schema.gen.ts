@@ -220,6 +220,103 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/auth/identities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List my linked single sign-on identities */
+        get: operations["list-identities"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/identities/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Unlink a single sign-on identity
+         * @description Needs X-CSRF-Token and a recent sign-in. Ends the user's other sessions that signed in through the identity's issuer. The only way to sign in to an account without a password cannot be removed (409).
+         */
+        delete: operations["unlink-identity"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/sso/{provider}/callback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Single sign-on callback
+         * @description The redirect URI registered at the identity provider: <external_url>/api/v1/auth/sso/<provider>/callback. It checks the state, the browser binding and the ID token, then signs in, reauthenticates or links, as the flow started. Errors land on /sign-in?sso_error=<failed|denied|unavailable|not_allowed|linked_elsewhere>; the reason is in the audit log.
+         */
+        get: operations["finish-sso"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/sso/{provider}/link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Link a single sign-on identity
+         * @description Starts a flow that links the identity the provider vouches for to the signed-in user; the browser then navigates to url. Needs X-CSRF-Token and a recent sign-in (reauth_required, or mfa_required with two-factor on, otherwise). The identity is matched by issuer and subject, never by e-mail address; one linked to another user is refused (sso_error=linked_elsewhere).
+         */
+        post: operations["link-sso"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/sso/{provider}/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Sign in with single sign-on
+         * @description A browser navigation, not a fetch: it redirects to the identity provider, whose answer comes back to the callback. With reauth=1 and a session it reauthenticates the signed-in user instead, which satisfies a reauth_required problem.
+         */
+        get: operations["start-sso"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/calendars": {
         parameters: {
             query?: never;
@@ -1707,6 +1804,9 @@ export interface components {
             account_grants?: components["schemas"]["ClientsAccountGrantInput"][];
             grants: components["schemas"]["ClientsGrantInput"][] | null;
         };
+        HttpapiIdentityList: {
+            identities: components["schemas"]["WebapiIdentityInfo"][] | null;
+        };
         HttpapiPreferences: {
             /** @enum {string} */
             date_format: "iso" | "eu" | "us";
@@ -1738,6 +1838,9 @@ export interface components {
         };
         HttpapiRejectBody: {
             reason?: string;
+        };
+        HttpapiSSOLinkStart: {
+            url: string;
         };
         HttpapiTokenBody: {
             name: string;
@@ -2229,6 +2332,14 @@ export interface components {
             /** @description Shown only now */
             token: string;
         };
+        WebapiIdentityInfo: {
+            id: string;
+            issuer: string;
+            label: string;
+            /** Format: date-time */
+            linked_at: string;
+            provider: string;
+        };
         WebhookCreatedBody: {
             /** @description Signing secret; shown only now */
             secret: string;
@@ -2625,6 +2736,173 @@ export interface operations {
             };
             /** @description Error */
             default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemError"];
+                };
+            };
+        };
+    };
+    "list-identities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HttpapiIdentityList"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemError"];
+                };
+            };
+        };
+    };
+    "unlink-identity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID from the identity list. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemError"];
+                };
+            };
+        };
+    };
+    "finish-sso": {
+        parameters: {
+            query?: {
+                state?: string;
+                code?: string;
+                iss?: string;
+                error?: string;
+                error_description?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Provider ID from auth.oidc.id (porch by default), as GET /auth/me lists it. */
+                provider: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description To the next path, or to /sign-in with sso_error. */
+            303: {
+                headers: {
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Error */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemError"];
+                };
+            };
+        };
+    };
+    "link-sso": {
+        parameters: {
+            query?: {
+                /** @description Local path to open after linking. */
+                next?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Provider ID from auth.oidc.id (porch by default), as GET /auth/me lists it. */
+                provider: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HttpapiSSOLinkStart"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemError"];
+                };
+            };
+        };
+    };
+    "start-sso": {
+        parameters: {
+            query?: {
+                /** @description Local path to open after signing in. */
+                next?: string;
+                /** @description 1 to reauthenticate the signed-in user. */
+                reauth?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Provider ID from auth.oidc.id (porch by default), as GET /auth/me lists it. */
+                provider: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description To the identity provider, or to /sign-in?sso_error=<unavailable|rate_limited> when it cannot be reached. */
+            303: {
+                headers: {
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Error */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

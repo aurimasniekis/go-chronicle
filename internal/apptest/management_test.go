@@ -20,16 +20,18 @@ func TestManagementListener(t *testing.T) {
 	for _, tt := range []struct {
 		path string
 		want int
-	}{{"/metrics", http.StatusOK}, {"/healthz", http.StatusOK}, {"/readyz", 0}, {"/api/v1/me", http.StatusNotFound}} {
+	}{{"/metrics", http.StatusOK}, {"/healthz", http.StatusOK}, {"/readyz", http.StatusServiceUnavailable}, {"/api/v1/me", http.StatusNotFound}} {
 		rec := httptest.NewRecorder()
 		s.ManagementHandler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, tt.path, nil))
 		if tt.want != 0 && rec.Code != tt.want {
 			t.Errorf("%s: status %d, want %d", tt.path, rec.Code, tt.want)
 		}
-		// readiness depends on the machine (free disk space): either answer is
-		// a health response, never the 404 of an unrouted path.
-		if tt.path == "/readyz" && rec.Code != http.StatusOK && rec.Code != http.StatusServiceUnavailable {
-			t.Errorf("%s: status %d, want 200 or 503", tt.path, rec.Code)
+		// apptest never calls Run, so MarkReady never runs: the answer is
+		// always 503 "starting", never the 404 of an unrouted path.
+		if tt.path == "/readyz" {
+			if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "starting") {
+				t.Errorf("%s: status %d body %q, want 503 starting", tt.path, rec.Code, rec.Body.String())
+			}
 		}
 		if tt.path == "/metrics" && !strings.Contains(rec.Body.String(), "chronicle_pulse_outbox_pending") {
 			t.Error("the pulse outbox gauge is not exported")

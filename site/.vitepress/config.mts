@@ -303,6 +303,7 @@ export default withMermaid(
           items: [
             { text: 'Installation', link: '/operators/install' },
             { text: 'Configuration', link: '/operators/configuration' },
+            { text: 'Single sign-on', link: '/operators/single-sign-on' },
             { text: 'Security', link: '/operators/security' },
             { text: 'Health and metrics', link: '/operators/metrics' },
             { text: 'Backup and retention', link: '/operators/backup' },

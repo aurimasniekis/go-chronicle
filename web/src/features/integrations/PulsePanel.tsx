@@ -172,7 +172,7 @@ function PulseSettingsForm() {
                 name="enabled"
                 label="Publish to Pulse"
                 readOnly={managed.includes('enabled')}
-                hint={by('enabled', 'pulse.url, CHRONICLE_PULSE_URL is set') ?? 'Calendars choose what they publish on their own Publishing settings.'}
+                hint={by('enabled', 'pulse.url or CHRONICLE_PULSE_URL turns it on') ?? 'Calendars choose what they publish on their own Publishing settings.'}
               />
               <Row>
                 <TextField name="url" label="Address" mono placeholder="tls://pulse.example.com:4222" readOnly={managed.includes('url')} hint={by('url', 'pulse.url, CHRONICLE_PULSE_URL') ?? 'NATS address of Pulse.'} />

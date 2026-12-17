@@ -108,6 +108,18 @@ func TestPulseFromConfiguration(t *testing.T) {
 	if strings.Contains(stored, ps.URL) || strings.Contains(stored, "managed") || strings.Contains(stored, `"enabled":true`) {
 		t.Fatalf("overrides leaked into the stored section: %s", stored)
 	}
+	// A stored enabled=true (from before the URL was configured) still cannot
+	// be switched off while pulse.url is set.
+	if _, err := s.Store.Write().ExecContext(t.Context(), `UPDATE settings SET value = json_set(value, '$.enabled', json('true')) WHERE section = 'pulse'`); err != nil {
+		t.Fatal(err)
+	}
+	h = admin.Want(200, "GET", "/api/v1/settings/pulse", nil, &g)
+	var off map[string]any
+	admin.Want(422, "PUT", "/api/v1/settings/pulse", map[string]any{"enabled": false, "url": g.URL, "prefix": g.Prefix, "proposal_events": false, "system_events": true}, &off,
+		http.Header{"If-Match": {h.Get("ETag")}})
+	if msg, _ := off["detail"].(string); !strings.Contains(msg, "CHRONICLE_PULSE_URL") {
+		t.Errorf("switching enabled off: error does not name the setting: %v", off)
+	}
 }
 
 // TestPulseCredentialsBase64AndPrefix: the credentials may be given in

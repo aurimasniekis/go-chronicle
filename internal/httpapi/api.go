@@ -65,6 +65,8 @@ func (r Rule) Guard(next http.Handler) http.Handler {
 type Operations struct {
 	rules    map[string]Rule
 	register []func(huma.API)
+	// docs describe endpoints other handlers serve (see AddSSODocs).
+	docs []func(huma.API)
 }
 
 // Add declares an operation. A handler returns apperr errors; any other error
@@ -158,6 +160,9 @@ func (ops *Operations) Mount(mux *http.ServeMux, version string) huma.API {
 	humakit.RequireRules(api, ops.rules, func(ctx huma.Context, r Rule) error { return r.Check(ctx.Context()) })
 	for _, register := range ops.register {
 		register(api)
+	}
+	for _, document := range ops.docs {
+		document(api)
 	}
 	return api
 }

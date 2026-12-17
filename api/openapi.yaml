@@ -1166,6 +1166,18 @@ components:
       required:
         - grants
       type: object
+    HttpapiIdentityList:
+      additionalProperties: false
+      properties:
+        identities:
+          items:
+            $ref: "#/components/schemas/WebapiIdentityInfo"
+          type:
+            - array
+            - "null"
+      required:
+        - identities
+      type: object
     HttpapiPreferences:
       additionalProperties: false
       properties:
@@ -1259,6 +1271,14 @@ components:
         reason:
           maxLength: 2000
           type: string
+      type: object
+    HttpapiSSOLinkStart:
+      additionalProperties: false
+      properties:
+        url:
+          type: string
+      required:
+        - url
       type: object
     HttpapiTokenBody:
       additionalProperties: false
@@ -2453,6 +2473,27 @@ components:
         - token
         - info
       type: object
+    WebapiIdentityInfo:
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+        issuer:
+          type: string
+        label:
+          type: string
+        linked_at:
+          format: date-time
+          type: string
+        provider:
+          type: string
+      required:
+        - id
+        - issuer
+        - provider
+        - label
+        - linked_at
+      type: object
     WebhookCreatedBody:
       additionalProperties: false
       properties:
@@ -2929,6 +2970,178 @@ paths:
         - System
       x-mcp-class: write
       x-mcp-permission: audit:read
+  /auth/identities:
+    get:
+      operationId: list-identities
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HttpapiIdentityList"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      security:
+        - session: []
+      summary: List my linked single sign-on identities
+      tags:
+        - Single sign-on
+      x-mcp-class: read
+  /auth/identities/{id}:
+    delete:
+      description: Needs X-CSRF-Token and a recent sign-in. Ends the user's other sessions that signed in through the identity's issuer. The only way to sign in to an account without a password cannot be removed (409).
+      operationId: unlink-identity
+      parameters:
+        - description: ID from the identity list.
+          in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        "204":
+          description: No Content
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      security:
+        - session: []
+      summary: Unlink a single sign-on identity
+      tags:
+        - Single sign-on
+      x-mcp-class: destructive
+  /auth/sso/{provider}/callback:
+    get:
+      description: "The redirect URI registered at the identity provider: <external_url>/api/v1/auth/sso/<provider>/callback. It checks the state, the browser binding and the ID token, then signs in, reauthenticates or links, as the flow started. Errors land on /sign-in?sso_error=<failed|denied|unavailable|not_allowed|linked_elsewhere>; the reason is in the audit log."
+      operationId: finish-sso
+      parameters:
+        - description: Provider ID from auth.oidc.id (porch by default), as GET /auth/me lists it.
+          in: path
+          name: provider
+          required: true
+          schema:
+            pattern: ^[a-z0-9][a-z0-9_-]{0,31}$
+            type: string
+        - in: query
+          name: state
+          schema:
+            type: string
+        - in: query
+          name: code
+          schema:
+            type: string
+        - in: query
+          name: iss
+          schema:
+            type: string
+        - in: query
+          name: error
+          schema:
+            type: string
+        - in: query
+          name: error_description
+          schema:
+            type: string
+      responses:
+        "303":
+          description: To the next path, or to /sign-in with sso_error.
+          headers:
+            Location:
+              schema:
+                type: string
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      summary: Single sign-on callback
+      tags:
+        - Single sign-on
+      x-mcp-class: write
+  /auth/sso/{provider}/link:
+    post:
+      description: Starts a flow that links the identity the provider vouches for to the signed-in user; the browser then navigates to url. Needs X-CSRF-Token and a recent sign-in (reauth_required, or mfa_required with two-factor on, otherwise). The identity is matched by issuer and subject, never by e-mail address; one linked to another user is refused (sso_error=linked_elsewhere).
+      operationId: link-sso
+      parameters:
+        - description: Provider ID from auth.oidc.id (porch by default), as GET /auth/me lists it.
+          in: path
+          name: provider
+          required: true
+          schema:
+            pattern: ^[a-z0-9][a-z0-9_-]{0,31}$
+            type: string
+        - description: Local path to open after linking.
+          in: query
+          name: next
+          schema:
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HttpapiSSOLinkStart"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      security:
+        - session: []
+      summary: Link a single sign-on identity
+      tags:
+        - Single sign-on
+      x-mcp-class: write
+  /auth/sso/{provider}/start:
+    get:
+      description: "A browser navigation, not a fetch: it redirects to the identity provider, whose answer comes back to the callback. With reauth=1 and a session it reauthenticates the signed-in user instead, which satisfies a reauth_required problem."
+      operationId: start-sso
+      parameters:
+        - description: Provider ID from auth.oidc.id (porch by default), as GET /auth/me lists it.
+          in: path
+          name: provider
+          required: true
+          schema:
+            pattern: ^[a-z0-9][a-z0-9_-]{0,31}$
+            type: string
+        - description: Local path to open after signing in.
+          in: query
+          name: next
+          schema:
+            type: string
+        - description: 1 to reauthenticate the signed-in user.
+          in: query
+          name: reauth
+          schema:
+            type: string
+      responses:
+        "303":
+          description: To the identity provider, or to /sign-in?sso_error=<unavailable|rate_limited> when it cannot be reached.
+          headers:
+            Location:
+              schema:
+                type: string
+        "404":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      summary: Sign in with single sign-on
+      tags:
+        - Single sign-on
+      x-mcp-class: read
   /calendars:
     get:
       description: Requires `calendars:read`.

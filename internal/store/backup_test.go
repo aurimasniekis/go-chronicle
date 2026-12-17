@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -34,6 +35,7 @@ func TestBackupBesideRunningStore(t *testing.T) {
 	stop := make(chan struct{})
 	var wg sync.WaitGroup
 	var writerErr error
+	var inserts atomic.Int64
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
@@ -46,6 +48,7 @@ func TestBackupBesideRunningStore(t *testing.T) {
 					writerErr = err
 					return
 				}
+				inserts.Add(1)
 			}
 		}
 	}()
@@ -54,6 +57,9 @@ func TestBackupBesideRunningStore(t *testing.T) {
 		wg.Wait()
 		if writerErr != nil {
 			t.Errorf("the writer failed while backups ran: %v", writerErr)
+		}
+		if inserts.Load() == 0 {
+			t.Error("no insert happened while the backups ran")
 		}
 	}()
 

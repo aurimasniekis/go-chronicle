@@ -265,7 +265,7 @@ func (c *Client) syncCollection(ctx context.Context, req provider.SyncRequest) (
 			res.Seen = append(res.Seen, o.Path)
 		}
 		if o.Data == nil {
-			if req.Known != nil && o.ETag != "" && req.Known[o.Path] == o.ETag {
+			if req.Known != nil && o.ETag != "" && req.Known[o.Path] == quoteETag(o.ETag) {
 				continue
 			}
 			missing = append(missing, o.Path)
@@ -624,7 +624,7 @@ func (c *Client) splitSeries(ctx context.Context, m provider.Mutation, w *timeWr
 	if master == nil {
 		return provider.Result{}, provider.Errorf(provider.KindNotFound, "the series is not in the object")
 	}
-	cut, allDay, err := calendar.ParseRecurrenceKey(m.RecurrenceID)
+	cut, _, err := calendar.ParseRecurrenceKey(m.RecurrenceID)
 	if err != nil {
 		return provider.Result{}, provider.Errorf(provider.KindInvalid, "%v", err)
 	}
@@ -636,7 +636,6 @@ func (c *Client) splitSeries(ctx context.Context, m provider.Mutation, w *timeWr
 	if err != nil {
 		return provider.Result{}, provider.Errorf(provider.KindInvalid, "%v", err)
 	}
-	_ = allDay
 	ended := ev.Clone()
 	ended.Recurrence = head
 	if err := w.setFields(master, &ev, ended, now); err != nil {

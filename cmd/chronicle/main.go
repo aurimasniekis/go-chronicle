@@ -8,6 +8,8 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
+	"net/netip"
 	"os"
 	"strings"
 
@@ -32,7 +34,7 @@ func main() {
 		cli.Command{Name: "config", Summary: "print an example configuration file, or the environment variables with -env", Run: printConfig},
 		cli.Command{Name: "openapi", Summary: "print the OpenAPI document", Run: openapi},
 		cli.VersionCommand(info()),
-		cli.HealthcheckCommand("http://127.0.0.1:8090/readyz"),
+		cli.HealthcheckCommand(healthURL()),
 	), cli.WithName("chronicle"))
 }
 
@@ -149,4 +151,17 @@ func ignoreHelp(err error) error {
 		return nil
 	}
 	return err
+}
+
+// healthURL is the readiness endpoint of a server on this machine, at the
+// address CHRONICLE_HTTP_LISTEN sets (as in the container image).
+func healthURL() string {
+	host, port, err := net.SplitHostPort(os.Getenv("CHRONICLE_HTTP_LISTEN"))
+	if err != nil {
+		host, port = "", "8090"
+	}
+	if ip, err := netip.ParseAddr(host); host == "" || (err == nil && ip.IsUnspecified()) {
+		host = "127.0.0.1"
+	}
+	return "http://" + net.JoinHostPort(host, port) + "/readyz"
 }

@@ -219,18 +219,21 @@ func (s *Syncer) Calendar(ctx context.Context, calendarID string) error {
 	}
 	known, err := s.es.Known(ctx, cal.ID)
 	if err != nil {
-		return err
+		return s.failed(ctx, cal, acc, st, cfg, err)
 	}
-	res, err := p.Sync(ctx, provider.SyncRequest{CalendarID: cal.ProviderID, Token: token, Known: known})
+	// A full listing goes back as far as history is kept (sync.history_days);
+	// older events are dropped from the store without announcing a deletion.
+	window := Window(cfg, start)
+	res, err := p.Sync(ctx, provider.SyncRequest{CalendarID: cal.ProviderID, Token: token, Known: known, Since: window.From})
 	if provider.KindOf(err) == provider.KindSyncTokenExpired {
 		s.log.Info("sync token expired; listing everything", "calendar", cal.ID)
-		res, err = p.Sync(ctx, provider.SyncRequest{CalendarID: cal.ProviderID, Known: known})
+		res, err = p.Sync(ctx, provider.SyncRequest{CalendarID: cal.ProviderID, Known: known, Since: window.From})
 	}
 	if err != nil {
 		return s.failed(ctx, cal, acc, st, cfg, err)
 	}
 	emit := st.initialDone || cfg.PublishInitialHistory
-	opts := eventstore.Options{Emit: emit, Window: Window(cfg, start)}
+	opts := eventstore.Options{Emit: emit, Window: window}
 	changed := 0
 	err = s.st.Tx(ctx, "sync.apply", func(tx *sqlitedb.Tx) error {
 		for _, obj := range res.Changed {
@@ -248,7 +251,7 @@ func (s *Syncer) Calendar(ctx context.Context, calendarID string) error {
 			changed += len(ch)
 		}
 		if res.Full {
-			ch, err := s.es.Prune(ctx, tx, cal, res.Seen, time.Time{}, opts)
+			ch, err := s.es.Prune(ctx, tx, cal, res.Seen, window.From, opts)
 			if err != nil {
 				return err
 			}

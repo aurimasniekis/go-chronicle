@@ -444,7 +444,7 @@ func (s *Service) conflicts(ctx context.Context, pl *plan) ([]Conflict, error) {
 	}
 	out := make([]Conflict, 0, len(occ))
 	for _, o := range occ {
-		private := o.Event.Visibility == calendar.VisibilityPrivate || o.Event.Visibility == calendar.VisibilityConfidential
+		private := o.Event.Private()
 		out = append(out, Conflict{Ref: o.Ref, CalendarID: o.CalendarID, Title: o.Event.Title, Private: private, StartAt: o.StartAt, EndAt: o.EndAt})
 	}
 	return out, nil

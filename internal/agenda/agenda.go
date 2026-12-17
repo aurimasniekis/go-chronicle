@@ -303,7 +303,7 @@ type SlotQuery struct {
 
 // FreeSlots finds slots of the duration where no calendar is busy.
 func (a *Agenda) FreeSlots(ctx context.Context, q SlotQuery) ([]Interval, error) {
-	if q.Duration <= 0 || q.Duration > 24*time.Hour {
+	if q.Duration < time.Minute || q.Duration > 24*time.Hour {
 		return nil, apperr.New(apperr.CodeInvalid, "the duration must be between 1 minute and 24 hours")
 	}
 	if q.Step <= 0 {

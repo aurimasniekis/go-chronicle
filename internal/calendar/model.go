@@ -175,3 +175,9 @@ func (e *Event) Duration(loc *time.Location) time.Duration {
 	}
 	return en.Sub(s)
 }
+
+// Private reports whether the event's details are for its calendar's owner
+// only (private or confidential); others see it as busy time.
+func (e *Event) Private() bool {
+	return e != nil && (e.Visibility == VisibilityPrivate || e.Visibility == VisibilityConfidential)
+}

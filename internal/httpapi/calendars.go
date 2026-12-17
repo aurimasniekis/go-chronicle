@@ -282,7 +282,7 @@ func userCalendars(ctx context.Context, cat *catalog.Catalog, want []string) ([]
 
 // maskPrivate shows a private event as busy time.
 func maskPrivate(e calendar.Event) calendar.Event {
-	if e.Visibility != calendar.VisibilityPrivate && e.Visibility != calendar.VisibilityConfidential {
+	if !e.Private() {
 		return e
 	}
 	return calendar.Event{UID: e.UID, RecurrenceID: e.RecurrenceID, Status: e.Status, Title: "Busy", Start: e.Start, End: e.End,

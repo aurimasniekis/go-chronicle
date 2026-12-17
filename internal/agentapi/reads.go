@@ -203,7 +203,7 @@ func (a *api) reads() {
 			RangeInput
 		}) (*eventList, error) {
 			now := time.Now()
-			from, to, err := span(in.From, in.To, now.AddDate(0, 0, -30), now.AddDate(0, 0, 180), 400*24*time.Hour)
+			from, to, err := span(in.From, in.To, now.AddDate(0, 0, -30), now.AddDate(0, 0, 180), agenda.MaxRange)
 			if err != nil {
 				return nil, err
 			}
@@ -237,7 +237,7 @@ func (a *api) reads() {
 				return nil, err
 			}
 			now := time.Now()
-			from, to, err := span(in.From, in.To, now, now.AddDate(0, 3, 0), 400*24*time.Hour)
+			from, to, err := span(in.From, in.To, now, now.AddDate(0, 3, 0), agenda.MaxRange)
 			if err != nil {
 				return nil, err
 			}

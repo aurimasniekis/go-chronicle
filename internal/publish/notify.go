@@ -108,7 +108,9 @@ func (n *Notifier) plan(ctx context.Context) error {
 					return err
 				}
 				_, err = tx.ExecContext(ctx, `INSERT INTO notifications (id, calendar_id, event_id, recurrence_id, kind, occurrence_start, fire_at, status,
-					created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?) ON CONFLICT DO NOTHING`, id, cal.ID, o.event, o.rid, kind, o.start, fire, tx.NowMillis())
+					created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?)
+					ON CONFLICT (event_id, recurrence_id, kind, occurrence_start) DO UPDATE SET fire_at = excluded.fire_at
+					WHERE notifications.status = 'pending' AND notifications.fire_at != excluded.fire_at`, id, cal.ID, o.event, o.rid, kind, o.start, fire, tx.NowMillis())
 				return err
 			}
 			for _, o := range list {

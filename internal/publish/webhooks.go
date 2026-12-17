@@ -508,6 +508,13 @@ func (w *Webhooks) deliver(ctx context.Context, id string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	if !enabled {
+		// Turned off after the delivery was queued: nothing is sent, and the
+		// delivery stops instead of being retried.
+		_, err := w.st.Write().ExecContext(ctx, `UPDATE webhook_deliveries SET status = 'dead', last_error = 'the webhook is disabled'
+			WHERE id = ? AND status IN ('pending', 'failed')`, id)
+		return false, err
+	}
 	secret, err := w.st.Keys.Open(store.KeySecret, secretContext(hookID), sealed)
 	if err != nil {
 		return false, err

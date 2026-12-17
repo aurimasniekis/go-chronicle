@@ -340,7 +340,7 @@ func bounds(ev *calendar.Event, loc *time.Location) (start, end int64) {
 		e = s
 	}
 	if ev.IsRecurring() {
-		e = seriesEnd(ev, s)
+		e = seriesEnd(ev, s, loc)
 	}
 	return s.UnixMilli(), e.UnixMilli()
 }
@@ -348,7 +348,9 @@ func bounds(ev *calendar.Event, loc *time.Location) (start, end int64) {
 // farFuture marks series without an end.
 var farFuture = time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC) //nolint:gochecknoglobals // constant
 
-func seriesEnd(ev *calendar.Event, start time.Time) time.Time {
+// seriesEnd expands in the calendar's zone, where floating and all-day
+// occurrences fall.
+func seriesEnd(ev *calendar.Event, start time.Time, loc *time.Location) time.Time {
 	for _, l := range ev.Recurrence {
 		name, value, _ := strings.Cut(l, ":")
 		if !strings.EqualFold(strings.SplitN(name, ";", 2)[0], "RRULE") {
@@ -359,7 +361,7 @@ func seriesEnd(ev *calendar.Event, start time.Time) time.Time {
 			return farFuture
 		}
 	}
-	occ, err := calendar.Expand(ev, nil, start, farFuture, time.UTC)
+	occ, err := calendar.Expand(ev, nil, start, farFuture, loc)
 	if err != nil || len(occ) == 0 {
 		return farFuture
 	}

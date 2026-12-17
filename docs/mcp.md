@@ -196,7 +196,10 @@ A change returns `ChangeResult`:
 | `pending_approval` | `pending` | Waits for a person. Nothing changed yet. Follow with `get_proposal`. |
 | `applying` | `applying` or `approved` | Sent, but the provider's answer was lost (timeout, crash). The reconciler finds out what happened; check `get_proposal` later. |
 | `stale` | `stale` | The event changed after it was read; read it again and make a new request. |
-| `failed` | any other | The provider refused or the change could not be applied; `message` has the error. |
+| `rejected` | `rejected` | A person rejected it (a replayed idempotency key returns the earlier proposal); `message` has their reason. |
+| `expired` | `expired` | Nobody decided before the approval deadline. |
+| `withdrawn` | `withdrawn` | The client, or the client's removal, withdrew it. |
+| `failed` | `failed` | The provider refused or the change could not be applied; `message` has the error. |
 
 The proposal life cycle:
 

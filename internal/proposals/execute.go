@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/aurimasniekis/go-x/apperr"
@@ -37,11 +38,16 @@ func (s *Service) Execute(ctx context.Context, id string) (Proposal, error) {
 	if err != nil {
 		return p, err
 	}
-	unlock := s.events.Lock(cal.ID)
-	defer unlock()
-	if p.Operation == OpMove {
-		unlockTarget := s.events.Lock(p.TargetID)
-		defer unlockTarget()
+	// A move holds both calendars, always locked in the same order so two
+	// opposite moves cannot wait on each other.
+	locks := []string{cal.ID}
+	if p.Operation == OpMove && p.TargetID != cal.ID {
+		locks = append(locks, p.TargetID)
+		slices.Sort(locks)
+	}
+	for _, id := range locks {
+		unlock := s.events.Lock(id)
+		defer unlock()
 	}
 	// Re-read under the lock: the syncer may have changed the event.
 	if p, err = s.Get(ctx, id); err != nil || p.Status != Approved {

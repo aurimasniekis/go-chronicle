@@ -80,8 +80,8 @@ func Add[I, O any](ops *Operations, op huma.Operation, rule Rule, h func(context
 		ops.rules = map[string]Rule{}
 	}
 	ops.rules[op.OperationID] = rule
-	// Every operation is also a tool of the admin MCP server (/mcp), which
-	// calls it as the caller, so the rule above holds there too.
+	// The MCP extensions describe the operation for tooling that maps the
+	// API to MCP tools; the rule above holds for any caller.
 	if op.Extensions == nil {
 		op.Extensions = map[string]any{}
 	}

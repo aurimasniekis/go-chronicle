@@ -6,7 +6,6 @@ import (
 	"io/fs"
 	"mime"
 	"net/http"
-	"strings"
 
 	"github.com/aurimasniekis/go-x/spa"
 )
@@ -20,9 +19,8 @@ func init() {
 //go:embed all:dist
 var dist embed.FS
 
-// csp is go-x's nonce policy, with WebAssembly allowed to compile: the
-// terminal view draws with ghostty-web. It allows no eval of JavaScript.
-var csp = strings.Replace(spa.NonceCSP, "script-src 'self'", "script-src 'self' 'wasm-unsafe-eval'", 1)
+// csp is go-x's nonce policy: no eval of JavaScript, no WebAssembly.
+var csp = spa.NonceCSP
 
 // Handler serves the interface and answers unknown paths below the prefixes
 // with 404 instead of the page.

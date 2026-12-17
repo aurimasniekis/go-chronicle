@@ -72,7 +72,7 @@ func maskProposal(ctx context.Context, p proposals.Proposal) proposals.Proposal 
 		return p
 	}
 	private := func(e *calendar.Event) bool {
-		return e != nil && (e.Visibility == calendar.VisibilityPrivate || e.Visibility == calendar.VisibilityConfidential)
+		return e.Private()
 	}
 	if !private(p.Original) && !private(p.Proposed) {
 		for i, c := range p.Conflicts {

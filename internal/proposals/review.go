@@ -24,8 +24,8 @@ type Reviewer struct {
 
 func (r Reviewer) actor() Actor { return Actor{Kind: "user", ID: r.UserID, Name: r.Name} }
 
-// pendingFor reads a pending proposal and checks the reviewer may decide
-// it: never one they asked for themselves through a client.
+// pendingFor reads a proposal that can still be decided, at the version the
+// reviewer saw when one is given.
 func (s *Service) pendingFor(ctx context.Context, ref string, version int64) (Proposal, error) {
 	p, err := s.Get(ctx, ref)
 	if err != nil {

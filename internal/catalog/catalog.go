@@ -465,7 +465,7 @@ func (c *Catalog) DeleteAccount(ctx context.Context, id string) error {
 			WHERE status IN ('pending', 'approved') AND calendar_id IN (SELECT id FROM calendars WHERE account_id = ?)`, tx.NowMillis(), cur.ID); err != nil {
 			return err
 		}
-		// Proposals keep their history but lose the calendar reference.
+		// The proposals of the calendars go with them, history included.
 		if _, err := tx.ExecContext(ctx, `DELETE FROM proposals WHERE calendar_id IN (SELECT id FROM calendars WHERE account_id = ?)
 			OR target_calendar_id IN (SELECT id FROM calendars WHERE account_id = ?)`, cur.ID, cur.ID); err != nil {
 			return err

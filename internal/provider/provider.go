@@ -254,10 +254,10 @@ func FromStatus(status int, msg string, header http.Header) *Error {
 		e.Kind = KindConflict
 	case status == http.StatusTooManyRequests:
 		e.Kind = KindRateLimited
-	case status == http.StatusRequestTimeout || status >= 500:
-		e.Kind = KindTransient
 	case status == http.StatusNotImplemented || status == http.StatusMethodNotAllowed:
 		e.Kind = KindUnsupported
+	case status == http.StatusRequestTimeout || status >= 500:
+		e.Kind = KindTransient
 	case status == http.StatusBadRequest || status == http.StatusUnprocessableEntity || status == http.StatusRequestEntityTooLarge:
 		e.Kind = KindInvalid
 	default:

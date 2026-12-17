@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/aurimasniekis/go-x/httpmw"
 	"net/http"
 	"net/netip"
 	"slices"
@@ -70,9 +71,12 @@ func Guard(svc *clients.Service, limit bool, next http.Handler) http.Handler {
 			_ = apperr.WriteProblem(w, r, apperr.New(apperr.CodeUnauthenticated, "send an MCP client token as a bearer token"))
 			return
 		}
-		var ip netip.Addr
-		if ap, err := netip.ParseAddrPort(r.RemoteAddr); err == nil {
-			ip = ap.Addr()
+		// The client's address as resolved through trusted proxies.
+		ip := httpmw.ClientIPFrom(r.Context())
+		if !ip.IsValid() {
+			if ap, err := netip.ParseAddrPort(r.RemoteAddr); err == nil {
+				ip = ap.Addr()
+			}
 		}
 		c, err := svc.Authenticate(r.Context(), strings.TrimSpace(raw), ip)
 		if err != nil {
@@ -250,7 +254,7 @@ func eventView(o agenda.Occurrence, a clients.Access, clientID string) EventView
 		StartAt: o.StartAt, EndAt: o.EndAt, AllDay: o.AllDay, Status: o.Status, Busy: o.Busy, Recurring: o.Recurring, Modified: o.Modified,
 		CreatedByYou: clientID != "" && o.Origin.ClientID == clientID}
 	ev := o.Event
-	if ev.Visibility == calendar.VisibilityPrivate || ev.Visibility == calendar.VisibilityConfidential {
+	if ev.Private() {
 		v.Private = true
 		v.Content = &EventContent{Title: "Busy"}
 		return v

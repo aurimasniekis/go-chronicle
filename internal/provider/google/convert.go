@@ -1,12 +1,14 @@
 package google
 
 import (
+	"cmp"
 	"strings"
 	"time"
 
 	gcal "google.golang.org/api/calendar/v3"
 
 	"github.com/aurimasniekis/go-chronicle/internal/calendar"
+	"github.com/aurimasniekis/go-chronicle/internal/provider"
 )
 
 // normalize converts a Google event to the calendar model.
@@ -213,11 +215,26 @@ func remindersTo(r *calendar.Reminders) *gcal.EventReminders {
 
 // patchOf returns the partial event that turns before into after: only
 // changed fields are sent, so what Chronicle does not model (attachments,
-// extended properties, guest permissions) stays as it is.
-func patchOf(before, after *calendar.Event, def *time.Location) *gcal.Event {
+// extended properties, guest permissions) stays as it is. A change Google
+// cannot take through a patch is refused rather than dropped. requestID names
+// a Meet conference to create.
+func patchOf(before, after *calendar.Event, def *time.Location, requestID string) (*gcal.Event, error) {
 	p := &gcal.Event{}
 	for _, c := range calendar.Diff(before, after) {
 		switch c.Field {
+		case calendar.FieldOrganizer:
+			return nil, provider.Errorf(provider.KindUnsupported, "Google changes an event's organizer only by moving the event to another calendar")
+		case calendar.FieldConference:
+			switch {
+			case after.Conference == nil || *after.Conference == (calendar.Conference{}):
+				p.NullFields = append(p.NullFields, "ConferenceData")
+			case after.Conference.URL == "" && strings.Contains(strings.ToLower(after.Conference.Provider), "meet"):
+				p.ConferenceData = &gcal.ConferenceData{CreateRequest: &gcal.CreateConferenceRequest{
+					RequestId: requestID, ConferenceSolutionKey: &gcal.ConferenceSolutionKey{Type: "hangoutsMeet"},
+				}}
+			default:
+				return nil, provider.Errorf(provider.KindUnsupported, "on Google a conference can only be removed or a new Google Meet added; put other meeting links in the location or description")
+			}
 		case calendar.FieldTitle:
 			p.Summary = after.Title
 			p.ForceSendFields = append(p.ForceSendFields, "Summary")
@@ -248,7 +265,8 @@ func patchOf(before, after *calendar.Event, def *time.Location) *gcal.Event {
 				p.Reminders = remindersTo(after.Reminders)
 			}
 		case calendar.FieldVisibility:
-			p.Visibility = after.Visibility
+			// An empty value means the calendar's default, which Google names.
+			p.Visibility = cmp.Or(after.Visibility, "default")
 		case calendar.FieldTransparency:
 			p.Transparency = after.Transparency
 			if p.Transparency == "" {
@@ -256,7 +274,7 @@ func patchOf(before, after *calendar.Event, def *time.Location) *gcal.Event {
 			}
 		}
 	}
-	return p
+	return p, nil
 }
 
 // instanceID is the ID Google gives the occurrence of series id starting at

@@ -272,9 +272,13 @@ func (c *Client) patch(ctx context.Context, m provider.Mutation, id, etag string
 	if etag != "" {
 		call.Header().Set("If-Match", etag)
 	}
+	if p.ConferenceData != nil || slices.Contains(p.NullFields, "ConferenceData") {
+		call = call.ConferenceDataVersion(1)
+	}
 	ev, err := call.Do()
 	if err != nil {
-		return nil, classify(err, false)
+		// A write whose answer was lost may have happened: the reconciler checks.
+		return nil, classify(err, true)
 	}
 	return ev, nil
 }
@@ -290,7 +294,11 @@ func (c *Client) update(ctx context.Context, m provider.Mutation) (provider.Resu
 	}
 	switch m.Scope {
 	case "", calendar.ScopeEntireSeries:
-		ev, err := c.patch(ctx, m, m.Target.Ref, m.Target.ETag, patchOf(m.Before, m.After, m.Zone))
+		p, err := patchOf(m.Before, m.After, m.Zone, m.NewID)
+		if err != nil {
+			return provider.Result{}, err
+		}
+		ev, err := c.patch(ctx, m, m.Target.Ref, m.Target.ETag, p)
 		if err != nil {
 			return provider.Result{}, err
 		}
@@ -300,7 +308,11 @@ func (c *Client) update(ctx context.Context, m provider.Mutation) (provider.Resu
 		if len(m.Target.Events) > 0 && m.Target.Events[0].RecurrenceID == m.RecurrenceID {
 			id, etag = m.Target.Ref, m.Target.ETag
 		}
-		ev, err := c.patch(ctx, m, id, etag, patchOf(m.Before, m.After, m.Zone))
+		p, err := patchOf(m.Before, m.After, m.Zone, m.NewID)
+		if err != nil {
+			return provider.Result{}, err
+		}
+		ev, err := c.patch(ctx, m, id, etag, p)
 		if err != nil {
 			return provider.Result{}, err
 		}
@@ -316,7 +328,7 @@ func (c *Client) update(ctx context.Context, m provider.Mutation) (provider.Resu
 // atomic: if the second fails, the series has ended early and the error says
 // so.
 func (c *Client) splitSeries(ctx context.Context, m provider.Mutation, seriesID string) (provider.Result, error) {
-	cut, allDay, err := calendar.ParseRecurrenceKey(m.RecurrenceID)
+	cut, _, err := calendar.ParseRecurrenceKey(m.RecurrenceID)
 	if err != nil {
 		return provider.Result{}, provider.Errorf(provider.KindInvalid, "recurrence ID %q", m.RecurrenceID)
 	}
@@ -325,7 +337,6 @@ func (c *Client) splitSeries(ctx context.Context, m provider.Mutation, seriesID 
 		return provider.Result{}, err
 	}
 	cur := master.Events[0]
-	_ = allDay
 	ended, tail, err := calendar.SplitRecurrence(&cur, cut, m.Zone)
 	if err != nil {
 		return provider.Result{}, provider.Errorf(provider.KindInvalid, "%v", err)
@@ -371,7 +382,7 @@ func (c *Client) delete(ctx context.Context, m provider.Mutation) (provider.Resu
 			if provider.KindOf(classify(err, false)) == provider.KindNotFound {
 				return provider.Result{Deleted: []string{seriesID}}, nil
 			}
-			return provider.Result{}, classify(err, false)
+			return provider.Result{}, classify(err, true)
 		}
 		return provider.Result{Deleted: []string{seriesID}}, nil
 	case calendar.ScopeThisOccurrence:

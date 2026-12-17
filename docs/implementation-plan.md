@@ -153,22 +153,14 @@ tagged release yet). Known defects are listed at the end.
 
 ## Known defects
 
-Found while documenting; see the code references.
+Open defects, with code references. Those found while documenting are fixed
+except the ones below.
 
 | Area | Defect | Where |
 | --- | --- | --- |
-| Providers | HTTP 501 is classified transient (checked after `>= 500`) instead of unsupported. | `internal/provider/provider.go:257-259` |
-| CalDAV | Known ETags are compared to the unquoted listing ETag while stored ETags are quoted, so unchanged objects are fetched again during ETag-fallback syncs. | `internal/provider/caldav/caldav.go:268` |
-| Catalog | The provider's time zone and an administrator's override share one column; rediscovery (every 12 h) or a refresh can overwrite the override. | `internal/catalog/catalog.go:646`, `:765` |
-| Sync | An error reading known ETags returns without recording the failure; the calendar stays `syncing` until the next round. | `internal/syncer/syncer.go:220` |
-| Sync | `Prune` is always called with a zero `since`, so bounded listings are never used. | `internal/syncer/syncer.go:251` |
-| Event store | Series end is computed in UTC rather than the calendar's zone. | `internal/eventstore/eventstore.go:362` |
-| Google | Setting visibility back to `default` is not sent; conference and organizer changes are not sent on updates. | `internal/provider/google/convert.go:250-251` |
-| Google | Transport errors on patch and delete are never marked uncertain. | `internal/provider/google/google.go:293,303,379` |
-| Proposals | A move locks source then target calendar; two opposite moves at once can deadlock. | `internal/proposals/execute.go:40-43` |
-| Agent API | `search_events` and `list_occurrences` accept 400-day ranges, but the agenda allows at most 366 days. | `internal/agentapi/reads.go:206,240`; `internal/agenda/agenda.go:81` |
-| Agent API | Rejected, expired and withdrawn proposals are reported as `failed`, often with an empty message. | `internal/agentapi/writes.go:78-79` |
-| Agent API | The token's last-use IP is the socket address, not the proxy-resolved client IP. | `internal/agentapi/agentapi.go:74` |
-| Webhooks | Pending deliveries of a webhook that was disabled afterwards are still sent and retried. | `internal/publish/webhooks.go:504-507` |
-| Publishing | At `full` privacy, field-by-field changes of `confidential` events are published (only `private` is checked); summaries have the same gap. | `internal/publish/publish.go:352,366,390` |
-| Notifications | `ended` notifications are keyed by the occurrence start; if only the end changes, the old time is kept. | `internal/publish/notify.go:126` |
+| Catalog | The provider's time zone and an administrator's override share one column; rediscovery (every 12 h) or a refresh can overwrite the override. | `internal/catalog/catalog.go` (`Discovered`) |
+| Retention | `retention.audit_days` and `retention.deleted_days` are stored but not applied; `sync.history_days` applies only to full listings, which drop older events. | `internal/settings/settings.go`, `internal/syncer/syncer.go` |
+| MCP clients | `rate_per_minute: 0` means the default (120), so no client can be unlimited; buckets are in memory and reset on restart. | `internal/clients/clients.go` |
+| Accounts | Removing a Google account revokes its authorization before deleting it; if the delete then fails, the account stays with a revoked token (it shows *needs sign-in*, and removing it again works). | `internal/httpapi/calendars.go` (`delete-account`) |
+| Code | `connector.Mover` and `google.Client.Move` are unused (moves are copy and delete); the `idempotency_keys` table, `oauth_states.account_id` and `accounts.sync_interval_s` are unused. | `internal/connector`, `migrations/` |
+| Schema | The comment on `calendars` in `migrations/0002_calendars.sql` says new calendars are not synchronized; they are. Applied migrations are checksummed, so it stays. | `migrations/0002_calendars.sql` |

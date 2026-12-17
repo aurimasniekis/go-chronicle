@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url'
  * One real `chronicle serve` per spec file and project, each with its own port
  * and a fresh data directory, so specs never see each other's data.
  *
- *   CHRONICLE_BIN   the binary (default ../bin/foreman, from `make web build`)
+ *   CHRONICLE_BIN   the binary (default ../bin/chronicle, from `make web build`)
  *   E2E_DATA_DIR  where the data directories go (default web/.e2e)
  */
 

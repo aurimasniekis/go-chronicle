@@ -303,3 +303,49 @@ func TestReadOnlyAccountRefusesWrites(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 }
+
+func TestUpdateSendsWhatOtherwiseGetsLost(t *testing.T) {
+	f, c := newFake(t)
+	start := time.Date(2026, 3, 12, 10, 0, 0, 0, time.UTC)
+	f.put("ev", map[string]any{"summary": "Call", "visibility": "private", "start": timed(start), "end": timed(start.Add(time.Hour)),
+		"conferenceData": map[string]any{"conferenceId": "abc", "conferenceSolution": map[string]any{"name": "Google Meet"},
+			"entryPoints": []any{map[string]any{"entryPointType": "video", "uri": "https://meet.google.com/abc"}}}})
+	update := func(change func(*calendar.Event)) error {
+		obj, err := c.Get(t.Context(), "primary", "ev")
+		if err != nil {
+			t.Fatal(err)
+		}
+		before := obj.Events[0]
+		after := before.Clone()
+		change(after)
+		_, err = c.Apply(t.Context(), provider.Mutation{Op: "update", CalendarID: "primary", Target: obj, Before: &before, After: after, Zone: time.UTC, NewID: "chrtest"})
+		return err
+	}
+
+	// Back to the calendar's default visibility is sent by name.
+	if err := update(func(e *calendar.Event) { e.Visibility = "" }); err != nil {
+		t.Fatal(err)
+	}
+	if p := f.patches[len(f.patches)-1]; p["visibility"] != "default" {
+		t.Fatalf("visibility reset sent %v", p)
+	}
+	// A third-party link cannot be attached through Google's API: refused, not dropped.
+	n := len(f.patches)
+	err := update(func(e *calendar.Event) {
+		e.Conference = &calendar.Conference{Provider: "Zoom", URL: "https://zoom.us/j/1"}
+	})
+	if provider.KindOf(err) != provider.KindUnsupported || len(f.patches) != n {
+		t.Fatalf("a Zoom link gave %v after %d patches, want unsupported and nothing sent", err, len(f.patches)-n)
+	}
+	err = update(func(e *calendar.Event) { e.Organizer = &calendar.Person{Email: "someone@example.com"} })
+	if provider.KindOf(err) != provider.KindUnsupported {
+		t.Fatalf("an organizer change gave %v, want unsupported", err)
+	}
+	// Removing the conference clears it.
+	if err := update(func(e *calendar.Event) { e.Conference = nil }); err != nil {
+		t.Fatal(err)
+	}
+	if p := f.patches[len(f.patches)-1]; p["conferenceData"] != nil || len(p) != 1 {
+		t.Fatalf("conference removal sent %v, want conferenceData: null", p)
+	}
+}

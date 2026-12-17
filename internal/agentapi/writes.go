@@ -1,6 +1,7 @@
 package agentapi
 
 import (
+	"cmp"
 	"context"
 	"net/http"
 	"strings"
@@ -44,7 +45,7 @@ type EventInput struct {
 type ChangeResult struct {
 	Body struct {
 		// Outcome says what happened.
-		Outcome  string       `json:"outcome" enum:"applied,pending_approval,applying,stale,failed" doc:"applying: the provider's answer was lost; check get_proposal later"`
+		Outcome  string       `json:"outcome" enum:"applied,pending_approval,applying,stale,rejected,expired,withdrawn,failed" doc:"applying: the provider's answer was lost; check get_proposal later"`
 		Message  string       `json:"message"`
 		Proposal ProposalView `json:"proposal"`
 		Event    *EventView   `json:"event,omitempty" doc:"The event as it is now, once applied"`
@@ -75,8 +76,14 @@ func (a *api) result(ctx context.Context, c clients.Client, p proposals.Proposal
 		out.Body.Outcome, out.Body.Message = "applying", "The change was sent, but its outcome is not confirmed yet; check get_proposal shortly."
 	case proposals.Stale:
 		out.Body.Outcome, out.Body.Message = "stale", "The event changed meanwhile; read it again and make a new request. "+p.LastError
+	case proposals.Rejected:
+		out.Body.Outcome, out.Body.Message = "rejected", strings.TrimSpace("A person rejected the change; nothing changed. "+p.DecisionReason)
+	case proposals.Expired:
+		out.Body.Outcome, out.Body.Message = "expired", "Nobody decided in time, so the change expired; nothing changed."
+	case proposals.Withdrawn:
+		out.Body.Outcome, out.Body.Message = "withdrawn", "The proposal was withdrawn; nothing changed."
 	default:
-		out.Body.Outcome, out.Body.Message = "failed", p.LastError
+		out.Body.Outcome, out.Body.Message = "failed", cmp.Or(p.LastError, "The change could not be applied; see get_proposal.")
 	}
 	return out
 }

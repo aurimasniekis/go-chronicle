@@ -320,7 +320,7 @@ func Shape(id string, ev *calendar.Event, privacy string) *EventData {
 		return nil
 	}
 	d := &EventData{ID: id, Status: ev.Status, Start: ev.Start, End: ev.End, AllDay: ev.AllDay(), Recurring: ev.IsRecurring(), Busy: ev.Busy()}
-	private := ev.Visibility == calendar.VisibilityPrivate || ev.Visibility == calendar.VisibilityConfidential
+	private := ev.Private()
 	if privacy == catalog.PrivacyBusy || private {
 		return d
 	}
@@ -349,7 +349,7 @@ func (p *Publisher) EventChanged(ctx context.Context, tx *sqlitedb.Tx, ch events
 		ev = ch.Before
 	}
 	summary := fmt.Sprintf("%s %s", ch.Kind, ev.Start.String())
-	if cal.Publishing.Privacy != catalog.PrivacyBusy && ev.Visibility != calendar.VisibilityPrivate {
+	if cal.Publishing.Privacy != catalog.PrivacyBusy && !ev.Private() {
 		summary = fmt.Sprintf("%s: %s (%s)", ch.Kind, ev.Title, ev.Start.String())
 	}
 	var origin *eventstore.Origin
@@ -363,7 +363,7 @@ func (p *Publisher) EventChanged(ctx context.Context, tx *sqlitedb.Tx, ch events
 			d := EventChangeData{Calendar: calRef(&cal), Event: Shape(ch.EventID, ev, level), Origin: origin}
 			if ch.After != nil && ch.Before != nil {
 				d.Changed = calendar.FieldNames(ch.Fields)
-				if level == catalog.PrivacyFull && ev.Visibility != calendar.VisibilityPrivate {
+				if level == catalog.PrivacyFull && !ev.Private() {
 					d.Changes = ch.Fields
 				} else {
 					d.Previous = Shape(ch.EventID, ch.Before, catalog.PrivacyBusy)
@@ -387,7 +387,7 @@ type OccurrenceData struct {
 func (p *Publisher) Occurrence(ctx context.Context, tx *sqlitedb.Tx, action string, cal catalog.Calendar, eventID string, ev *calendar.Event,
 	start, end time.Time, offset int) error {
 	summary := action + " " + start.UTC().Format(time.RFC3339)
-	if cal.Publishing.Privacy != catalog.PrivacyBusy && ev.Visibility != calendar.VisibilityPrivate {
+	if cal.Publishing.Privacy != catalog.PrivacyBusy && !ev.Private() {
 		summary = action + ": " + ev.Title
 	}
 	return p.Emit(ctx, tx, Event{

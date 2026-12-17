@@ -11,8 +11,8 @@ require (
 	github.com/aurimasniekis/go-x/auth/password v0.1.1
 	github.com/aurimasniekis/go-x/auth/rbac v0.1.0
 	github.com/aurimasniekis/go-x/auth/session v0.4.0
-	github.com/aurimasniekis/go-x/auth/sqlstore v0.2.0
-	github.com/aurimasniekis/go-x/auth/token v0.4.0
+	github.com/aurimasniekis/go-x/auth/sqlstore v0.3.0
+	github.com/aurimasniekis/go-x/auth/token v0.5.0
 	github.com/aurimasniekis/go-x/auth/webapi v0.2.2
 	github.com/aurimasniekis/go-x/buildinfo v0.1.0
 	github.com/aurimasniekis/go-x/changefeed v0.2.0
@@ -21,7 +21,7 @@ require (
 	github.com/aurimasniekis/go-x/health v0.2.0
 	github.com/aurimasniekis/go-x/httpmw v0.2.0
 	github.com/aurimasniekis/go-x/httpserver v0.2.0
-	github.com/aurimasniekis/go-x/humakit v0.1.0
+	github.com/aurimasniekis/go-x/humakit v0.2.0
 	github.com/aurimasniekis/go-x/jobs v0.2.0
 	github.com/aurimasniekis/go-x/keyring v0.2.0
 	github.com/aurimasniekis/go-x/logger v0.2.0

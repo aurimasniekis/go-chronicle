@@ -24,10 +24,10 @@ github.com/aurimasniekis/go-x/auth/rbac v0.1.0 h1:qtwDJhhRMddY7hYlTdngyIHOhMQ3C2
 github.com/aurimasniekis/go-x/auth/rbac v0.1.0/go.mod h1:fFrql1PYLsEt+1VBtZ/lUb0oPYylqT3IBYZlXtO0E6I=
 github.com/aurimasniekis/go-x/auth/session v0.4.0 h1:IpAcx6X2DaCsK0/a2cfMGLC0rWNft7+mg0cRvlGIXrM=
 github.com/aurimasniekis/go-x/auth/session v0.4.0/go.mod h1:A6suvC3ECU4CnHOPT9R+S+fzScrY8smCuFk8LkBgbLo=
-github.com/aurimasniekis/go-x/auth/sqlstore v0.2.0 h1:bZVbFEzU3epH1fZD26m10YujUMEJSuUrT8PBC5zPS6Q=
-github.com/aurimasniekis/go-x/auth/sqlstore v0.2.0/go.mod h1:cdv315FrLTkd+i/ry38RegUk4bjL10J61tJC2U6BCI8=
-github.com/aurimasniekis/go-x/auth/token v0.4.0 h1:+na3Waj1AlCYzfUVTfDoN/C2MS6idxzzTlsryHLvYHg=
-github.com/aurimasniekis/go-x/auth/token v0.4.0/go.mod h1:4UCKoezkUOmjd7E2BAn7p88db5+br/xCD1zxpRhuxNM=
+github.com/aurimasniekis/go-x/auth/sqlstore v0.3.0 h1:3S7NxjNA+hnnlVr+wco2i2IIksGqTVwz9KdCaf90aT4=
+github.com/aurimasniekis/go-x/auth/sqlstore v0.3.0/go.mod h1:3uIC85Vf2L7naEeWkb+ONqJyphJGgWZB5pSnPR5wTFo=
+github.com/aurimasniekis/go-x/auth/token v0.5.0 h1:gdgF48gPhalifQ1mdlCTn1wUzGk5AZndkgedkNwSlD4=
+github.com/aurimasniekis/go-x/auth/token v0.5.0/go.mod h1:4UCKoezkUOmjd7E2BAn7p88db5+br/xCD1zxpRhuxNM=
 github.com/aurimasniekis/go-x/auth/webapi v0.2.2 h1:gfxma4jIfo2jVEIs4O0zq7ADCInPESUGNLNiziUQrpI=
 github.com/aurimasniekis/go-x/auth/webapi v0.2.2/go.mod h1:XLtnmgwcYGnIbG3izR54EWsmQnZ59b6m5b71uJYF3+o=
 github.com/aurimasniekis/go-x/backoff v0.2.0 h1:yXrxMitNe1Lm8tPmDYpLQiqJZIkCzcKJcxRGCDSGQNY=
@@ -48,8 +48,8 @@ github.com/aurimasniekis/go-x/httpmw v0.2.0 h1:8We7vFIqav7ZwKX3S4S6r/9HiCacemlS3
 github.com/aurimasniekis/go-x/httpmw v0.2.0/go.mod h1:7KN49tuWjgbjpXiTlJWnEQhuQ+cjnZ0yevtVRTcVmLs=
 github.com/aurimasniekis/go-x/httpserver v0.2.0 h1:jh5eROtdehusO4YPAgpZY1ZFktIIDnLmTPmn6F/Nv5Q=
 github.com/aurimasniekis/go-x/httpserver v0.2.0/go.mod h1:J4P7Ogml0ZEkNriFq4na2pRZGzP6Zl+EP1aSfIOPrgM=
-github.com/aurimasniekis/go-x/humakit v0.1.0 h1:bepTxCFaqZcKjXyJEy5ZE+Bvd4jpIUxZjGTUa/d9M4c=
-github.com/aurimasniekis/go-x/humakit v0.1.0/go.mod h1:bWSyGQD3t4NfRSwoVZ84qUV08IdmLTTXgD2Cxey4XVM=
+github.com/aurimasniekis/go-x/humakit v0.2.0 h1:nAnINXsOIhPvheVOE5gSPqIjpvkc5UWRJwHBVITn7eU=
+github.com/aurimasniekis/go-x/humakit v0.2.0/go.mod h1:VjeoI+T1LgVXddQbb6n0gu22kfJ/sOfBpx6vHzsfEqY=
 github.com/aurimasniekis/go-x/jobs v0.2.0 h1:Fl2Of2hVmIQnwWllMeG1Lj8EQzBIz8YHNz03kjuh6gc=
 github.com/aurimasniekis/go-x/jobs v0.2.0/go.mod h1:WgylIISC+Rzp4XIap6U9ydDYl4V+V1lOmUPWqk3h7UU=
 github.com/aurimasniekis/go-x/keyring v0.2.0 h1:R4ehVbzmQqxPLjYrsOC25VgI+XynR+9R/lfAZnxHwHc=

@@ -16,3 +16,6 @@ generated from Conventional Commits by the release workflow.
 - Web interface (React), administration API with RBAC, audit log, retention, metrics and health checks.
 - Terraform support through TerraLink (`tl_chronicle_*` resources and data sources).
 - Documentation site (VitePress).
+- `http.management_listen` (`CHRONICLE_HTTP_MANAGEMENT_LISTEN`): a second listener serving `/metrics` without
+  authentication, `/healthz` and `/readyz`; `chronicle healthcheck` uses it when set. New gauge
+  `chronicle_pulse_outbox_pending`.

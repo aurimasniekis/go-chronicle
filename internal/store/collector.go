@@ -23,6 +23,7 @@ type Collector struct {
 	deliveries *prometheus.Desc
 	mcpCalls   *prometheus.Desc
 	uncertain  *prometheus.Desc
+	outbox     *prometheus.Desc
 }
 
 // NewCollector reads from st; namespace prefixes every name.
@@ -40,12 +41,13 @@ func NewCollector(st *Store, namespace string, log *slog.Logger) *Collector {
 		deliveries: d("webhook_deliveries", "Webhook deliveries by status.", "status"),
 		mcpCalls:   d("mcp_requests_last_hour", "MCP and agent API calls in the last hour by outcome.", "outcome"),
 		uncertain:  d("change_executions_uncertain", "Provider writes whose outcome is not known yet; the reconciler resolves them."),
+		outbox:     d("pulse_outbox_pending", "Events in the Pulse outbox that are neither published nor dead."),
 	}
 }
 
 // Describe implements prometheus.Collector.
 func (c *Collector) Describe(ch chan<- *prometheus.Desc) {
-	for _, d := range []*prometheus.Desc{c.proposals, c.oldest, c.calendars, c.failures, c.deliveries, c.mcpCalls, c.uncertain} {
+	for _, d := range []*prometheus.Desc{c.proposals, c.oldest, c.calendars, c.failures, c.deliveries, c.mcpCalls, c.uncertain, c.outbox} {
 		ch <- d
 	}
 }
@@ -76,6 +78,9 @@ func (c *Collector) Collect(ch chan<- prometheus.Metric) {
 	}
 	if c.scalar(ctx, &n, `SELECT COUNT(*) FROM change_executions WHERE state = 'uncertain'`) {
 		ch <- prometheus.MustNewConstMetric(c.uncertain, prometheus.GaugeValue, float64(n))
+	}
+	if c.scalar(ctx, &n, `SELECT COUNT(*) FROM event_outbox WHERE published_at IS NULL AND dead_at IS NULL`) {
+		ch <- prometheus.MustNewConstMetric(c.outbox, prometheus.GaugeValue, float64(n))
 	}
 }
 

@@ -26,7 +26,7 @@
 
 | Target | What it does |
 | --- | --- |
-| `make build` | `bin/chronicle`, static (`CGO_ENABLED=0`), with `main.version` from `git describe`. Embeds whatever is in `internal/webui/dist`. |
+| `make build` | `bin/chronicle`, static (`CGO_ENABLED=0`), with `main.version` from `git describe`, `main.commit` and `main.date` (commit date, UTC) from Git. Embeds whatever is in `internal/webui/dist`. |
 | `make web` | Installs web dependencies (`pnpm install --frozen-lockfile`) and builds the interface into `internal/webui/dist`. |
 | `make test` | `go test ./...` |
 | `make race` | `go test -race -count=1 ./...` |
@@ -35,7 +35,7 @@
 | `make check` | `lint` + `race`. |
 | `make all` | `check` + `build`. |
 | `make gen` | Regenerates `api/openapi.yaml` and the web interface's API types. |
-| `make image` | Docker image `chronicle:dev`. |
+| `make image` | Docker image `chronicle:dev`, with the same version, commit and date passed as build args. |
 | `make radicale` / `make radicale-stop` | Start/stop Radicale in Docker as `chronicle-radicale` on `127.0.0.1:5232`. |
 | `make web-types` | `pnpm gen:api`: `web/src/lib/api/schema.gen.ts` from `api/openapi.yaml`. |
 | `make web-check` | Web type check, ESLint, Vitest. |
@@ -180,4 +180,7 @@ checksums into a draft GitHub release, and the multi-arch image is pushed to
 and `CGO_ENABLED=0`, and the result is a distroless static image running as
 non-root with `CHRONICLE_HTTP_LISTEN=0.0.0.0:8090`,
 `CHRONICLE_DATA_DIR=/data`, a `/data` volume, port 8090 and a health check
-(`chronicle healthcheck`).
+(`chronicle healthcheck`). `/data` is created in the image and owned by the non-root user (65532), so a
+fresh named volume is writable. The CI `docker` job runs the image the way deployment does (a fresh volume,
+`--read-only` with a tmpfs `/tmp`, `--cap-drop ALL`, `no-new-privileges`, the master key from a file) and fails
+unless `/readyz` answers on port 8090.

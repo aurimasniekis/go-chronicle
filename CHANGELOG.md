@@ -8,6 +8,8 @@ generated from Conventional Commits by the release workflow.
 
 ### Added
 
+- `chronicle version` reports the commit and date as well as the version, for binaries from `make build`, the
+  container image (`COMMIT` and `DATE` build args) and release builds.
 - Calendar aggregation from Google (OAuth, incremental sync, push notifications) and CalDAV (`sync-collection`,
   server time zones), with recurring series expanded into occurrences.
 - MCP server and agent API (`/mcp`, `/agent/v1`) with per-account and per-calendar policies, restrictions and grants,
@@ -17,3 +19,12 @@ generated from Conventional Commits by the release workflow.
 - Google OAuth client and Pulse connection from configuration (`CHRONICLE_GOOGLE_CLIENT_ID`, `CHRONICLE_GOOGLE_CLIENT_SECRET[_FILE]`, `CHRONICLE_PULSE_URL`, `CHRONICLE_PULSE_CREDENTIALS[_FILE]`, `CHRONICLE_PULSE_CA_FILE`, `CHRONICLE_PULSE_PREFIX`), overriding and locking the stored settings; TerraLink reads the effective values.
 - Terraform support through TerraLink (`tl_chronicle_*` resources and data sources).
 - Documentation site (VitePress).
+- `http.management_listen` (`CHRONICLE_HTTP_MANAGEMENT_LISTEN`): a second listener serving `/metrics` without
+  authentication, `/healthz` and `/readyz`; `chronicle healthcheck` uses it when set. New gauge
+  `chronicle_pulse_outbox_pending`.
+
+### Fixed
+
+- Container image: `/data` exists in the image and is owned by the non-root user, so a fresh named volume lets the
+  server start (it failed with `permission denied` on `/data/chronicle.db`). CI now smoke-tests the image with a fresh
+  volume, a read-only root filesystem and dropped capabilities, and checks `/readyz`.

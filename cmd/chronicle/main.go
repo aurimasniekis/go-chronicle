@@ -154,10 +154,19 @@ func ignoreHelp(err error) error {
 	return err
 }
 
-// healthURL is the readiness endpoint of a server on this machine, at the
-// address CHRONICLE_HTTP_LISTEN sets (as in the container image).
+// healthURL is the readiness endpoint of a server on this machine: on the
+// management listener when CHRONICLE_HTTP_MANAGEMENT_LISTEN is set, otherwise
+// at the address CHRONICLE_HTTP_LISTEN sets (as in the container image).
 func healthURL() string {
-	host, port, err := net.SplitHostPort(os.Getenv("CHRONICLE_HTTP_LISTEN"))
+	listen := os.Getenv("CHRONICLE_HTTP_MANAGEMENT_LISTEN")
+	if listen == "" {
+		listen = os.Getenv("CHRONICLE_HTTP_LISTEN")
+	}
+	return readyURL(listen)
+}
+
+func readyURL(listen string) string {
+	host, port, err := net.SplitHostPort(listen)
 	if err != nil {
 		host, port = "", "8090"
 	}

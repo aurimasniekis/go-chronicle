@@ -86,13 +86,14 @@ type App struct {
 	API      huma.API
 	AgentAPI huma.API
 
-	cfg      config.Config
-	log      *slog.Logger
-	sessions *session.Manager
-	auth     *webapi.API
-	health   *health.Checker
-	metrics  *metrics.Metrics
-	handler  http.Handler
+	cfg        config.Config
+	log        *slog.Logger
+	sessions   *session.Manager
+	auth       *webapi.API
+	health     *health.Checker
+	metrics    *metrics.Metrics
+	handler    http.Handler
+	management http.Handler
 }
 
 // Options tune New for tests.
@@ -355,6 +356,8 @@ func (a *App) routes(info buildinfo.Info) error {
 	}
 	mux.Handle("/", ui)
 
+	a.management = a.managementHandler(proxies)
+
 	a.handler = httpmw.Chain(
 		httpmw.RequestID(httpmw.RequestIDConfig{}),
 		httpmw.Resolver{Trusted: proxies}.Middleware,
@@ -368,6 +371,27 @@ func (a *App) routes(info buildinfo.Info) error {
 		a.auditMeta,
 	)(mux)
 	return nil
+}
+
+// managementHandler serves /metrics (without authentication), /healthz and
+// /readyz on the management listener. Its requests are logged at debug level,
+// so probes and scrapes do not fill the log.
+func (a *App) managementHandler(proxies []netip.Prefix) http.Handler {
+	mux := http.NewServeMux()
+	mux.Handle("GET /healthz", a.health.Liveness())
+	mux.Handle("GET /readyz", a.health.Readiness())
+	mux.Handle("GET /metrics", a.metrics.Handler())
+	return httpmw.Chain(
+		httpmw.RequestID(httpmw.RequestIDConfig{}),
+		httpmw.Resolver{Trusted: proxies}.Middleware,
+		httpmw.AccessLog(httpmw.AccessLogConfig{Logger: a.log, Level: func(rec *httpmw.Record) slog.Level {
+			if l := httpmw.DefaultLevel(rec); l != slog.LevelInfo {
+				return l
+			}
+			return slog.LevelDebug
+		}}),
+		httpmw.Recover(a.log, nil),
+	)(mux)
 }
 
 // limitBody caps request bodies.
@@ -433,6 +457,10 @@ func (a *App) streamGuard(r *http.Request) sse.Guard {
 // Handler is the whole HTTP application.
 func (a *App) Handler() http.Handler { return a.handler }
 
+// ManagementHandler serves /metrics, /healthz and /readyz without
+// authentication; Run mounts it on http.management_listen.
+func (a *App) ManagementHandler() http.Handler { return a.management }
+
 // Run serves until ctx ends, then drains.
 func (a *App) Run(ctx context.Context) error {
 	cfg := httpserver.Config{Addr: a.cfg.HTTP.Listen, Logger: a.log}
@@ -445,6 +473,9 @@ func (a *App) Run(ctx context.Context) error {
 	}
 	group := &httpserver.Group{Logger: a.log}
 	group.Add("api", httpserver.New(a.handler, cfg))
+	if a.cfg.HTTP.ManagementListen != "" {
+		group.Add("management", httpserver.New(a.management, httpserver.Config{Addr: a.cfg.HTTP.ManagementListen, Logger: a.log}))
+	}
 	if err := group.Listen(ctx); err != nil {
 		return err
 	}
@@ -459,6 +490,9 @@ func (a *App) Run(ctx context.Context) error {
 	go a.Push.Run(ctx)
 	go func() { _ = a.Proposals.Run(ctx) }()
 	a.health.MarkReady()
+	if a.cfg.HTTP.ManagementListen != "" {
+		a.log.Info("management listener is ready", "listen", group.Addr("management").String())
+	}
 	a.log.Info("chronicle is ready", "url", a.cfg.PublicURL(), "listen", group.Addr("api").String())
 	context.AfterFunc(ctx, a.health.MarkStopping)
 	return group.Run(ctx)

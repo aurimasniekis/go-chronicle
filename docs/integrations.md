@@ -41,6 +41,28 @@ unless the external URL is `https://...` or contains `://localhost` or
 | `client_id` | Must end in `.apps.googleusercontent.com`. |
 | `client_secret` | Write-only; stored sealed. Leave empty to keep the stored one. |
 | `write` | Default on. Off asks Google for read-only access; calendars of accounts connected that way are read-only for MCP clients. |
+| `push` | Default on. Google notifies Chronicle when a calendar changes ([push notifications](#push-notifications)); needs an `https` public URL. |
+
+### Push notifications
+
+With `push` on and an `https` public URL (`http.external_url`), Chronicle
+opens a Google *watch channel* for every synchronized Google calendar. Google
+then POSTs to `/hooks/google` whenever an event changes, and Chronicle
+synchronizes that calendar at once instead of at the next poll.
+
+- Google delivers only to `https` addresses with a certificate from a public
+  authority; Chronicle must be reachable from the internet at its public URL.
+  Without that, calendars are polled every `sync.interval_minutes`, as they
+  are anyway: polling stays on as a safety net for lost notifications.
+- Each channel has a random token; Google echoes it in
+  `X-Goog-Channel-Token`. Chronicle keeps only its hash and refuses
+  notifications whose token or resource ID does not match (`403`).
+  A notification says only *that* something changed; what changed is read
+  through the normal synchronization.
+- Channels are asked to live 7 days and are replaced a day before they end,
+  when the public URL changes, and closed when a calendar stops being
+  synchronized or push is turned off. A calendar Google refuses to watch
+  (some shared and holiday calendars) is retried hourly and polled meanwhile.
 
 ### 3. Connect an account
 
@@ -143,9 +165,11 @@ CalDAV URLs are chosen by people, so requests go through go-x `netpolicy`
   no invitations, so `send_updates` has no effect.
 - `401` puts the account into `needs_reauth`; `403` on a write is refused as
   forbidden; `5xx` and timeouts are retried with backoff.
-- CalDAV calendars have no time zone from the server; set one on the
-  calendar, otherwise UTC is used for storage and the general settings' zone
-  for writes.
+- A calendar's time zone comes from the server: RFC 7809's
+  `calendar-timezone-id`, else the `VTIMEZONE` of `calendar-timezone` (its
+  `TZID`, `X-LIC-LOCATION`, or a Windows zone name). A calendar without one
+  uses the general settings' zone; an override set on the calendar always
+  wins.
 
 ### Local Radicale
 

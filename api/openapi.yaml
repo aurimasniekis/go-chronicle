@@ -2135,6 +2135,9 @@ components:
         has_client_secret:
           readOnly: true
           type: boolean
+        push:
+          description: Ask Google to notify Chronicle of changes (needs an https public URL); polling continues as a safety net
+          type: boolean
         write:
           description: "Ask Google for permission to change events (calendar.events); off: read-only access"
           type: boolean
@@ -2142,6 +2145,7 @@ components:
         - client_id
         - has_client_secret
         - write
+        - push
       type: object
     SettingsPulse:
       additionalProperties: false

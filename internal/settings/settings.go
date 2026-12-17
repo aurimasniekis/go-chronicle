@@ -100,6 +100,10 @@ type Google struct {
 	// Write asks for permission to change events; without it Chronicle can
 	// only read Google calendars.
 	Write bool `json:"write" doc:"Ask Google for permission to change events (calendar.events); off: read-only access"`
+	// Push asks Google to notify Chronicle of changes, so they sync at once
+	// rather than at the next poll. Google delivers only to https URLs with a
+	// valid certificate, so it needs Chronicle's public URL to be https.
+	Push bool `json:"push" doc:"Ask Google to notify Chronicle of changes (needs an https public URL); polling continues as a safety net"`
 }
 
 // CalDAV are the network rules of CalDAV accounts.
@@ -163,7 +167,7 @@ func Default[T Section]() T {
 	case *Pulse:
 		*p = Pulse{URL: "nats://127.0.0.1:4222", Prefix: "evt.chronicle", ProposalEvents: true, SystemEvents: true}
 	case *Google:
-		*p = Google{Write: true}
+		*p = Google{Write: true, Push: true}
 	case *CalDAV:
 		*p = CalDAV{AllowedNetworks: []string{}, TimeoutSeconds: 30}
 	case *Webhooks:

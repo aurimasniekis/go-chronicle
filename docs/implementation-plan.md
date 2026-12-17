@@ -10,7 +10,7 @@ tagged release yet). Known defects are listed at the end.
 | --- | --- |
 | Server, configuration, storage | Done |
 | People, roles, sessions, API tokens | Done (local accounts; no single sign-on configured) |
-| Google provider | Done (polling only) |
+| Google provider | Done (push notifications with polling as fallback) |
 | CalDAV provider | Done (no scheduling / iTIP) |
 | Normalized model, recurrence, scopes | Done |
 | Synchronization | Done |
@@ -59,8 +59,10 @@ tagged release yet). Known defects are listed at the end.
 - Google: OAuth with PKCE and offline access, incremental sync with sync
   tokens, conditional patches with only changed fields, idempotent creates,
   all three scopes, invitation responses, Meet links, token revocation on
-  removal. Unit tests against a fake API.
-- CalDAV: discovery, `sync-collection` with ETag fallback, conditional
+  removal, push notifications through watch channels (renewed, polled as a
+  fallback). Unit tests against a fake API.
+- CalDAV: discovery, calendar time zones (`calendar-timezone-id`,
+  `calendar-timezone`), `sync-collection` with ETag fallback, conditional
   writes, overrides and `EXDATE`s, series splits, generated `VTIMEZONE`s,
   same-origin enforcement, SSRF policy. Integration tests against Radicale.
 - Scheduled, requested and retried synchronization with exponential
@@ -116,14 +118,10 @@ tagged release yet). Known defects are listed at the end.
 
 ### Providers
 
-- Google push notifications (watch channels) are not implemented;
-  synchronization polls every `sync.interval_minutes`.
 - Moves are a create in the target and a delete in the source, also within
   one Google account (Google's native `events.move` is not used).
 - CalDAV scheduling (iTIP/iMIP, `SCHEDULE-AGENT`) is not implemented;
   `send_updates` does nothing on CalDAV and attendee changes do not notify.
-- CalDAV calendars get no time zone from the server
-  (`calendar-timezone` is not read).
 - `RDATE;VALUE=PERIOD` is ignored during expansion.
 - Recurring events cannot be moved between calendars.
 

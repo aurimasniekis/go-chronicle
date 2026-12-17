@@ -298,3 +298,47 @@ func TestRespondToInvitation(t *testing.T) {
 		t.Fatalf("response: %+v", got)
 	}
 }
+
+// TestCalendarTimeZone: a calendar created with a VTIMEZONE (as Apple
+// Calendar and Thunderbird do) is listed with that zone.
+func TestCalendarTimeZone(t *testing.T) {
+	base, user, pass := server(t)
+	p := fmt.Sprintf("/%s/tz-%d/", user, time.Now().UnixNano())
+	vtz := "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//test//EN\r\nBEGIN:VTIMEZONE\r\nTZID:Europe/Vilnius\r\nBEGIN:STANDARD\r\n" +
+		"DTSTART:19701025T040000\r\nTZOFFSETFROM:+0300\r\nTZOFFSETTO:+0200\r\nEND:STANDARD\r\nEND:VTIMEZONE\r\nEND:VCALENDAR\r\n"
+	req, _ := http.NewRequestWithContext(t.Context(), "MKCALENDAR", base+p, strings.NewReader(
+		`<?xml version="1.0" encoding="utf-8"?><C:mkcalendar xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav"><D:set><D:prop>`+
+			`<D:displayname>Zoned</D:displayname><C:calendar-timezone><![CDATA[`+vtz+`]]></C:calendar-timezone></D:prop></D:set></C:mkcalendar>`))
+	req.SetBasicAuth(user, pass)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("MKCALENDAR: %d", resp.StatusCode)
+	}
+	t.Cleanup(func() {
+		req, _ := http.NewRequestWithContext(context.Background(), http.MethodDelete, base+p, nil)
+		req.SetBasicAuth(user, pass)
+		if resp, err := http.DefaultClient.Do(req); err == nil {
+			_ = resp.Body.Close()
+		}
+	})
+	plain := newCalendar(t, base, user, pass)
+	c, err := caldav.New(caldav.Config{URL: base + "/", Username: user, Password: pass, Email: "me@example.com"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cals, err := c.ListCalendars(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, ci := range cals {
+		got[ci.ProviderID] = ci.Timezone
+	}
+	if got[p] != "Europe/Vilnius" || got[plain] != "" {
+		t.Fatalf("zones: %q for the zoned calendar, %q for the plain one; want Europe/Vilnius and none", got[p], got[plain])
+	}
+}

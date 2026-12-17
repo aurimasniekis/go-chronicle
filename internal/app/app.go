@@ -46,6 +46,7 @@ import (
 	"github.com/aurimasniekis/go-chronicle/internal/identity"
 	"github.com/aurimasniekis/go-chronicle/internal/proposals"
 	"github.com/aurimasniekis/go-chronicle/internal/publish"
+	"github.com/aurimasniekis/go-chronicle/internal/push"
 	"github.com/aurimasniekis/go-chronicle/internal/settings"
 	"github.com/aurimasniekis/go-chronicle/internal/store"
 	"github.com/aurimasniekis/go-chronicle/internal/syncer"
@@ -77,6 +78,8 @@ type App struct {
 	Webhooks  *publish.Webhooks
 	Notifier  *publish.Notifier
 	Syncer    *syncer.Syncer
+	// Push keeps Google watch channels open (push notifications).
+	Push      *push.Service
 	Proposals *proposals.Service
 	Clients   *clients.Service
 	// API gives the OpenAPI document; AgentAPI the agent API's.
@@ -125,7 +128,9 @@ func New(ctx context.Context, cfg config.Config, o Options) (*App, error) {
 	a.Webhooks = publish.NewWebhooks(st, a.Publisher)
 	a.Notifier = publish.NewNotifier(st, a.Catalog, a.Publisher, o.Log)
 	a.Syncer = syncer.New(st, a.Catalog, a.Connector, a.Events, a.Publisher, o.Log)
-	a.Catalog.Changed = func(accountID string) { a.Connector.Invalidate(accountID); a.Syncer.Wake() }
+	a.Push = push.New(st, a.Catalog, cfg.PublicURL(), o.Log)
+	a.Push.Provider, a.Push.Synced = a.Connector.Provider, a.Syncer.Wake
+	a.Catalog.Changed = func(accountID string) { a.Connector.Invalidate(accountID); a.Syncer.Wake(); a.Push.Wake() }
 	a.Proposals = proposals.New(st, a.Catalog, a.Connector, a.Events, a.Agenda, a.Publisher, o.Log)
 	a.Proposals.Window = func() eventstore.Window {
 		cfg, _ := settings.Get[settings.Sync](context.Background(), st.Read())
@@ -277,7 +282,7 @@ func (a *App) routes(info buildinfo.Info) error {
 	ops := &httpapi.Operations{}
 	httpapi.AddUsers(ops, a.Users)
 	httpapi.AddSettings(ops, a.Store, httpapi.SettingsHooks{
-		Providers: a.Connector.InvalidateAll, Pulse: a.Pulse.Reconfigured, Sync: a.Syncer.Wake,
+		Providers: func() { a.Connector.InvalidateAll(); a.Push.Wake() }, Pulse: a.Pulse.Reconfigured, Sync: a.Syncer.Wake,
 	})
 	httpapi.AddCalendars(ops, httpapi.Calendars{Store: a.Store, Catalog: a.Catalog, Connector: a.Connector, Syncer: a.Syncer,
 		Agenda: a.Agenda, Publisher: a.Publisher})
@@ -297,7 +302,8 @@ func (a *App) routes(info buildinfo.Info) error {
 
 	link, err := terralink.New(terralink.Services{
 		Store: a.Store, Catalog: a.Catalog, Clients: a.Clients, Webhooks: a.Webhooks, Publisher: a.Publisher, Log: a.log,
-		Hooks: terralink.Hooks{Calendars: a.Syncer.Wake, Providers: a.Connector.InvalidateAll, Pulse: a.Pulse.Reconfigured, Sync: a.Syncer.Wake},
+		Hooks: terralink.Hooks{Calendars: func() { a.Syncer.Wake(); a.Push.Wake() }, Providers: func() { a.Connector.InvalidateAll(); a.Push.Wake() },
+			Pulse: a.Pulse.Reconfigured, Sync: a.Syncer.Wake},
 	})
 	if err != nil {
 		return err
@@ -318,7 +324,7 @@ func (a *App) routes(info buildinfo.Info) error {
 		bearer.ServeHTTP(w, r)
 	})
 
-	ui, err := webui.Handler("/api", terralink.Prefix, "/.well-known", "/mcp", "/agent")
+	ui, err := webui.Handler("/api", terralink.Prefix, "/.well-known", "/mcp", "/agent", "/hooks")
 	if err != nil {
 		return err
 	}
@@ -327,6 +333,8 @@ func (a *App) routes(info buildinfo.Info) error {
 	mux.Handle(httpapi.Prefix+"/", authed)
 	mux.Handle(terralink.Prefix+"/", linkH)
 	mux.Handle("GET "+terralink.Discovery, linkH)
+	// Google's notifications carry no session: the channel token is checked.
+	mux.Handle(push.Path, a.Push.Handler())
 	mux.Handle("GET /healthz", a.health.Liveness())
 	mux.Handle("GET /readyz", a.health.Readiness())
 	mux.Handle("GET /metrics", a.authenticate(httpapi.Can(identity.SettingsRead).Guard(a.metrics.Handler())))
@@ -436,6 +444,7 @@ func (a *App) Run(ctx context.Context) error {
 	go a.Webhooks.Run(ctx)
 	go a.Notifier.Run(ctx)
 	go a.Syncer.Run(ctx)
+	go a.Push.Run(ctx)
 	go func() { _ = a.Proposals.Run(ctx) }()
 	a.health.MarkReady()
 	a.log.Info("chronicle is ready", "url", a.cfg.PublicURL(), "listen", group.Addr("api").String())

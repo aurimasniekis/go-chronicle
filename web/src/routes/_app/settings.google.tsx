@@ -12,13 +12,13 @@ import { useCan } from '@/lib/session'
 
 export const Route = createFileRoute('/_app/settings/google')({ beforeLoad: requirePermission('settings:read'), component: Google })
 
-type Values = { client_id: string; client_secret: string; clear_client_secret: boolean; write: boolean }
+type Values = { client_id: string; client_secret: string; clear_client_secret: boolean; write: boolean; push: boolean }
 
-const toDraft = (s: GoogleSettings): Values => ({ client_id: s.client_id, client_secret: '', clear_client_secret: false, write: s.write })
+const toDraft = (s: GoogleSettings): Values => ({ client_id: s.client_id, client_secret: '', clear_client_secret: false, write: s.write, push: s.push })
 
 function fromDraft(v: Values, base: GoogleSettings): Parsed<GoogleSettings> {
   const secret = v.client_secret.trim()
-  const value: GoogleSettings = { ...base, client_id: v.client_id.trim(), write: v.write, client_secret: secret || undefined, clear_client_secret: !secret && v.clear_client_secret }
+  const value: GoogleSettings = { ...base, client_id: v.client_id.trim(), write: v.write, push: v.push, client_secret: secret || undefined, clear_client_secret: !secret && v.clear_client_secret }
   return { value }
 }
 
@@ -51,6 +51,14 @@ function Google() {
                 label="Ask for permission to change events"
                 hint="Needed for approved proposals to be applied. Off asks for read-only access; accounts connected before a change have to be connected again."
               />
+              <SwitchField
+                name="push"
+                label="Push notifications"
+                hint="Google tells Chronicle when a calendar changes, so changes arrive within seconds instead of at the next poll. Polling continues as a safety net."
+              />
+              {location.protocol !== 'https:' && (
+                <Notice tone="neutral">Google delivers notifications only to an https address with a valid certificate. Until Chronicle’s public URL is https, calendars are polled.</Notice>
+              )}
             </div>
           </SettingsSection>
         )}

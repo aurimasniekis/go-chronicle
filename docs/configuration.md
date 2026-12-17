@@ -156,7 +156,7 @@ See [integrations.md](integrations.md):
 | Section | Defaults |
 | --- | --- |
 | `pulse` | `enabled: false`, `url: nats://127.0.0.1:4222`, `prefix: evt.chronicle`, `proposal_events: true`, `system_events: true`, no credentials, no CA. URL schemes `nats`, `tls`, `ws`, `wss`, without a password. |
-| `google` | no client, `write: true`. |
+| `google` | no client, `write: true`, `push: true` (effective only with an `https` public URL). |
 | `caldav` | `allowed_networks: []`, `timeout_seconds: 30` (5–300), `allow_http: false`. |
 | `webhooks` | `allowed_networks: []`, `allow_http: false`. |
 

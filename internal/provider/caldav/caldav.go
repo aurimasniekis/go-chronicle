@@ -193,6 +193,7 @@ func (c *Client) ListCalendars(ctx context.Context) ([]provider.CalendarInfo, er
 	if err != nil {
 		return nil, classify(err, false)
 	}
+	zones := c.calendarZones(ctx, home)
 	var out []provider.CalendarInfo
 	for _, cal := range cals {
 		if len(cal.SupportedComponentSet) > 0 && !slices.Contains(cal.SupportedComponentSet, ical.CompEvent) {
@@ -211,7 +212,7 @@ func (c *Client) ListCalendars(ctx context.Context) ([]provider.CalendarInfo, er
 			role = "reader"
 		}
 		out = append(out, provider.CalendarInfo{
-			ProviderID: cal.Path, Name: name, Description: cal.Description, Color: color, AccessRole: role,
+			ProviderID: cal.Path, Name: name, Description: cal.Description, Color: color, AccessRole: role, Timezone: zones[cal.Path],
 			Capabilities: provider.Capabilities{
 				Read: true, Write: !cal.ReadOnly, Attendees: false, ThisAndFuture: !cal.ReadOnly, IncrementalSync: true,
 			},

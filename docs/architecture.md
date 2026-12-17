@@ -99,6 +99,7 @@ feed, health, metrics, MCP server, SQLite helpers).
 | `/mcp` | go-x `mcpserver` | MCP client token (bearer). |
 | `GET /healthz`, `GET /readyz` | go-x `health` | None. |
 | `GET /metrics` | go-x `metrics` | `settings:read`. |
+| `POST /hooks/google` | `push` (Google notifications) | The channel's token, compared by hash; no session. |
 | `/terralink/...`, `GET /.well-known/terralink` | `terralink` (Terraform gateway) | Discovery and schemas open; everything else a person's API token with `terralink:manage`. |
 | everything else | `webui` | The SPA; unknown paths below `/api`, `/terralink`, `/.well-known`, `/mcp`, `/agent` answer 404. |
 
@@ -258,8 +259,9 @@ Started by `App.Run` (`internal/app/app.go`):
 | Notifier | every 20 s | Plans upcoming/started/ended notifications for the next 26 h (plus the largest offset) and fires due ones. |
 | Housekeeping | hourly | Purges expired auth rows; keeps the latest 50,000 change-feed entries. |
 | Retention | every 10 min | Deletes data past the retention settings (below). |
+| Google push | every 10 min, or when woken | Opens, renews and closes Google watch channels (`internal/push`); notifications at `/hooks/google` mark the calendar for synchronization and wake the syncer. |
 
-Retention (`App.retain`):
+Retention (`App.Retain`):
 
 | Data | Rule |
 | --- | --- |

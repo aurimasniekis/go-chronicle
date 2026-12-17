@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -404,6 +405,31 @@ func (c *Client) result(ev *gcal.Event) (provider.Result, error) {
 		return provider.Result{}, provider.Errorf(provider.KindInvalid, "Google returned an event that cannot be read")
 	}
 	return provider.Result{Objects: []provider.Object{obj}, UID: obj.Events[0].UID, RecurrenceID: obj.Events[0].RecurrenceID}, nil
+}
+
+// Watch asks Google to POST to address whenever an event of the calendar
+// changes, for at most ttl. token comes back with every notification, as
+// X-Goog-Channel-Token. It returns Google's ID of the watched resource,
+// needed to stop the channel, and when the channel expires.
+func (c *Client) Watch(ctx context.Context, calendarID, channelID, address, token string, ttl time.Duration) (string, time.Time, error) {
+	ch, err := c.svc.Events.Watch(calendarID, &gcal.Channel{
+		Id: channelID, Type: "web_hook", Address: address, Token: token,
+		Params: map[string]string{"ttl": strconv.FormatInt(int64(ttl.Seconds()), 10)},
+	}).Context(ctx).Do()
+	if err != nil {
+		return "", time.Time{}, classify(err, false)
+	}
+	return ch.ResourceId, time.UnixMilli(ch.Expiration), nil
+}
+
+// StopWatch stops a channel Watch opened. A channel Google no longer knows
+// is not an error.
+func (c *Client) StopWatch(ctx context.Context, channelID, resourceID string) error {
+	err := c.svc.Channels.Stop(&gcal.Channel{Id: channelID, ResourceId: resourceID}).Context(ctx).Do()
+	if err != nil && provider.KindOf(classify(err, false)) != provider.KindNotFound {
+		return classify(err, false)
+	}
+	return nil
 }
 
 // classify turns a Google API error into a provider error. mutating says the

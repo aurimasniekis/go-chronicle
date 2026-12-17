@@ -1,11 +1,12 @@
 package apptest_test
 
 import (
+	"net/http"
 	"testing"
 	"time"
 
-	"github.com/aurimasniekis/go-chronicle/internal/apptest"
 	"github.com/aurimasniekis/go-chronicle/internal/app"
+	"github.com/aurimasniekis/go-chronicle/internal/apptest"
 	"github.com/aurimasniekis/go-chronicle/internal/catalog"
 	"github.com/aurimasniekis/go-chronicle/internal/provider"
 )
@@ -105,4 +106,13 @@ func must[T any](v T, err error) T {
 		panic(err)
 	}
 	return v
+}
+
+// TestGoogleHookIsReachable: Google's notifications reach the push handler
+// without a session or CSRF token (an unknown channel is acknowledged).
+func TestGoogleHookIsReachable(t *testing.T) {
+	s := apptest.New(t)
+	h := http.Header{"X-Goog-Channel-Id": {"gch_unknown"}, "X-Goog-Resource-State": {"exists"}}
+	s.Anonymous().WithoutCSRF().Want(204, "POST", "/hooks/google", nil, nil, h)
+	s.Anonymous().Want(405, "GET", "/hooks/google", nil, nil)
 }

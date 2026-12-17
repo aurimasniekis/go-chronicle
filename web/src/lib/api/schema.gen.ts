@@ -2030,6 +2030,8 @@ export interface components {
             /** @description Leave out to keep the stored one */
             client_secret?: string;
             readonly has_client_secret: boolean;
+            /** @description Ask Google to notify Chronicle of changes (needs an https public URL); polling continues as a safety net */
+            push: boolean;
             /** @description Ask Google for permission to change events (calendar.events); off: read-only access */
             write: boolean;
         };

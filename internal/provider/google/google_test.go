@@ -27,6 +27,8 @@ type fake struct {
 	version int
 	// patches records the bodies of PATCH requests.
 	patches []map[string]any
+	// watches and stopped record the channels opened and stopped.
+	watches, stopped []map[string]any
 	// fail answers the next request with this status (once).
 	fail       int
 	failBody   string
@@ -94,6 +96,20 @@ func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		st := f.fail
 		f.fail = 0
 		f.out(w, st, gerr(st, f.failBody, "failure"))
+		return
+	}
+	switch r.URL.Path {
+	case "/calendars/primary/events/watch":
+		var ch map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&ch)
+		f.watches = append(f.watches, ch)
+		f.out(w, 200, map[string]any{"kind": "api#channel", "id": ch["id"], "resourceId": "res-primary", "expiration": "1800000000000"})
+		return
+	case "/channels/stop":
+		var ch map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&ch)
+		f.stopped = append(f.stopped, ch)
+		w.WriteHeader(http.StatusNoContent)
 		return
 	}
 	rest, ok := strings.CutPrefix(r.URL.Path, "/calendars/primary/events")
@@ -347,5 +363,27 @@ func TestUpdateSendsWhatOtherwiseGetsLost(t *testing.T) {
 	}
 	if p := f.patches[len(f.patches)-1]; p["conferenceData"] != nil || len(p) != 1 {
 		t.Fatalf("conference removal sent %v, want conferenceData: null", p)
+	}
+}
+
+func TestWatchAndStop(t *testing.T) {
+	f, c := newFake(t)
+	res, exp, err := c.Watch(t.Context(), "primary", "gch_1", "https://chronicle.example.com/hooks/google", "secret", 7*24*time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res != "res-primary" || !exp.Equal(time.UnixMilli(1800000000000)) {
+		t.Fatalf("watch: %q until %v", res, exp)
+	}
+	w := f.watches[0]
+	if w["id"] != "gch_1" || w["type"] != "web_hook" || w["address"] != "https://chronicle.example.com/hooks/google" || w["token"] != "secret" ||
+		w["params"].(map[string]any)["ttl"] != "604800" {
+		t.Fatalf("watch request: %v", w)
+	}
+	if err := c.StopWatch(t.Context(), "gch_1", "res-primary"); err != nil {
+		t.Fatal(err)
+	}
+	if s := f.stopped[0]; s["id"] != "gch_1" || s["resourceId"] != "res-primary" {
+		t.Fatalf("stop request: %v", s)
 	}
 }

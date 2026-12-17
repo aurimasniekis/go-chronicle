@@ -817,9 +817,7 @@ components:
             - "null"
       required:
         - name
-        - description
         - enabled
-        - tools
       type: object
     ClientsRequest:
       additionalProperties: false

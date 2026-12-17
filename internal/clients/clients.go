@@ -74,9 +74,9 @@ type Token struct {
 type Input struct {
 	Name          string    `json:"name" minLength:"1" maxLength:"100"`
 	Slug          string    `json:"slug,omitempty" maxLength:"63" doc:"Default: from the name"`
-	Description   string    `json:"description" maxLength:"1000"`
+	Description   string    `json:"description,omitempty" maxLength:"1000"`
 	Enabled       bool      `json:"enabled"`
-	Tools         []string  `json:"tools" doc:"Tool names; empty: all"`
+	Tools         []string  `json:"tools,omitempty" doc:"Tool names; empty: all"`
 	RatePerMinute int       `json:"rate_per_minute,omitempty" minimum:"0" maximum:"10000" doc:"Default 120; 0 keeps the default"`
 	ExpiresAt     time.Time `json:"expires_at,omitzero" doc:"The client stops working then; empty: never"`
 }

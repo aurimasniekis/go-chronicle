@@ -1,6 +1,7 @@
 package apptest_test
 
 import (
+	"log/slog"
 	"net/http"
 	"net/url"
 	"slices"
@@ -31,12 +32,12 @@ func ssoServer(t *testing.T, idp *oidctest.IDP, change ...func(*gcfg.OIDC)) *app
 			c.Auth.OIDC = gcfg.OIDC{
 				// A trailing slash is tolerated: the provider's issuer has none.
 				Issuer: idp.Issuer() + "/", ClientID: idp.ClientID(), ClientSecret: config.NewSecret(idp.ClientSecret()),
-				Label: "Porch", AllowPrivateNetwork: true,
+				Label: "Porch", AllowPrivateNetwork: true, InsecureHTTPIssuerForTests: true,
 			}
 			for _, f := range change {
 				f(&c.Auth.OIDC)
 			}
-			if err := c.Validate(); err != nil {
+			if err := c.Auth.OIDC.Validate(); err != nil {
 				t.Fatal(err)
 			}
 		})
@@ -386,6 +387,30 @@ func TestSSOOffWithoutIssuer(t *testing.T) {
 		"/auth/identities", "/auth/identities/{id}"} {
 		if s.API.OpenAPI().Paths[p] == nil {
 			t.Errorf("OpenAPI document lacks %s", p)
+		}
+	}
+}
+
+// The server refuses to start with single sign-on and no external URL, or an
+// http issuer, rather than failing every sign-in later.
+func TestSSOStartupRefusals(t *testing.T) {
+	base := gcfg.OIDC{Issuer: "https://porch.example.com", ClientID: "chronicle", ClientSecret: config.NewSecret("s")}
+	for name, tc := range map[string]struct {
+		url, issuer, want string
+	}{
+		"no external url": {"", base.Issuer, "http.external_url"},
+		"http issuer":     {"https://chronicle.example.com", "http://porch.example.com", "auth.oidc.issuer"},
+	} {
+		o := base
+		o.Issuer = tc.issuer
+		cfg := gcfg.Config{Data: gcfg.Data{Dir: t.TempDir()}, Auth: gcfg.Auth{OIDC: o}}
+		cfg.HTTP.ExternalURL = tc.url
+		a, err := app.New(t.Context(), cfg, app.Options{Log: slog.New(slog.DiscardHandler)})
+		if err == nil {
+			_ = a.Close()
+			t.Errorf("%s: started", name)
+		} else if !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: %v, want %s", name, err, tc.want)
 		}
 	}
 }

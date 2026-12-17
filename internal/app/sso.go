@@ -1,6 +1,7 @@
 package app
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
@@ -23,6 +24,9 @@ func (a *App) ssoOptions(extra []oidc.Option) ([]webapi.Option, error) {
 	}
 	if err := c.Validate(); err != nil {
 		return nil, err
+	}
+	if strings.TrimSpace(a.cfg.HTTP.ExternalURL) == "" {
+		return nil, errors.New("http.external_url: required with auth.oidc, the provider redirects the browser back to <external_url>/api/v1/auth/sso/<id>/callback")
 	}
 	key, err := a.Store.Keys.MAC(store.KeySecret, []byte("oidc-state"))
 	if err != nil {

@@ -23,7 +23,7 @@ Every non-secret key is also a flag named by its dotted key, e.g.
 | Key | Environment variable | Default | Description |
 | --- | --- | --- | --- |
 | `http.listen` | `CHRONICLE_HTTP_LISTEN` | `127.0.0.1:8090` | Address to listen on. |
-| `http.external_url` | `CHRONICLE_HTTP_EXTERNAL_URL` | `http://` + listen address | Origin browsers, MCP clients and OAuth callbacks use, such as `https://chronicle.example.com`. Must be an http(s) origin without a path. A listen address `:port` or `0.0.0.0:port` gives `http://localhost:port`; with TLS configured the default is `https://`. |
+| `http.external_url` | `CHRONICLE_HTTP_EXTERNAL_URL` | `http://` + listen address (required with `auth.oidc`) | Origin browsers, MCP clients and OAuth callbacks use, such as `https://chronicle.example.com`. Must be an http(s) origin without a path. A listen address `:port` or `0.0.0.0:port` gives `http://localhost:port`; with TLS configured the default is `https://`. |
 | `http.trusted_proxies` | `CHRONICLE_HTTP_TRUSTED_PROXIES` | none | Addresses or prefixes of reverse proxies whose `X-Forwarded-For` is believed (comma-separated in the environment). |
 | `http.management_listen` | `CHRONICLE_HTTP_MANAGEMENT_LISTEN` | none | Address of a second plain-HTTP listener that serves `/metrics` **without authentication**, plus `/healthz` and `/readyz`. Its requests are not logged at info level. Bind it to a private network only. When set, `chronicle healthcheck` probes `/readyz` on it. `/metrics` on the main listener still needs the `settings:read` permission. |
 | `http.tls_cert` | `CHRONICLE_HTTP_TLS_CERT` | none | PEM certificate file; enables HTTPS together with `tls_key`. Reloaded when it changes. |
@@ -107,6 +107,9 @@ CHRONICLE_AUTH_OIDC_CLIENT_SECRET_FILE=/run/secrets/chronicle_oidc_client_secret
 CHRONICLE_AUTH_OIDC_LABEL=Porch
 CHRONICLE_AUTH_OIDC_PROVISIONING=link
 ```
+
+The issuer must be an `https` URL (a plain `http` issuer is refused at startup), and
+`http.external_url` is required: the server will not start with `auth.oidc` without it.
 
 Register `https://chronicle.example.com/api/v1/auth/sso/porch/callback` as the
 client's redirect URI (`porch` is `auth.oidc.id`). The server checks the section at

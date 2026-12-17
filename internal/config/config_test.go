@@ -125,6 +125,7 @@ func TestOIDCFromEnvironment(t *testing.T) {
 	t.Setenv("CHRONICLE_AUTH_OIDC_CLIENT_SECRET_FILE", f)
 	t.Setenv("CHRONICLE_AUTH_OIDC_LABEL", "Porch")
 	t.Setenv("CHRONICLE_AUTH_OIDC_PROVISIONING", "link")
+	t.Setenv("CHRONICLE_HTTP_EXTERNAL_URL", "https://chronicle.example.com")
 	o := load(t).Auth.OIDC
 	if !o.Enabled() || o.IssuerURL() != "https://porch.example.com" || o.ClientID != "chronicle" || o.Label != "Porch" {
 		t.Fatalf("got %+v", o)
@@ -151,14 +152,39 @@ func TestOIDCIssuerTrailingSlash(t *testing.T) {
 	}
 }
 
+func TestOIDCNeedsExternalURL(t *testing.T) {
+	o := OIDC{Issuer: "https://porch.example.com", ClientID: "chronicle", ClientSecret: config.NewSecret("s")}
+	err := (Config{Auth: Auth{OIDC: o}}).Validate()
+	if err == nil || !strings.Contains(err.Error(), "http.external_url") {
+		t.Fatalf("OIDC without external_url: %v", err)
+	}
+	if err := (Config{}).Validate(); err != nil {
+		t.Fatalf("external_url demanded without OIDC: %v", err)
+	}
+}
+
+// The test-only escape for an http issuer is not a setting.
+func TestOIDCInsecureIssuerNotSettable(t *testing.T) {
+	t.Setenv(EnvPrefix+"_AUTH_OIDC_INSECURE_HTTP_ISSUER_FOR_TESTS", "true")
+	t.Setenv(EnvPrefix+"_AUTH_OIDC_ISSUER", "http://porch.example.com")
+	t.Setenv(EnvPrefix+"_AUTH_OIDC_CLIENT_ID", "chronicle")
+	t.Setenv(EnvPrefix+"_AUTH_OIDC_CLIENT_SECRET", "s")
+	t.Setenv(EnvPrefix+"_HTTP_EXTERNAL_URL", "https://chronicle.example.com")
+	_, err := Load(filepath.Join(t.TempDir(), "none.yaml"), true, nil)
+	if err == nil || !strings.Contains(err.Error(), "auth.oidc.issuer") {
+		t.Fatalf("http issuer accepted from the environment: %v", err)
+	}
+}
+
 func TestOIDCValidation(t *testing.T) {
 	ok := OIDC{Issuer: "https://porch.example.com", ClientID: "chronicle", ClientSecret: config.NewSecret("s")}
-	if err := (Config{Auth: Auth{OIDC: ok}}).Validate(); err != nil {
+	if err := (Config{HTTP: HTTP{ExternalURL: "https://chronicle.example.com"}, Auth: Auth{OIDC: ok}}).Validate(); err != nil {
 		t.Fatalf("valid configuration refused: %v", err)
 	}
 	for name, change := range map[string]func(*OIDC){
 		"client without issuer": func(o *OIDC) { o.Issuer = "" },
 		"issuer not a URL":      func(o *OIDC) { o.Issuer = "porch.example.com" },
+		"issuer over http":      func(o *OIDC) { o.Issuer = "http://porch.example.com" },
 		"issuer with a query":   func(o *OIDC) { o.Issuer = "https://porch.example.com/?x=1" },
 		"no client ID":          func(o *OIDC) { o.ClientID = "" },
 		"no client secret":      func(o *OIDC) { o.ClientSecret = config.Secret{} },
@@ -169,7 +195,7 @@ func TestOIDCValidation(t *testing.T) {
 	} {
 		o := ok
 		change(&o)
-		err := (Config{Auth: Auth{OIDC: o}}).Validate()
+		err := (Config{HTTP: HTTP{ExternalURL: "https://chronicle.example.com"}, Auth: Auth{OIDC: o}}).Validate()
 		if err == nil || !strings.Contains(err.Error(), "auth.oidc.") {
 			t.Errorf("%s: %v", name, err)
 		}

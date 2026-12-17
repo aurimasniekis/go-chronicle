@@ -66,6 +66,13 @@ type OIDC struct {
 	Groups              []string      `yaml:"groups" desc:"With provisioning=jit: groups (the groups claim) of which a new account must have one."`
 	RequireSecondFactor bool          `yaml:"require_second_factor" desc:"Ask users who turned on two-factor authentication for their code after a single sign-on too."`
 	AllowPrivateNetwork bool          `yaml:"allow_private_network" desc:"Allow the provider on a private or loopback address. Default: public addresses only."`
+
+	// InsecureHTTPIssuerForTests lets Validate accept an http:// issuer, which
+	// go-x's network policy refuses outside tests (the provider is then
+	// reachable only through a test policy). It is not a setting: yaml:"-"
+	// keeps it out of files, the environment and flags, and only Go code in
+	// tests sets it. Never set it in production code.
+	InsecureHTTPIssuerForTests bool `yaml:"-"`
 }
 
 // Enabled reports whether single sign-on is configured.
@@ -98,9 +105,9 @@ func (o OIDC) Validate() error {
 		}
 		return errors.Join(errs...)
 	}
-	if u, err := url.Parse(o.IssuerURL()); err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") ||
+	if u, err := url.Parse(o.IssuerURL()); err != nil || u.Host == "" || (u.Scheme != "https" && (u.Scheme != "http" || !o.InsecureHTTPIssuerForTests)) ||
 		u.RawQuery != "" || u.Fragment != "" || u.User != nil {
-		add("issuer", "%q is not an http(s) URL without query or fragment", o.Issuer)
+		add("issuer", "%q is not an https URL without query or fragment", o.Issuer)
 	}
 	if !providerIDPattern.MatchString(o.ProviderID()) {
 		add("id", "%q must be lower-case letters, digits, - and _ (at most 32)", o.ID)
@@ -265,6 +272,9 @@ func (c Config) Validate() error {
 		errs = append(errs, errors.New("http.tls_cert and http.tls_key must be set together"))
 	}
 	errs = append(errs, c.Auth.OIDC.Validate())
+	if c.Auth.OIDC.Enabled() && strings.TrimSpace(c.HTTP.ExternalURL) == "" {
+		errs = append(errs, errors.New("http.external_url: required with auth.oidc, the provider redirects the browser back to <external_url>/api/v1/auth/sso/<id>/callback"))
+	}
 	return errors.Join(errs...)
 }
 

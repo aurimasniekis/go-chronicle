@@ -25,7 +25,7 @@ tagged release yet). Known defects are listed at the end.
 | Metrics, health | Done |
 | Audit log | Done, without retention |
 | Retention | Partly done |
-| Terralink (Terraform) | Implemented, untested |
+| Terralink (Terraform) | Implemented, tested (SDK conformance suite and per-resource tests) |
 | Releases, packaging | Not started |
 
 ## Done

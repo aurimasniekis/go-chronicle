@@ -382,8 +382,9 @@ address is checked after DNS resolution on every connection.
 Terralink lets Terraform manage Chronicle's configuration through the
 [terraform-provider-terralink](https://github.com/aurimasniekis/terraform-provider-terralink)
 gateway protocol. Implementation: `internal/terralink`, mounted in
-`internal/app/app.go`. This integration was added most recently and is the
-least exercised part of Chronicle; it has no tests yet.
+`internal/app/app.go`; resources, attributes and HCL examples are in
+[terraform.md](terraform.md). Its tests run the Terralink SDK's conformance
+suite over HTTP plus per-resource tests (`internal/terralink`).
 
 | Path | Purpose |
 | --- | --- |

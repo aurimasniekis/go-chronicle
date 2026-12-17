@@ -24,7 +24,7 @@ controlled access to them over MCP:
   level.
 - **Terraform.** Calendar configuration, MCP clients, webhooks and settings
   can be managed with Terraform through
-  [Terralink](docs/integrations.md#terralink) (newest part, no tests yet).
+  [Terralink](docs/terraform.md).
 
 The server is one static Go binary with the web interface embedded.
 

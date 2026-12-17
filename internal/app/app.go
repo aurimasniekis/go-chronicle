@@ -47,6 +47,7 @@ import (
 	"github.com/aurimasniekis/go-chronicle/internal/settings"
 	"github.com/aurimasniekis/go-chronicle/internal/store"
 	"github.com/aurimasniekis/go-chronicle/internal/syncer"
+	"github.com/aurimasniekis/go-chronicle/internal/terralink"
 	"github.com/aurimasniekis/go-chronicle/internal/webui"
 )
 
@@ -291,13 +292,39 @@ func (a *App) routes(info buildinfo.Info) error {
 	api.Handle("GET "+connector.CallbackPath, httpapi.GoogleCallback(a.Connector))
 
 	authed := a.authenticate(api)
-	ui, err := webui.Handler("/api", "/terralink", "/.well-known", "/mcp", "/agent")
+
+	link, err := terralink.New(terralink.Services{
+		Store: a.Store, Catalog: a.Catalog, Clients: a.Clients, Webhooks: a.Webhooks, Publisher: a.Publisher, Log: a.log,
+		Hooks: terralink.Hooks{Calendars: a.Syncer.Wake, Providers: a.Connector.InvalidateAll, Pulse: a.Pulse.Reconfigured, Sync: a.Syncer.Wake},
+	})
+	if err != nil {
+		return err
+	}
+	linkH, err := terralink.Handler(link, a.log)
+	if err != nil {
+		return err
+	}
+	// Terraform sends a token and no cookies: without one the Link answers
+	// in its own protocol, not with the browser's sign-in checks.
+	bearer := a.auth.Bearer()(withActor(linkH))
+	linkOpen := linkH
+	linkH = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") == "" {
+			linkOpen.ServeHTTP(w, r)
+			return
+		}
+		bearer.ServeHTTP(w, r)
+	})
+
+	ui, err := webui.Handler("/api", terralink.Prefix, "/.well-known", "/mcp", "/agent")
 	if err != nil {
 		return err
 	}
 	mux := http.NewServeMux()
 	mux.Handle(a.auth.Prefix()+"/", a.auth.Handler())
 	mux.Handle(httpapi.Prefix+"/", authed)
+	mux.Handle(terralink.Prefix+"/", linkH)
+	mux.Handle("GET "+terralink.Discovery, linkH)
 	mux.Handle("GET /healthz", a.health.Liveness())
 	mux.Handle("GET /readyz", a.health.Readiness())
 	mux.Handle("GET /metrics", a.authenticate(httpapi.Can(identity.SettingsRead).Guard(a.metrics.Handler())))

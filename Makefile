@@ -1,6 +1,9 @@
 SHELL := /bin/bash
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
-LDFLAGS := -s -w -X main.version=$(VERSION)
+# The full commit and its committer date (RFC 3339, UTC), as GoReleaser stamps them. Blank outside a Git checkout.
+COMMIT ?= $(shell git rev-parse HEAD 2>/dev/null)
+DATE ?= $(shell TZ=UTC git log -1 --date=format:%Y-%m-%dT%H:%M:%SZ --format=%cd 2>/dev/null)
+LDFLAGS := -s -w -X main.version=$(VERSION) -X main.commit=$(COMMIT) -X main.date=$(DATE)
 GO ?= go
 GOLANGCI := $(GO) run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
 RADICALE_URL ?= http://127.0.0.1:5232/
@@ -36,7 +39,7 @@ check: lint race
 
 # The container image: web interface and server in one static binary.
 image:
-	docker build --build-arg VERSION=$(VERSION) -t chronicle:dev .
+	docker build --build-arg VERSION=$(VERSION) --build-arg COMMIT=$(COMMIT) --build-arg DATE=$(DATE) -t chronicle:dev .
 
 # A local CalDAV server for development and integration tests, with the
 # users chronicle/chronicle and other/other.

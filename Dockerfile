@@ -19,8 +19,12 @@ COPY cmd/ cmd/
 COPY internal/ internal/
 COPY migrations/ migrations/
 COPY --from=web /src/internal/webui/dist/ internal/webui/dist/
+# VERSION, COMMIT and DATE are stamped into the binary (`chronicle version`). They are blank by default; the
+# Makefile, release.yml and GoReleaser pass them. The build context has no .git, so nothing else can fill them in.
 ARG VERSION=dev
-RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /out/chronicle ./cmd/chronicle
+ARG COMMIT=
+ARG DATE=
+RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=${VERSION} -X main.commit=${COMMIT} -X main.date=${DATE}" -o /out/chronicle ./cmd/chronicle
 
 FROM gcr.io/distroless/static-debian12:nonroot
 COPY --from=build /out/chronicle /usr/local/bin/chronicle

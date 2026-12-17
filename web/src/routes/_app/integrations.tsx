@@ -77,7 +77,7 @@ function Integrations() {
           </TabsContent>
         )}
         {shows('pulse') && (
-          <TabsContent value="pulse" className="max-w-[1080px] pt-6">
+          <TabsContent value="pulse" className="pt-6">
             <PulsePanel />
           </TabsContent>
         )}
@@ -92,7 +92,7 @@ function Integrations() {
           </TabsContent>
         )}
         {shows('catalogue') && (
-          <TabsContent value="catalogue" className="max-w-[1080px] pt-6">
+          <TabsContent value="catalogue" className="pt-6">
             <EventCatalogue />
           </TabsContent>
         )}

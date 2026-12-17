@@ -20,7 +20,7 @@ make image                     # docker build -t chronicle:dev .
 | --- | --- |
 | Entry point | `chronicle serve` |
 | Listen address | `CHRONICLE_HTTP_LISTEN=0.0.0.0:8090` (port 8090) |
-| Data | `CHRONICLE_DATA_DIR=/data`, a volume |
+| Data | `CHRONICLE_DATA_DIR=/data`, a volume (`/data` is owned by the non-root user, so a fresh named volume is writable) |
 | Health check | `chronicle healthcheck`, which asks `/readyz` at the address in `CHRONICLE_HTTP_LISTEN` |
 
 Run it with a volume for the data, the master key kept outside that volume,

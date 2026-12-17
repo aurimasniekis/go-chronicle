@@ -19,3 +19,9 @@ generated from Conventional Commits by the release workflow.
 - `http.management_listen` (`CHRONICLE_HTTP_MANAGEMENT_LISTEN`): a second listener serving `/metrics` without
   authentication, `/healthz` and `/readyz`; `chronicle healthcheck` uses it when set. New gauge
   `chronicle_pulse_outbox_pending`.
+
+### Fixed
+
+- Container image: `/data` exists in the image and is owned by the non-root user, so a fresh named volume lets the
+  server start (it failed with `permission denied` on `/data/chronicle.db`). CI now smoke-tests the image with a fresh
+  volume, a read-only root filesystem and dropped capabilities, and checks `/readyz`.

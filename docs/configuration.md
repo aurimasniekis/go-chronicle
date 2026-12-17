@@ -116,7 +116,9 @@ client's redirect URI (`porch` is `auth.oidc.id`). The server checks the section
 startup and refuses to start when it is incomplete (an issuer without a client ID
 or secret, an unknown provisioning mode or role, `email_domains` or `groups`
 without `jit`); it logs the callback URL it uses. Provider setup, linking and
-what is audited: [integrations](integrations.md#oidc-single-sign-on).
+what is audited: [integrations](integrations.md#oidc-single-sign-on). Users link and
+unlink their identity under Settings → Authentication; the sign-in page shows the
+provider's button only while this section is configured.
 
 ## Settings
 

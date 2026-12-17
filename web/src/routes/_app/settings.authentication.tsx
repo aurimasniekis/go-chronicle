@@ -1,5 +1,5 @@
 import * as React from 'react'
-import { createFileRoute } from '@tanstack/react-router'
+import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useForm } from '@tanstack/react-form'
 import { LogOut } from 'lucide-react'
@@ -13,6 +13,7 @@ import { KVList } from '@/components/ui/kv-list'
 import { Notice } from '@/components/ui/notice'
 import { RelativeTime } from '@/components/ui/time'
 import { RecoveryCodes } from '@/features/auth/RecoveryCodes'
+import { SingleSignOn } from '@/features/auth/SingleSignOn'
 import { TOTPEnrollment } from '@/features/auth/TOTPEnrollment'
 import { Meta, SettingsList, SettingsPage, SettingsRow, SettingsSection } from '@/features/settings/SettingsPage'
 import type { AuthSession, Confirmation, Enrollment, Me } from '@/lib/api/auth-types'
@@ -23,11 +24,22 @@ import { clientName, formatDateTime } from '@/lib/format'
 import { useAppMutation } from '@/lib/mutation'
 import { roleLabel, strongestRole } from '@/lib/roles'
 import { storeSession, useSession } from '@/lib/session'
+import { ssoErrorText } from '@/lib/signin'
 
-export const Route = createFileRoute('/_app/settings/authentication')({ component: Authentication })
+export const Route = createFileRoute('/_app/settings/authentication')({
+  validateSearch: (s: Record<string, unknown>): { sso_error?: string } => (typeof s.sso_error === 'string' ? { sso_error: s.sso_error } : {}),
+  component: Authentication,
+})
 
 function Authentication() {
   const { data: me } = useSession()
+  const { sso_error } = Route.useSearch()
+  // A failed link comes back here with sso_error; show it once and drop it from the address.
+  const [ssoError] = React.useState(() => ssoErrorText(sso_error))
+  const navigate = useNavigate()
+  React.useEffect(() => {
+    if (sso_error) void navigate({ to: '/settings/authentication', search: {}, replace: true })
+  }, [sso_error, navigate])
   if (!me?.user) return null
   return (
     <SettingsPage title="Authentication" description="How you sign in, and where you are signed in.">
@@ -42,6 +54,7 @@ function Authentication() {
         />
       </SettingsSection>
       <SettingsSection title="Password">{me.has_password ? <PasswordForm /> : <p className="text-[13px] text-muted">Your account has no password; you sign in with single sign-on. An administrator can set one.</p>}</SettingsSection>
+      <SingleSignOn error={ssoError} />
       <TwoFactor me={me} />
       <Sessions />
     </SettingsPage>

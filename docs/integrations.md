@@ -519,7 +519,12 @@ to their account signs in; any other is refused (`sso_error=not_allowed`)
 and no account is created. Identities are matched by the provider's issuer
 and subject, never by e-mail address.
 
-A signed-in user links their identity with the API the web interface uses
+In the web interface, **Settings → Authentication → Single sign-on** lists the
+linked identities with an **Unlink** action and has a **Link Porch** button (the
+label is `auth.oidc.label`); both ask for a recent sign-in first. A link that
+fails (for example `linked_elsewhere`) comes back to that page with the reason.
+The sign-in page shows **Continue with Porch** only when `auth.oidc` is set. The
+same works with the API the web interface uses
 (`/api/v1/auth`, described in `api/openapi.yaml` under *Single sign-on*):
 
 | Endpoint | What it does |

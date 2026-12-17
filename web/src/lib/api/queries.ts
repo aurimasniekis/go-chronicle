@@ -32,6 +32,11 @@ export const authSessionsQuery = queryOptions({
   queryFn: ({ signal }) => request<AuthSession[]>('/auth/sessions', { signal }),
 })
 
+export const identitiesQuery = queryOptions({
+  queryKey: ['auth-identities'],
+  queryFn: async ({ signal }) => (await api.get('/auth/identities', { signal })).identities ?? [],
+})
+
 export const tokensQuery = queryOptions({
   queryKey: ['tokens'],
   queryFn: ({ signal }) => request<ApiToken[]>('/auth/tokens', { signal }),

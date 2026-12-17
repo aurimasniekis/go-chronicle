@@ -24,6 +24,9 @@ export function SingleSignOn({ error }: { error?: string }) {
   const q = useQuery(identitiesQuery)
   const [confirm, setConfirm] = React.useState<Identity>()
   const providers = me?.providers ?? []
+  // A provider with a linked identity has nothing to link again.
+  const linked = new Set((q.data ?? []).map((i) => i.provider))
+  const linkable = providers.filter((p) => !linked.has(p.id))
   const next = '/settings/authentication'
 
   // Unlinking asks for a recent sign-in first (useAppMutation repeats it after that).
@@ -69,7 +72,7 @@ export function SingleSignOn({ error }: { error?: string }) {
           </SettingsList>
         ))}
       <div className="mt-3 flex flex-wrap gap-2">
-        {providers.map((p) => (
+        {linkable.map((p) => (
           <Button key={p.id} onClick={() => link.mutate(p.id)} disabled={link.isPending}>
             <Link2 aria-hidden="true" /> {link.isPending ? 'Opening…' : `Link ${p.label}`}
           </Button>

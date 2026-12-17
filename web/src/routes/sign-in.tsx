@@ -20,7 +20,8 @@ export const Route = createFileRoute('/sign-in')({
   beforeLoad: async ({ context, search }) => {
     const me = await context.queryClient.fetchQuery(sessionQuery)
     if (stepFor(me) === 'done') {
-      // A failed link flow ends here, as go-x has one failure path: back to where the user linked.
+      // A failed single sign-on, whether it linked an account or reauthenticated the user, ends here with sso_error.
+      // The server has one failure path for both, so the user goes to Settings → Authentication, which shows the reason.
       if (search.sso_error) throw redirect({ href: `/settings/authentication?sso_error=${encodeURIComponent(search.sso_error)}` })
       throw redirect({ href: safeNext(search.next) })
     }

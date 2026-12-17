@@ -192,8 +192,9 @@ Authentication is go-x `auth/webapi` (`internal/app/app.go`):
 - Limits: the chain cannot stop someone who can rewrite the whole database
   from rewriting the whole chain or dropping the newest entries. Record the
   head hash elsewhere to detect that.
-- Audit retention (`retention.audit_days`) is not yet implemented; entries
-  are kept indefinitely.
+- Audit retention (`retention.audit_days`, default 365) cuts the oldest
+  entries; each cut appends an `audit.pruned` entry with the anchor hash, so
+  what remains still verifies.
 
 ## Out of scope / known limits
 

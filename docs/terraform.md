@@ -1,5 +1,7 @@
 # Terraform
 
+<!-- #region setup -->
+
 Chronicle serves a [TerraLink](https://github.com/aurimasniekis/terraform-provider-terralink) Link named `chronicle`.
 Terraform, through the `aurimasniekis/terralink` provider, manages what the web app's Calendars, MCP Clients, Webhooks
 and Settings pages manage. It goes through the same services, with the same checks, permissions and audit log.
@@ -148,7 +150,11 @@ resource "tl_chronicle_settings" "google" {
 }
 ```
 
+<!-- #endregion setup -->
+
 ## Resources
+
+<!-- #region resources -->
 
 ### `tl_chronicle_calendar`
 
@@ -156,18 +162,19 @@ resource "tl_chronicle_settings" "google" {
 |---|---|---|
 | `calendar` | required, replaces | The calendar to adopt: its ID or its alias at the time. |
 | `policy` | required | `hidden`, `availability_only`, `read_only`, `approval_required` or `auto_approve`: the most any MCP client may do. |
-| `display_name`, `alias`, `color_override`, `timezone`, `sync_enabled`, `visible` | optional | Left out: kept as the calendar has them. |
+| `display_name`, `alias`, `color_override`, `timezone_override`, `sync_enabled`, `visible` | optional | Left out: kept as the calendar has them. `timezone_override`: an IANA zone, or empty for the provider's. |
 | `restrictions` | optional block | `allow_create`, `allow_update`, `allow_delete`, `allow_attendee_changes`, `allow_series_changes`, `allow_invitations`, `allow_responses`, `allow_move_out`, `own_events_only`, `approve_destructive`, `conflicts` (`warn`, `require_approval`, `reject`), `hidden_fields`. Left out: kept; given: what it leaves out takes the default of a new calendar. |
 | `publishing` | optional block | `enabled`, `privacy` (`busy`, `basic`, `full`), `events`, `offsets_minutes`, `at_start`, `at_end`. Left out: kept; given: what it leaves out takes its default (not published, `basic`, all events, no notifications). |
 | `id`, `account_id`, `account_provider`, `name` | computed | The calendar's ID, its account, the account's provider and the effective name. |
+| `provider_timezone`, `timezone` | computed | The provider's zone, and the zone in effect (the override, else the provider's). |
 
 Creating the resource adopts the calendar and applies the configuration. Destroying it does not remove the calendar:
 it sets the policy back to `hidden`, puts the restrictions of new calendars (the `approvals` settings'
 `default_restrictions`) back and stops publishing. Alias, display name, color, time zone, sync and visibility stay.
 
 A change is refused with a conflict when the calendar changed in Chronicle after Terraform last read it, so a
-change made in the web app is never overwritten unseen: plan again to see it. Discovery puts the provider's time zone
-back when it differs, so a `timezone` override shows as drift after the account is next discovered.
+change made in the web app is never overwritten unseen: plan again to see it. The provider's time zone is kept apart
+from `timezone_override`, so discovery never undoes an override.
 
 ### `tl_chronicle_mcp_client`
 
@@ -178,7 +185,7 @@ back when it differs, so a `timezone` override shows as drift after the account 
 | `description`, `expires_at` (RFC 3339) | optional | |
 | `enabled` | optional, default `true` | A disabled client's tokens are refused. |
 | `tools` | optional | The tools the client may call; left out: all. |
-| `rate_per_minute` | optional, default `120` | Tool calls per minute. |
+| `rate_per_minute` | optional, default `120` | Tool calls per minute; 0: no limit. |
 | `grants` | optional map | Calendar alias or ID → `availability`, `read`, `propose` or `write`. A client's access to a calendar is the lower of its grant and the calendar's policy. |
 | `token` | computed, sensitive | The bearer token Terraform issued for the MCP endpoint. |
 | `token_version` | optional | Raise it to issue a new token; the one Terraform issued before is revoked. |
@@ -196,6 +203,10 @@ replace the secret. A destination on a private network must first be allowed in 
 the fields of the API's `GET /api/v1/settings/<section>`. `effective` shows the whole section as Chronicle uses it.
 `pulse` and `google` take their secret in `secret_wo`: the NATS `.creds` file Pulse issued for Chronicle, and the
 OAuth client secret. Changing the `pulse` section needs `publishing:manage`; the others `settings:manage`.
+
+<!-- #endregion resources -->
+
+<!-- #region behaviour -->
 
 ## How it behaves
 
@@ -222,3 +233,5 @@ OAuth client secret. Changing the `pulse` section needs `publishing:manage`; the
   `secret_version` is raised.
 - **Permissions.** Each operation needs `terralink:manage` and the token's permission for it. Without one, the provider
   reports `permission_denied` and names the permission. What Terraform does is in the audit log under the token's owner.
+
+<!-- #endregion behaviour -->

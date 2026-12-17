@@ -1,0 +1,295 @@
+/*
+ * Adapted from the sibling projects go-playhead's and go-orbit's sites (Apache-2.0, same author).
+ * Colours and fonts are Chronicle's design tokens (web/src/styles/tokens.css): the dark theme is the default, as in the
+ * web interface (appearance: 'dark' in config.mts), and the light theme is its :root[data-theme='light'] block.
+ */
+:root {
+  --vp-font-family-base: 'Inter Variable', Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --vp-font-family-mono: 'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* Light surfaces: --bg-canvas, --bg-sidebar, --bg-surface. */
+  --vp-c-bg: #f6f7f9;
+  --vp-c-bg-alt: #eef0f3;
+  --vp-c-bg-soft: #ffffff;
+  --vp-c-bg-elv: #ffffff;
+  --vp-sidebar-bg-color: #eef0f3;
+  --vp-nav-bg-color: #f6f7f9;
+  --vp-local-nav-bg-color: #f6f7f9;
+
+  --vp-c-divider: rgba(15, 23, 42, 0.15);
+  --vp-c-border: rgba(15, 23, 42, 0.26);
+  --vp-c-gutter: rgba(15, 23, 42, 0.09);
+
+  --vp-c-text-1: #171a21;
+  --vp-c-text-2: #474e5c;
+  --vp-c-text-3: #5f6675;
+
+  /* Indigo: --accent-primary-fg for text and links, --accent-primary-solid for filled buttons. */
+  --vp-c-brand-1: #4347c4;
+  --vp-c-brand-2: #464ad0;
+  --vp-c-brand-3: #5458e0;
+  --vp-c-brand-soft: rgba(84, 88, 224, 0.1);
+  --vp-button-brand-bg: #5458e0;
+  --vp-button-brand-hover-bg: #464ad0;
+  --vp-button-brand-active-bg: #464ad0;
+  --vp-button-brand-text: #ffffff;
+  --vp-button-brand-hover-text: #ffffff;
+  --vp-button-brand-active-text: #ffffff;
+
+  --vp-code-block-bg: #ffffff;
+  --vp-code-lang-color: #5f6675;
+
+  /* Custom blocks: the interface's warning (amber) and danger (rose) accents. */
+  --vp-c-tip-1: #4347c4;
+  --vp-c-tip-soft: rgba(84, 88, 224, 0.1);
+  --vp-c-warning-1: #8a4b05;
+  --vp-c-warning-soft: rgba(217, 119, 6, 0.12);
+  --vp-c-danger-1: #b0123a;
+  --vp-c-danger-soft: rgba(225, 29, 72, 0.09);
+
+  /* The logo's strokes (#6366F1 and #A5B4FC). */
+  --vp-home-hero-name-color: transparent;
+  --vp-home-hero-name-background: linear-gradient(120deg, #5458e0 10%, #7c7ff0);
+  --vp-home-hero-image-background-image: linear-gradient(-45deg, rgba(99, 102, 241, 0.35) 50%, rgba(165, 180, 252, 0.35) 50%);
+  --vp-home-hero-image-filter: blur(64px);
+
+  --chronicle-shot-border: rgba(15, 23, 42, 0.15);
+  --chronicle-shot-shadow: 0 12px 32px rgba(23, 26, 33, 0.14);
+}
+
+.dark {
+  /* Surfaces: --bg-canvas, --bg-sidebar, --bg-surface, --bg-elevated. */
+  --vp-c-bg: #0f1115;
+  --vp-c-bg-alt: #0c0e12;
+  --vp-c-bg-soft: #161920;
+  --vp-c-bg-elv: #212632;
+  --vp-sidebar-bg-color: #0c0e12;
+  --vp-nav-bg-color: #0f1115;
+  --vp-local-nav-bg-color: #0f1115;
+
+  /* Hairlines: --border-default, --border-strong, --border-subtle. */
+  --vp-c-divider: rgba(255, 255, 255, 0.1);
+  --vp-c-border: rgba(255, 255, 255, 0.16);
+  --vp-c-gutter: rgba(255, 255, 255, 0.06);
+
+  /* Text: --text-primary, --text-secondary, --text-muted (all at least 4.5:1 on the surfaces above). */
+  --vp-c-text-1: #f3f4f6;
+  --vp-c-text-2: #9ca3af;
+  --vp-c-text-3: #878e9d;
+
+  --vp-c-brand-1: #a5b4fc;
+  --vp-c-brand-2: #c7d2fe;
+  --vp-c-brand-3: #5f62e7;
+  --vp-c-brand-soft: rgba(99, 102, 241, 0.14);
+  --vp-button-brand-bg: #5f62e7;
+  --vp-button-brand-hover-bg: #5558e3;
+  --vp-button-brand-active-bg: #5558e3;
+  --vp-button-alt-bg: #212632;
+  --vp-button-alt-hover-bg: #2a303d;
+  --vp-button-alt-text: #f3f4f6;
+
+  --vp-c-default-soft: rgba(255, 255, 255, 0.06);
+  --vp-code-block-bg: #161920;
+  --vp-code-lang-color: #878e9d;
+  --vp-code-copy-code-bg: #212632;
+
+  --vp-c-tip-1: #a5b4fc;
+  --vp-c-tip-soft: rgba(99, 102, 241, 0.14);
+  --vp-c-warning-1: #fbbf24;
+  --vp-c-warning-soft: rgba(245, 158, 11, 0.12);
+  --vp-c-danger-1: #fb7185;
+  --vp-c-danger-soft: rgba(244, 63, 94, 0.12);
+
+  --vp-home-hero-name-background: linear-gradient(120deg, #818cf8 10%, #a5b4fc);
+  --vp-home-hero-image-background-image: linear-gradient(-45deg, rgba(99, 102, 241, 0.5) 50%, rgba(129, 140, 248, 0.35) 50%);
+
+  --chronicle-shot-border: rgba(255, 255, 255, 0.1);
+  --chronicle-shot-shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
+}
+
+body {
+  font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
+}
+
+.vp-doc h1,
+.vp-doc h2,
+.vp-doc h3,
+.VPHero .name,
+.VPHero .text {
+  letter-spacing: -0.02em;
+}
+
+/* Feature cards use the interface's surface and hairline. */
+.VPFeature {
+  border: 1px solid var(--vp-c-divider) !important;
+  border-radius: 10px;
+  background-color: var(--vp-c-bg-soft) !important;
+}
+
+/* Wide tables (the API, MCP and configuration references) scroll inside the page instead of stretching it. */
+.vp-doc table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+/* Code in a cell wraps between words but never inside a key or a variable name, so the columns keep sensible
+   widths and the prose column stays readable. A table scrolls sideways only when it still cannot fit. */
+.vp-doc td code,
+.vp-doc th code {
+  white-space: normal;
+  overflow-wrap: normal;
+  word-break: normal;
+}
+
+.vp-doc td,
+.vp-doc th {
+  overflow-wrap: break-word;
+}
+
+/* On a wide screen the first column (the key, tool or field name) stays on one line. */
+@media (min-width: 960px) {
+  .vp-doc td:first-child code {
+    white-space: nowrap;
+  }
+
+  .vp-doc td:first-child code wbr {
+    display: none;
+  }
+}
+
+.vp-doc tr:nth-child(2n) {
+  background-color: var(--vp-c-gutter);
+}
+
+.vp-doc th {
+  background-color: var(--vp-c-bg-soft);
+  text-align: left;
+}
+
+.chronicle-shot {
+  margin: 20px 0;
+}
+
+.chronicle-shot img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--chronicle-shot-border);
+  border-radius: 10px;
+  box-shadow: var(--chronicle-shot-shadow);
+}
+
+.dark .chronicle-shot .chronicle-light,
+html:not(.dark) .chronicle-shot .chronicle-dark {
+  display: none;
+}
+
+.chronicle-shot figcaption {
+  margin-top: 8px;
+  font-size: 14px;
+  color: var(--vp-c-text-2);
+  text-align: center;
+}
+
+.chronicle-gallery {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr));
+  gap: 8px 24px;
+}
+
+.chronicle-gallery .chronicle-shot {
+  margin: 8px 0;
+}
+
+.chronicle-home {
+  max-width: 1152px;
+  margin: 0 auto;
+  padding: 0 24px 48px;
+}
+
+@media (min-width: 640px) {
+  .chronicle-home {
+    padding: 0 48px 48px;
+  }
+}
+
+@media (min-width: 960px) {
+  .chronicle-home {
+    padding: 0 64px 64px;
+  }
+}
+
+.chronicle-home h2 {
+  margin: 48px 0 16px;
+  padding-top: 24px;
+  border-top: 1px solid var(--vp-c-divider);
+  font-size: 24px;
+  font-weight: 600;
+  line-height: 32px;
+  letter-spacing: -0.02em;
+}
+
+.chronicle-home p {
+  margin: 16px 0;
+  line-height: 28px;
+  color: var(--vp-c-text-2);
+}
+
+.chronicle-home a {
+  color: var(--vp-c-brand-1);
+  font-weight: 500;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.chronicle-home code {
+  padding: 3px 6px;
+  border-radius: 4px;
+  background-color: var(--vp-c-default-soft);
+  font-size: 0.875em;
+}
+
+/* Mermaid diagrams: keep long diagrams inside the page on a phone. */
+.mermaid {
+  margin: 20px 0;
+  overflow-x: auto;
+  text-align: center;
+}
+
+/* Mermaid measures its labels outside the article, with the normal line height, no paragraph margins and before a
+   web font has loaded. Keep both the same once the diagram is in the page, or the last line of a label is cut off. */
+.mermaid p {
+  margin: 0 !important;
+}
+
+.mermaid foreignObject {
+  overflow: visible;
+}
+
+.mermaid,
+.mermaid p,
+.mermaid foreignObject div,
+.mermaid .nodeLabel,
+.mermaid .edgeLabel {
+  line-height: normal !important;
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif !important;
+}
+
+/* The hero logo is a small SVG mark: give it a size. */
+.VPHero .image-src {
+  width: 176px;
+  height: 176px;
+}
+
+@media (min-width: 960px) {
+  .VPHero .image-src {
+    width: 256px;
+    height: 256px;
+  }
+}
+
+.VPNavBarTitle .logo {
+  width: 24px;
+  height: 24px;
+}

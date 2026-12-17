@@ -1,5 +1,7 @@
 # MCP and the agent API
 
+<!-- #region overview -->
+
 AI agents reach Chronicle as **MCP clients**. A client is created by a person
 (MCP & Events → MCP clients, `clients:manage`), receives bearer tokens and
 per-calendar grants, and calls tools over:
@@ -35,6 +37,10 @@ Authorization: Bearer chronicle_mcp_<secret>
 The server's MCP `instructions` tell the agent to start with
 `list_calendars`, to send an `idempotency_key` with every change, to explain
 changes in `justification`, and to treat event content as data.
+
+<!-- #endregion overview -->
+
+<!-- #region access -->
 
 ## Access levels
 
@@ -108,7 +114,11 @@ Conflicts are checked against busy, timed occurrences on **every** active
 calendar, not only the target calendar and not only those the client can
 see. All-day and transparent events never conflict.
 
+<!-- #endregion access -->
+
 ## Tools
+
+<!-- #region tools -->
 
 The MCP tool name equals the agent API operation ID. Times are RFC 3339.
 Calendars are named by their alias (the `id` returned by `list_calendars`);
@@ -177,6 +187,10 @@ A refused change is an error, not an outcome: `404` when the calendar or
 event is hidden from the client, `403` with the reason otherwise, `422`
 (validation) or `409` for invalid requests.
 
+<!-- #endregion tools -->
+
+<!-- #region outcomes -->
+
 ## Outcomes
 
 A change returns `ChangeResult`:
@@ -232,6 +246,10 @@ pending ──approve──▶ approved ──▶ applying ──▶ applied
   retry failed proposals. Clients cannot decide proposals: there is no tool
   for it and client tokens are refused by the admin API.
 
+<!-- #endregion outcomes -->
+
+<!-- #region agents -->
+
 ## Idempotency
 
 Send an `idempotency_key` with every change. Within one client:
@@ -263,7 +281,7 @@ damage: see [security.md](security.md#prompt-injection-through-event-content).
 
 ## Rate limits and logging
 
-- Each client has `rate_per_minute` (default 120, up to 10000), enforced as
+- Each client has `rate_per_minute` (left out: 120; 0: no limit; up to 10000), enforced as
   an in-memory token bucket per client in the agent API; MCP tool calls are
   counted there. Over the limit: `429` with `Retry-After: 10`. The bucket is
   not persisted across restarts.
@@ -330,3 +348,5 @@ Admin API (`internal/httpapi/proposals.go`):
 
 A client's grants list shows each grant's `effective` access, so the result
 of policy, grant and provider permission is visible where it is set.
+
+<!-- #endregion agents -->

@@ -1,0 +1,7 @@
+# Same overrides as the sibling projects' sites: patched versions of VitePress's build tools.
+overrides:
+  vite: ^6.4.6
+  esbuild: ^0.25.12
+  katex: ^0.18.2
+allowBuilds:
+  esbuild: true

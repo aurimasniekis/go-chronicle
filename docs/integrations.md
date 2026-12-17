@@ -3,6 +3,8 @@
 This document covers the calendar providers Chronicle reads from and writes
 to (Google, CalDAV) and the destinations it publishes to (Pulse, webhooks).
 
+<!-- #region providers -->
+
 ## Google
 
 Chronicle uses the Google Calendar API v3 with OAuth 2.0 (authorization code
@@ -151,6 +153,10 @@ CalDAV URLs are chosen by people, so requests go through go-x `netpolicy`
 `chronicle`/`chronicle` and `other`/`other`. Allow it in **Settings →
 CalDAV**: `allowed_networks: ["127.0.0.1/32"]`, `allow_http: true`.
 
+<!-- #endregion providers -->
+
+<!-- #region pulse -->
+
 ## Pulse
 
 [Pulse](https://github.com/aurimasniekis/go-pulse) is an event bus on NATS.
@@ -180,7 +186,11 @@ Implementation: `internal/publish/pulse.go`, `internal/publish/publish.go`.
 backlog; `POST /api/v1/publishing/pulse/test` connects once. The readiness
 check reports Pulse as an optional dependency.
 
+<!-- #endregion pulse -->
+
 ### Subjects and types
+
+<!-- #region event-types -->
 
 ```
 <prefix>.<domain>.<action>.<calendar>
@@ -214,6 +224,10 @@ other than `a-z 0-9 _ -` replaced by `_`. Example:
 | `chronicle.webhook.test.v1` | `webhook.test` | A webhook's test button; webhooks only, never Pulse. |
 
 The catalogue is also served at `GET /api/v1/publishing/event-types`.
+
+<!-- #endregion event-types -->
+
+<!-- #region published -->
 
 ### What is published
 
@@ -257,6 +271,10 @@ Event payload (`data`):
   "origin": {"proposal_id": "prp_...", "client_id": "mcp_..."}
 }
 ```
+
+<!-- #endregion published -->
+
+<!-- #region webhooks -->
 
 ## Webhooks
 
@@ -377,6 +395,10 @@ Webhook URLs use the same SSRF protection as CalDAV with their own settings
 checked when the webhook is saved and again at every delivery, and the
 address is checked after DNS resolution on every connection.
 
+<!-- #endregion webhooks -->
+
+<!-- #region terralink -->
+
 ## Terralink
 
 Terralink lets Terraform manage Chronicle's configuration through the
@@ -408,3 +430,5 @@ Authentication is a person's API token (Settings → API Tokens) sent as
 what it changes: `calendars:manage`, `clients:manage`, `publishing:manage`
 (webhooks, Pulse settings) or `settings:manage`. Changes go through the same
 services, validation and audit log as the admin API.
+
+<!-- #endregion terralink -->

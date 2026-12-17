@@ -110,19 +110,16 @@ tagged release yet). Known defects are listed at the end.
 
 ### Retention
 
-- `retention.audit_days` is stored and shown but not applied; audit events
-  are never pruned (go-x `auditchain` has `Prune`; it is not called).
-- `retention.deleted_events_days` is stored but not applied; nothing uses it.
-- `sync.history_days` bounds only the expansion of recurring series. Google
-  synchronization lists all history (no `timeMin`), and old events are never
-  deleted.
+- `sync.history_days` bounds full listings (Google `timeMin`) and the
+  expansion of recurring series; CalDAV lists all history, so its old events
+  are kept as long as the calendar is synchronized.
 
 ### Providers
 
 - Google push notifications (watch channels) are not implemented;
   synchronization polls every `sync.interval_minutes`.
-- Google's native `events.move` is implemented in the Google client but not
-  used; moves are a create in the target and a delete in the source.
+- Moves are a create in the target and a delete in the source, also within
+  one Google account (Google's native `events.move` is not used).
 - CalDAV scheduling (iTIP/iMIP, `SCHEDULE-AGENT`) is not implemented;
   `send_updates` does nothing on CalDAV and attendee changes do not notify.
 - CalDAV calendars get no time zone from the server
@@ -132,8 +129,7 @@ tagged release yet). Known defects are listed at the end.
 
 ### MCP
 
-- Rate limits are in memory and reset at restart; "unlimited" cannot be set
-  (0 means the default 120).
+- Rate limits are in memory and reset at restart.
 - Proposals carry no reviewer restriction: a reviewer can approve changes
   regardless of who asked.
 
@@ -146,21 +142,11 @@ tagged release yet). Known defects are listed at the end.
 ### Operations
 
 - No tagged releases, release binaries or published images.
-- `chronicle healthcheck` always probes `127.0.0.1:8090`.
 - Builds set only `main.version`; commit and build date are empty.
 - No backup command; back up the data directory (database, snapshots) and
   the master key.
 
 ## Known defects
 
-Open defects, with code references. Those found while documenting are fixed
-except the ones below.
-
-| Area | Defect | Where |
-| --- | --- | --- |
-| Catalog | The provider's time zone and an administrator's override share one column; rediscovery (every 12 h) or a refresh can overwrite the override. | `internal/catalog/catalog.go` (`Discovered`) |
-| Retention | `retention.audit_days` and `retention.deleted_days` are stored but not applied; `sync.history_days` applies only to full listings, which drop older events. | `internal/settings/settings.go`, `internal/syncer/syncer.go` |
-| MCP clients | `rate_per_minute: 0` means the default (120), so no client can be unlimited; buckets are in memory and reset on restart. | `internal/clients/clients.go` |
-| Accounts | Removing a Google account revokes its authorization before deleting it; if the delete then fails, the account stays with a revoked token (it shows *needs sign-in*, and removing it again works). | `internal/httpapi/calendars.go` (`delete-account`) |
-| Code | `connector.Mover` and `google.Client.Move` are unused (moves are copy and delete); the `idempotency_keys` table, `oauth_states.account_id` and `accounts.sync_interval_s` are unused. | `internal/connector`, `migrations/` |
-| Schema | The comment on `calendars` in `migrations/0002_calendars.sql` says new calendars are not synchronized; they are. Applied migrations are checksummed, so it stays. | `migrations/0002_calendars.sql` |
+None known. Defects found while documenting are fixed; what remains
+unimplemented is listed above.

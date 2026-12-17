@@ -1,3 +1,5 @@
+<!-- #region architecture -->
+
 # Architecture
 
 Chronicle is one Go process with an embedded web interface and one SQLite
@@ -266,10 +268,14 @@ Retention (`App.retain`):
 | `mcp_requests` | older than `retention.requests_days` |
 | Notifications no longer pending, idempotency records | older than 7 days |
 
-`retention.audit_days` and `retention.deleted_events_days` are stored but not
-yet implemented.
+| Audit chain | events older than `retention.audit_days`, as a prefix cut (what remains still verifies) |
+| The copy of a calendar no longer synchronized (turned off, or gone at the provider) | `retention.deleted_events_days` after its last synchronization; turned on again, it starts with a first synchronization |
+
+<!-- #endregion architecture -->
 
 ## Health and metrics
+
+<!-- #region health -->
 
 `/readyz` checks the database (required), that the data directory is
 writable, free disk space (at least 512 MiB), and the Pulse connection
@@ -289,3 +295,5 @@ database at scrape time (`internal/store/collector.go`):
 | `chronicle_webhook_deliveries` | `status` | Webhook deliveries by status. |
 | `chronicle_mcp_requests_last_hour` | `outcome` | MCP and agent API calls in the last hour. |
 | `chronicle_change_executions_uncertain` | | Provider writes whose outcome is not yet known. |
+
+<!-- #endregion health -->

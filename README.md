@@ -1,5 +1,7 @@
 # Chronicle
 
+<!-- #region intro -->
+
 Chronicle is a self-hosted calendar aggregation service. It keeps a local,
 synchronized copy of Google Calendar and CalDAV calendars and gives AI agents
 controlled access to them over MCP:
@@ -27,6 +29,10 @@ controlled access to them over MCP:
   [Terralink](docs/terraform.md).
 
 The server is one static Go binary with the web interface embedded.
+
+<!-- #endregion intro -->
+
+<!-- #region quick-start -->
 
 ## Quick start
 
@@ -77,10 +83,14 @@ Other commands of the binary:
 | `chronicle config [-env]` | Print an example configuration file, or the table of environment variables. |
 | `chronicle openapi` | Print the OpenAPI document of the admin API. |
 | `chronicle version [-json]` | Print version information. |
-| `chronicle healthcheck` | Probe `http://127.0.0.1:8090/readyz` and exit non-zero when not ready. |
+| `chronicle healthcheck` | Probe `/readyz` at `CHRONICLE_HTTP_LISTEN` (default `127.0.0.1:8090`) and exit non-zero when not ready. |
 
 Every command that opens the server accepts `-config <file>` (default
 `chronicle.yaml` if present) and flags for each configuration key.
+
+<!-- #endregion quick-start -->
+
+<!-- #region first-steps -->
 
 ## First steps
 
@@ -119,6 +129,10 @@ Every command that opens the server accepts `-config <file>` (default
 5. **Review proposals** on the Approvals page, which is the home page for
    anyone with `proposals:read`.
 
+<!-- #endregion first-steps -->
+
+<!-- #region web-interface -->
+
 ## Web interface
 
 | Screen | Contents |
@@ -133,10 +147,18 @@ Pages and actions are shown according to the signed-in user's role
 (`viewer`, `reviewer`, `manager`, `admin`; see
 [docs/security.md](docs/security.md#people-roles-and-sessions)).
 
+<!-- #endregion web-interface -->
+
 ## Documentation
+
+The documentation is also published as a website,
+<https://aurimasniekis.github.io/go-chronicle/>, built from these files
+(`make site`; see [Publishing the site](site/development/publishing.md)).
 
 | Document | Contents |
 | --- | --- |
+| [docs/installation.md](docs/installation.md) | Running Chronicle for real: the container image, the binary, going live, upgrading. |
+| [docs/backup.md](docs/backup.md) | What to back up, restoring, retention. |
 | [docs/architecture.md](docs/architecture.md) | Components, data flow, storage and background jobs. |
 | [docs/calendar-model.md](docs/calendar-model.md) | Normalized events, time zones, recurrence, scopes and occurrences. |
 | [docs/mcp.md](docs/mcp.md) | MCP tools, access levels, outcomes, idempotency and rate limits. |

@@ -1,0 +1,100 @@
+# Installation
+
+Chronicle is one static binary with the web interface embedded, and keeps all
+of its state in one data directory. This document covers running it for real
+use; to try it out first, see the [quick start](../README.md#quick-start).
+
+There is no tagged release yet, so there are no published binaries or images:
+build them from the repository.
+
+## Container image
+
+The `Dockerfile` builds the web interface with Node 24 and the server with Go
+(`CGO_ENABLED=0`) into a distroless static image that runs as a non-root user:
+
+```sh
+make image                     # docker build -t chronicle:dev .
+```
+
+| Property | Value |
+| --- | --- |
+| Entry point | `chronicle serve` |
+| Listen address | `CHRONICLE_HTTP_LISTEN=0.0.0.0:8090` (port 8090) |
+| Data | `CHRONICLE_DATA_DIR=/data`, a volume |
+| Health check | `chronicle healthcheck`, which asks `/readyz` at the address in `CHRONICLE_HTTP_LISTEN` |
+
+Run it with a volume for the data, the master key kept outside that volume,
+and the public address the server is reached at:
+
+```sh
+head -c 32 /dev/urandom | base64 > master.key     # once; keep it safe
+
+docker run -d --name chronicle \
+  -p 127.0.0.1:8090:8090 \
+  -v chronicle-data:/data \
+  -v "$PWD/master.key:/run/secrets/chronicle_master_key:ro" \
+  -e CHRONICLE_SECRETS_MASTER_KEY_FILE=/run/secrets/chronicle_master_key \
+  -e CHRONICLE_HTTP_EXTERNAL_URL=https://chronicle.example.com \
+  -e CHRONICLE_BOOTSTRAP_PASSWORD='choose-a-password' \
+  chronicle:dev
+```
+
+`chronicle healthcheck` reads only the `CHRONICLE_HTTP_LISTEN` variable (an
+unspecified host becomes `127.0.0.1`; without the variable it asks
+`127.0.0.1:8090`), so change the listen address with that variable rather than
+with a flag or the YAML file.
+
+`deploy/docker-compose.yml` runs the same image next to a Radicale CalDAV
+server for trying things out; it keeps the generated master key in the data
+volume, which is not what you want for real use.
+
+## From source
+
+Requires Go (see `go.mod`), Node.js 24 and pnpm.
+
+```sh
+make web build        # the web interface, then bin/chronicle
+```
+
+`bin/chronicle` is a static binary with no runtime dependencies. Copy it to
+the server and run `chronicle serve` under a service manager, with the
+configuration in `chronicle.yaml` in its working directory, a file given with
+`-config`, or `CHRONICLE_*` environment variables
+([configuration](configuration.md#bootstrap-configuration)). Without
+`data.dir` the state goes to `./data`.
+
+## Before going live
+
+- **External URL.** Set `http.external_url` to the origin people and MCP
+  clients use, such as `https://chronicle.example.com`. Sign-in, the CSRF
+  check, the session cookie's `Secure` flag and the Google redirect URI all
+  depend on it.
+- **TLS.** Run behind a reverse proxy that terminates TLS, or give
+  `http.tls_cert` and `http.tls_key`. Google refuses to connect accounts
+  unless the external URL is https (or `localhost`).
+- **Reverse proxy.** List the proxy in `http.trusted_proxies`, and do not let
+  it buffer `/mcp` and `/api/v1/changes`
+  ([reverse proxies](configuration.md#reverse-proxies)).
+- **Master key.** Supply `secrets.master_key` from outside the data
+  directory. Without it Chronicle creates `<data dir>/master.key` on first
+  start and logs a warning. Losing the key makes every stored credential
+  unreadable ([credential storage](security.md#credential-storage)).
+- **First administrator.** `bootstrap.password` creates the first
+  administrator only while no user exists. Alternatively run
+  `chronicle create-admin`, which reads the password from one line of
+  standard input. Sign in, then add a second factor under
+  **Settings → Authentication**.
+- **Monitoring.** `/healthz` and `/readyz` need no sign-in; `/metrics` needs
+  `settings:read` ([health and metrics](architecture.md#health-and-metrics)).
+
+## Upgrading
+
+Build the new version and restart the server with the same data directory and
+master key. Database migrations run at start; before they change anything, a
+copy of the database is written to the `snapshots` directory next to the
+database file, and the three most recent copies are kept. To go back after a
+failed upgrade, stop the server, put the snapshot in place of the database
+file (removing its `-wal` and `-shm` files), and start the previous build.
+
+Only one process can open the database at a time: a second `chronicle serve`
+on the same data directory is refused.

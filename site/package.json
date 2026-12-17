@@ -1,0 +1,25 @@
+{
+  "name": "chronicle-site",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "packageManager": "pnpm@11.23.0",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "scripts": {
+    "dev": "node scripts/gen-api.mjs && vitepress dev",
+    "build": "node scripts/gen-api.mjs && node scripts/check-shots.mjs && vitepress build",
+    "preview": "vitepress preview",
+    "gen:api": "node scripts/gen-api.mjs",
+    "check:shots": "node scripts/check-shots.mjs"
+  },
+  "devDependencies": {
+    "@fontsource-variable/inter": "5.3.1",
+    "@fontsource-variable/jetbrains-mono": "5.3.1",
+    "mermaid": "11.17.2",
+    "vitepress": "1.6.4",
+    "vitepress-plugin-mermaid": "2.0.17",
+    "yaml": "2.9.1"
+  }
+}

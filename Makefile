@@ -85,3 +85,26 @@ dev: web/node_modules
 # Calendars and events in the local Radicale, connected to the dev server.
 seed:
 	./scripts/dev-seed.py
+
+# ---- Documentation website (site/, VitePress; needs Node and pnpm) ----
+# Built from docs/, README.md, CONTRIBUTING.md, SECURITY.md and api/openapi.yaml; the build fails on a dead link, a
+# link to a heading no page shows, or a missing screenshot. Output: site/.vitepress/dist.
+
+.PHONY: site site-dev site-check site-shots
+
+site:
+	cd site && pnpm install --frozen-lockfile && pnpm run build
+
+site-dev:
+	cd site && pnpm install --frozen-lockfile && pnpm run dev
+
+# The screenshot references alone, without a build.
+site-check:
+	cd site && pnpm run check:shots
+
+# Retake the screenshots in site/public/screenshots from the real web interface, with sample calendars on a throwaway
+# Radicale in Docker (needs bin/chronicle with the interface, the web and site dependencies and Playwright's Chromium:
+# make web build, cd web && pnpm exec playwright install chromium).
+site-shots: web/node_modules
+	cd site && pnpm install --frozen-lockfile
+	node site/scripts/take-shots.mjs

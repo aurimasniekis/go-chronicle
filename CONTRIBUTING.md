@@ -65,6 +65,12 @@ Mark breaking changes with `!` after the type or a `BREAKING CHANGE:` footer.
 Update `docs/` when behaviour, configuration or the API changes. Describe
 only what the code does; mark planned work as not yet implemented.
 
+The documentation website in `site/` includes `docs/`, `README.md`, this
+file and `SECURITY.md` rather than copying them, so edit the files here, not
+under `site/`. `make site` builds it and fails on a dead link, including a
+link to a heading that no page shows; see
+[Publishing the site](site/development/publishing.md).
+
 ## License
 
 By contributing you agree that your contributions are licensed under the

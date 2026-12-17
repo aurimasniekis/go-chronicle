@@ -100,7 +100,7 @@ working days and hours) to everyone who may see calendars.
 | Setting | Default | Notes |
 | --- | --- | --- |
 | `service_name` | `Chronicle` | Shown in the interface. |
-| `timezone` | `UTC` | IANA zone of the owner: default for display, availability, agendas, and for calendars without a zone when writing. |
+| `timezone` | the server's | IANA zone of the owner: default for display, availability, agendas, and for calendars without a zone when writing. Until it is saved, Chronicle uses the zone of the machine it runs on: `TZ`, else the zone `/etc/localtime` links to, else `UTC`. In a container, set `TZ` (for example `TZ=Europe/Vilnius`); zone data is built into the binary. |
 | `date_format` | `iso` | `iso` (2026-03-12), `eu` (12/03/2026), `us` (03/12/2026). |
 | `time_format` | `24h` | `24h` or `12h`. |
 | `week_start` | `monday` | `monday`, `sunday`, `saturday`. |
@@ -143,8 +143,8 @@ capped at 10), at most `max_backoff_minutes`, or the provider's
 | `proposals_days` | 180 | Proposals no longer pending, approved or applying; 0 = never. |
 | `deliveries_days` | 30 | Succeeded and dead webhook deliveries, published events, published outbox rows; 0 = never. |
 | `requests_days` | 30 | MCP request log; 0 = never. |
-| `audit_days` | 365 | **Not yet implemented**: audit events are never deleted. |
-| `deleted_events_days` | 30 | **Not yet implemented**. |
+| `audit_days` | 365 | Audit events, cut from the oldest so the rest still verifies; 0 = never. |
+| `deleted_events_days` | 30 | Events of a calendar no longer synchronized (turned off, or gone at the provider), after its last synchronization; 0 = never. Turned on again, the calendar starts over with a first synchronization. |
 
 Retention runs every 10 minutes. Notifications and idempotency records are
 always deleted after 7 days.
@@ -172,7 +172,7 @@ Set on the Calendars page (`PUT /api/v1/calendars/{id}`, `calendars:manage`,
 | --- | --- |
 | `display_name`, `color_override` | Display; empty keeps the provider's name and colour. |
 | `alias` | Lowercase letters, digits, `-`, `_`; how MCP clients, subjects and webhooks name the calendar. |
-| `timezone` | IANA zone; empty keeps the provider's. |
+| `timezone_override` | IANA zone, or empty for the provider's. The provider's zone (`provider_timezone`) is kept apart and never replaces an override; `timezone` in the response is the zone in effect. |
 | `sync_enabled` | Synchronize the calendar; off also hides it from clients. |
 | `visible` | Shown in the web interface's calendar views. |
 | `policy` | MCP access level ([mcp.md](mcp.md#access-levels)). |

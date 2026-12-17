@@ -1,4 +1,0 @@
-{"v":1,"run_id":"run_01ma1zyhs9npaqcqawjecgah8m","seq":1,"time":"2026-12-17T12:34:34.923594Z","type":"run.state","source":"server","payload":{"state":"queued"}}
-{"v":1,"run_id":"run_01ma1zyhs9npaqcqawjecgah8m","seq":2,"time":"2026-12-17T12:34:34.944982Z","type":"run.state","source":"server","payload":{"state":"assigned","message":"Assigned to screen-agent."}}
-{"v":1,"run_id":"run_01ma1zyhs9npaqcqawjecgah8m","seq":3,"time":"2026-12-17T12:34:34.960452Z","type":"run.state","source":"server","payload":{"state":"running"}}
-{"v":1,"run_id":"run_01ma1zyhs9npaqcqawjecgah8m","seq":4,"time":"2026-12-17T12:34:35.809047Z","type":"run.state","source":"server","payload":{"state":"failed","reason":"test","message":"The test ended it."}}

@@ -12,3 +12,4 @@
 *.db-wal
 *.db-shm
 .DS_Store
+/web/.e2e/

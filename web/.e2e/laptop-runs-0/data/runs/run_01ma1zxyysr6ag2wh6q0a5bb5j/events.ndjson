@@ -1,2 +1,0 @@
-{"v":1,"run_id":"run_01ma1zxyysr6ag2wh6q0a5bb5j","seq":1,"time":"2026-12-17T12:34:15.643952Z","type":"run.state","source":"server","payload":{"state":"queued"}}
-{"v":1,"run_id":"run_01ma1zxyysr6ag2wh6q0a5bb5j","seq":2,"time":"2026-12-17T12:34:24.343874Z","type":"run.state","source":"server","payload":{"state":"cancelled","reason":"cancelled_by_user","message":"Cancelled by admin."}}

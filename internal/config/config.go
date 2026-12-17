@@ -27,11 +27,12 @@ type Config struct {
 
 // HTTP configures the listener.
 type HTTP struct {
-	Listen         string   `yaml:"listen" default:"127.0.0.1:8090" desc:"Address to listen on."`
-	ExternalURL    string   `yaml:"external_url" desc:"Origin browsers, MCP clients and OAuth callbacks use, such as https://chronicle.example.com. Default: http:// and the listen address."`
-	TrustedProxies []string `yaml:"trusted_proxies" desc:"Addresses or prefixes of reverse proxies whose X-Forwarded-For is believed."`
-	TLSCert        string   `yaml:"tls_cert" desc:"PEM certificate file; enables HTTPS together with tls_key."`
-	TLSKey         string   `yaml:"tls_key" desc:"PEM private key file."`
+	Listen           string   `yaml:"listen" default:"127.0.0.1:8090" desc:"Address to listen on."`
+	ExternalURL      string   `yaml:"external_url" desc:"Origin browsers, MCP clients and OAuth callbacks use, such as https://chronicle.example.com. Default: http:// and the listen address."`
+	TrustedProxies   []string `yaml:"trusted_proxies" desc:"Addresses or prefixes of reverse proxies whose X-Forwarded-For is believed."`
+	TLSCert          string   `yaml:"tls_cert" desc:"PEM certificate file; enables HTTPS together with tls_key."`
+	TLSKey           string   `yaml:"tls_key" desc:"PEM private key file."`
+	ManagementListen string   `yaml:"management_listen" desc:"Address of a second, plain-HTTP listener that serves /metrics without authentication, plus /healthz and /readyz. Empty: none. Keep it on a private network."`
 }
 
 // Data configures where state is kept.

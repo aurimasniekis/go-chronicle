@@ -23,6 +23,12 @@ func TestCollector(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	for _, r := range []struct{ id, pub, dead string }{{"a", "NULL", "NULL"}, {"b", "NULL", "NULL"}, {"c", "1", "NULL"}, {"d", "NULL", "1"}} {
+		if _, err := st.Write().ExecContext(t.Context(), `INSERT INTO event_outbox (id, subject, payload, created_at, next_attempt_at, published_at, dead_at)
+			VALUES (?, 's', x'00', 1, 1, `+r.pub+`, `+r.dead+`)`, r.id); err != nil {
+			t.Fatal(err)
+		}
+	}
 	c := store.NewCollector(st, "chronicle", slog.New(slog.DiscardHandler))
 
 	want := `
@@ -36,9 +42,12 @@ chronicle_proposal_oldest_pending_seconds 0
 # HELP chronicle_change_executions_uncertain Provider writes whose outcome is not known yet; the reconciler resolves them.
 # TYPE chronicle_change_executions_uncertain gauge
 chronicle_change_executions_uncertain 0
+# HELP chronicle_pulse_outbox_pending Events in the Pulse outbox that are neither published nor dead.
+# TYPE chronicle_pulse_outbox_pending gauge
+chronicle_pulse_outbox_pending 2
 `
 	if err := testutil.CollectAndCompare(c, strings.NewReader(want),
-		"chronicle_mcp_requests_last_hour", "chronicle_proposal_oldest_pending_seconds", "chronicle_change_executions_uncertain"); err != nil {
+		"chronicle_mcp_requests_last_hour", "chronicle_proposal_oldest_pending_seconds", "chronicle_change_executions_uncertain", "chronicle_pulse_outbox_pending"); err != nil {
 		t.Fatal(err)
 	}
 	problems, err := testutil.CollectAndLint(c)

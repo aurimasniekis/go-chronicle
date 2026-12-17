@@ -462,6 +462,8 @@ components:
           type: string
         provider_name:
           type: string
+        provider_timezone:
+          type: string
         publishing:
           $ref: "#/components/schemas/CatalogPublishing"
         removed:
@@ -474,6 +476,9 @@ components:
         sync_enabled:
           type: boolean
         timezone:
+          description: "Effective IANA zone: the override, else the provider's; empty: the owner's zone"
+          type: string
+        timezone_override:
           type: string
         updated_at:
           format: date-time
@@ -500,6 +505,8 @@ components:
         - color_override
         - provider_color
         - timezone
+        - provider_timezone
+        - timezone_override
         - access_role
         - capabilities
         - primary
@@ -542,8 +549,8 @@ components:
           $ref: "#/components/schemas/PolicyRestrictions"
         sync_enabled:
           type: boolean
-        timezone:
-          description: IANA zone; empty keeps the provider's
+        timezone_override:
+          description: IANA zone, or empty for the provider's
           type: string
         visible:
           type: boolean
@@ -551,7 +558,7 @@ components:
         - display_name
         - alias
         - color_override
-        - timezone
+        - timezone_override
         - sync_enabled
         - visible
         - policy
@@ -799,7 +806,7 @@ components:
           minLength: 1
           type: string
         rate_per_minute:
-          description: Default 120; 0 keeps the default
+          description: "Calls a minute; left out: 120; 0: no limit"
           format: int64
           maximum: 10000
           minimum: 0
@@ -2187,7 +2194,7 @@ components:
           minimum: 0
           type: integer
         deleted_events_days:
-          description: Events of calendars no longer synchronized are kept this many days
+          description: "Events of calendars no longer synchronized (turned off, or gone at the provider) are kept this many days after the last synchronization; 0: always"
           format: int64
           minimum: 0
           type: integer

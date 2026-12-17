@@ -36,7 +36,7 @@ function initial(c?: McpClient): Values {
     name: c?.name ?? '',
     description: c?.description ?? '',
     enabled: c?.enabled ?? true,
-    rate: c?.rate_per_minute ? String(c.rate_per_minute) : '',
+    rate: c ? String(c.rate_per_minute) : '',
     expires: dateOf(c?.expires_at),
     allTools: tools.length ? 'some' : 'all',
     tools,
@@ -48,7 +48,8 @@ function toInput(v: Values): McpClientInput {
     name: v.name.trim(),
     description: v.description.trim(),
     enabled: v.enabled,
-    rate_per_minute: v.rate.trim() ? Number(v.rate) : 0,
+    // Left out: the server's default.
+    rate_per_minute: v.rate.trim() ? Number(v.rate) : undefined,
     // The end of the chosen day, in this browser's zone.
     expires_at: v.expires ? new Date(`${v.expires}T23:59:59`).toISOString() : undefined,
     tools: v.allTools === 'all' ? [] : v.tools,
@@ -111,10 +112,10 @@ export function ClientDialog({ client, onClose, onCreated }: { client?: Versione
             )}
           </form.Field>
           <div className="grid gap-4 sm:grid-cols-2">
-            <form.Field name="rate" validators={{ onSubmit: ({ value }) => (value.trim() === '' || (/^\d+$/.test(value.trim()) && Number(value) >= 1) ? undefined : 'A whole number, at least 1') }}>
+            <form.Field name="rate" validators={{ onSubmit: ({ value }) => (value.trim() === '' || (/^\d+$/.test(value.trim()) && Number(value) <= 10000) ? undefined : 'A whole number from 0 to 10,000') }}>
               {(f) => (
-                <Field label="Requests per minute" hint="Empty for the default, 120." error={firstError(f.state.meta.errors)}>
-                  {(p) => <Input {...p} type="number" inputMode="numeric" min={1} className="tabular" placeholder="120" value={f.state.value} onBlur={f.handleBlur} onChange={(e) => f.handleChange(e.target.value)} />}
+                <Field label="Requests per minute" hint="Empty for the default, 120; 0 for no limit." error={firstError(f.state.meta.errors)}>
+                  {(p) => <Input {...p} type="number" inputMode="numeric" min={0} max={10000} className="tabular" placeholder="120" value={f.state.value} onBlur={f.handleBlur} onChange={(e) => f.handleChange(e.target.value)} />}
                 </Field>
               )}
             </form.Field>

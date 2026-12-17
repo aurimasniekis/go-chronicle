@@ -3,8 +3,10 @@ package app
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
+	"github.com/aurimasniekis/go-x/sqlitedb"
 	"log/slog"
 	"net/http"
 	"net/netip"
@@ -429,7 +431,7 @@ func (a *App) Run(ctx context.Context) error {
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
 	go func() { _ = jobs.Periodic(ctx, "housekeeping", housekeeping, a.housekeeping) }()
-	go func() { _ = jobs.Periodic(ctx, "retention", 10*time.Minute, a.retain) }()
+	go func() { _ = jobs.Periodic(ctx, "retention", 10*time.Minute, a.Retain) }()
 	go func() { _ = a.Relay.Run(ctx) }()
 	go a.Webhooks.Run(ctx)
 	go a.Notifier.Run(ctx)
@@ -450,8 +452,8 @@ func (a *App) housekeeping(ctx context.Context) error {
 	return errors.Join(err, lerr)
 }
 
-// retain removes what retention says is due.
-func (a *App) retain(ctx context.Context) error {
+// Retain removes what retention says is due (every 10 minutes).
+func (a *App) Retain(ctx context.Context) error {
 	keep, err := settings.Get[settings.Retention](ctx, a.Store.Read())
 	if err != nil {
 		return err
@@ -474,6 +476,41 @@ func (a *App) retain(ctx context.Context) error {
 	exec(true, `DELETE FROM idempotency_records WHERE created_at < ?`, days(7))
 	if keep.DeliveriesDays > 0 {
 		if _, err := a.Relay.Purge(ctx, time.Duration(keep.DeliveriesDays)*24*time.Hour); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	if keep.AuditDays > 0 {
+		// A prefix cut of the chain: what remains still verifies.
+		if _, err := a.Store.Chain.Prune(ctx, now.AddDate(0, 0, -keep.AuditDays)); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	if keep.DeletedDays > 0 {
+		// The copy of a calendar that is no longer synchronized goes; turned on
+		// again, it starts over with a first synchronization (which publishes nothing).
+		err := a.Store.Tx(ctx, "retention.unsynced", func(tx *sqlitedb.Tx) error {
+			rows, err := tx.QueryContext(ctx, `SELECT c.id FROM calendars c JOIN calendar_sync_state s ON s.calendar_id = c.id
+				WHERE (c.sync_enabled = 0 OR c.removed = 1) AND MAX(s.last_sync_at, s.last_attempt_at) < ?
+				AND EXISTS (SELECT 1 FROM calendar_objects o WHERE o.calendar_id = c.id)`, days(keep.DeletedDays))
+			ids, err := store.Collect(rows, err, func(r *sql.Rows) (string, error) {
+				var id string
+				return id, r.Scan(&id)
+			})
+			if err != nil {
+				return err
+			}
+			for _, id := range ids {
+				if _, err := tx.ExecContext(ctx, `DELETE FROM calendar_objects WHERE calendar_id = ?`, id); err != nil {
+					return err
+				}
+				if _, err := tx.ExecContext(ctx, `UPDATE calendar_sync_state SET sync_token = '', ctag = '', initial_done = 0, events_count = 0,
+					last_full_sync_at = 0 WHERE calendar_id = ?`, id); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+		if err != nil {
 			errs = append(errs, err)
 		}
 	}

@@ -292,6 +292,31 @@ func TestCalendar(t *testing.T) {
 		t.Fatalf("after apply: %s %q", cal.Policy, cal.Name)
 	}
 
+	// A time zone override outlives the provider's zone changing; empty goes
+	// back to the provider's.
+	st = h.Update("calendar", st, map[string]any{"calendar": "work", "policy": "read_only", "timezone_override": "America/New_York"})
+	if _, err := s.Catalog.Discovered(app.System(t.Context(), "test"), acc.ID, []provider.CalendarInfo{
+		{ProviderID: "/office/work/", Name: "Work", Timezone: "Asia/Tokyo", AccessRole: "owner", Primary: true, Capabilities: provider.Capabilities{Read: true, Write: true}},
+		{ProviderID: "/office/home/", Name: "Home", Timezone: "Europe/Vilnius", AccessRole: "owner", Capabilities: provider.Capabilities{Read: true, Write: true}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	cal = must(s.Catalog.Calendar(t.Context(), cal.ID))
+	if cal.Timezone != "America/New_York" || cal.ProviderTimezone != "Asia/Tokyo" || cal.TimezoneOverride != "America/New_York" {
+		t.Fatalf("after rediscovery: effective %q, provider %q, override %q", cal.Timezone, cal.ProviderTimezone, cal.TimezoneOverride)
+	}
+	st = h.Read("calendar", st)
+	if st.Values["timezone_override"] != "America/New_York" || st.Values["provider_timezone"] != "Asia/Tokyo" || st.Values["timezone"] != "America/New_York" {
+		t.Fatalf("read after rediscovery: %v", st.Values)
+	}
+	st = h.Update("calendar", st, map[string]any{"calendar": "work", "policy": "read_only", "timezone_override": ""})
+	if cal = must(s.Catalog.Calendar(t.Context(), cal.ID)); cal.Timezone != "Asia/Tokyo" {
+		t.Fatalf("override cleared: effective %q", cal.Timezone)
+	}
+	if _, err := h.TryUpdate("calendar", st, map[string]any{"calendar": "work", "policy": "read_only", "timezone_override": "Mars/Base"}); err == nil || !strings.Contains(err.Error(), "timezone") {
+		t.Fatalf("unknown zone: %v", err)
+	}
+
 	// Values Chronicle would change are refused, not rewritten.
 	if _, err := h.TryUpdate("calendar", st, map[string]any{"calendar": "work", "policy": "read_only", "display_name": " Work "}); err == nil || !strings.Contains(err.Error(), "/display_name") {
 		t.Fatalf("display name with spaces: %v", err)
@@ -479,7 +504,7 @@ func TestSettings(t *testing.T) {
 	}
 	// Destroying puts the defaults back.
 	h.Delete("settings", st)
-	if g := must(settings.Get[settings.General](ctx, s.Store.Read())); g.Timezone != "UTC" || g.MeetingMinutes != 30 {
+	if g := must(settings.Get[settings.General](ctx, s.Store.Read())); g.Timezone != settings.ServerZone() || g.MeetingMinutes != 30 {
 		t.Fatalf("after delete: %+v", g)
 	}
 	if _, err := h.TryRead("settings", st); !link.IsNotFound(err) {

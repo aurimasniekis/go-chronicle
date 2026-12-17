@@ -37,11 +37,6 @@ import (
 // CallbackPath is where Google sends the browser back.
 const CallbackPath = "/api/v1/accounts/google/callback"
 
-// Mover is a provider that moves events between its calendars.
-type Mover interface {
-	Move(ctx context.Context, calendarID, ref, destination string) (*provider.Object, error)
-}
-
 // Connector builds and caches provider clients.
 type Connector struct {
 	st        *store.Store
@@ -413,17 +408,20 @@ func (c *Connector) FinishGoogle(ctx context.Context, userID, sessionID, state, 
 	return c.cat.Account(ctx, acc.ID)
 }
 
-// RevokeGoogle revokes the stored refresh token at Google (on removal).
-func (c *Connector) RevokeGoogle(ctx context.Context, acc catalog.Account) {
+// GoogleRevoker reads the account's Google refresh token now and returns
+// what revokes it at Google, for after the account is removed: a removal
+// that fails then leaves a working account. For other providers, and
+// without a token, it does nothing.
+func (c *Connector) GoogleRevoker(ctx context.Context, acc catalog.Account) func(context.Context) {
 	if acc.Provider != provider.Google {
-		return
+		return func(context.Context) {}
 	}
 	creds, err := c.cat.Credentials(ctx, acc.ID)
-	if err != nil || len(creds) == 0 {
-		return
-	}
 	var tok oauth2.Token
-	if json.Unmarshal(creds, &tok) == nil && tok.RefreshToken != "" {
+	if err != nil || len(creds) == 0 || json.Unmarshal(creds, &tok) != nil || tok.RefreshToken == "" {
+		return func(context.Context) {}
+	}
+	return func(ctx context.Context) {
 		if err := google.Revoke(ctx, c.GoogleHTTP, tok.RefreshToken); err != nil {
 			c.log.Warn("revoking the Google authorization failed", "account", acc.ID, "error", err)
 		}

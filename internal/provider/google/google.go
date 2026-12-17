@@ -406,19 +406,6 @@ func (c *Client) result(ev *gcal.Event) (provider.Result, error) {
 	return provider.Result{Objects: []provider.Object{obj}, UID: obj.Events[0].UID, RecurrenceID: obj.Events[0].RecurrenceID}, nil
 }
 
-// Move moves an event to another calendar of the same account.
-func (c *Client) Move(ctx context.Context, calendarID, ref, destination string) (*provider.Object, error) {
-	ev, err := c.svc.Events.Move(calendarID, ref, destination).Context(ctx).Do()
-	if err != nil {
-		return nil, classify(err, false)
-	}
-	obj, err := objectOf(ev)
-	if err != nil {
-		return nil, provider.Errorf(provider.KindInvalid, "Google returned an event that cannot be read")
-	}
-	return &obj, nil
-}
-
 // classify turns a Google API error into a provider error. mutating says the
 // request may have changed data, so a transport failure is uncertain.
 func classify(err error, mutating bool) error {

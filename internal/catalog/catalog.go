@@ -4,6 +4,7 @@
 package catalog
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -128,35 +129,39 @@ type SyncState struct {
 
 // Calendar is one calendar of an account.
 type Calendar struct {
-	ID            string                `json:"id"`
-	AccountID     string                `json:"account_id"`
-	AccountName   string                `json:"account_name"`
-	AccountSlug   string                `json:"account_slug"`
-	Provider      string                `json:"provider" enum:"google,caldav"`
-	ProviderID    string                `json:"provider_id"`
-	Name          string                `json:"name" doc:"Display name, or the provider's name when none is set"`
-	ProviderName  string                `json:"provider_name"`
-	DisplayName   string                `json:"display_name"`
-	Alias         string                `json:"alias" doc:"Stable short name clients and subjects use"`
-	Description   string                `json:"description"`
-	Color         string                `json:"color" doc:"Effective color"`
-	ColorOverride string                `json:"color_override"`
-	ProviderColor string                `json:"provider_color"`
-	Timezone      string                `json:"timezone"`
-	AccessRole    string                `json:"access_role"`
-	Capabilities  provider.Capabilities `json:"capabilities"`
-	Primary       bool                  `json:"primary"`
-	Removed       bool                  `json:"removed" doc:"The provider no longer lists the calendar"`
-	SyncEnabled   bool                  `json:"sync_enabled"`
-	Visible       bool                  `json:"visible" doc:"Shown in the calendar views"`
-	Policy        policy.Access         `json:"policy" enum:"hidden,availability_only,read_only,approval_required,auto_approve"`
-	Restrictions  policy.Restrictions   `json:"restrictions"`
-	Publishing    Publishing            `json:"publishing"`
-	Sync          SyncState             `json:"sync"`
-	AccountActive bool                  `json:"account_active"`
-	CreatedAt     time.Time             `json:"created_at"`
-	UpdatedAt     time.Time             `json:"updated_at"`
-	Version       int64                 `json:"version"`
+	ID            string `json:"id"`
+	AccountID     string `json:"account_id"`
+	AccountName   string `json:"account_name"`
+	AccountSlug   string `json:"account_slug"`
+	Provider      string `json:"provider" enum:"google,caldav"`
+	ProviderID    string `json:"provider_id"`
+	Name          string `json:"name" doc:"Display name, or the provider's name when none is set"`
+	ProviderName  string `json:"provider_name"`
+	DisplayName   string `json:"display_name"`
+	Alias         string `json:"alias" doc:"Stable short name clients and subjects use"`
+	Description   string `json:"description"`
+	Color         string `json:"color" doc:"Effective color"`
+	ColorOverride string `json:"color_override"`
+	ProviderColor string `json:"provider_color"`
+	Timezone      string `json:"timezone" doc:"Effective IANA zone: the override, else the provider's; empty: the owner's zone"`
+	// ProviderTimezone is the provider's zone; TimezoneOverride an
+	// administrator's, which the provider never changes.
+	ProviderTimezone string                `json:"provider_timezone"`
+	TimezoneOverride string                `json:"timezone_override"`
+	AccessRole       string                `json:"access_role"`
+	Capabilities     provider.Capabilities `json:"capabilities"`
+	Primary          bool                  `json:"primary"`
+	Removed          bool                  `json:"removed" doc:"The provider no longer lists the calendar"`
+	SyncEnabled      bool                  `json:"sync_enabled"`
+	Visible          bool                  `json:"visible" doc:"Shown in the calendar views"`
+	Policy           policy.Access         `json:"policy" enum:"hidden,availability_only,read_only,approval_required,auto_approve"`
+	Restrictions     policy.Restrictions   `json:"restrictions"`
+	Publishing       Publishing            `json:"publishing"`
+	Sync             SyncState             `json:"sync"`
+	AccountActive    bool                  `json:"account_active"`
+	CreatedAt        time.Time             `json:"created_at"`
+	UpdatedAt        time.Time             `json:"updated_at"`
+	Version          int64                 `json:"version"`
 }
 
 // VersionOf is the ETag source.
@@ -480,7 +485,7 @@ func (c *Catalog) DeleteAccount(ctx context.Context, id string) error {
 }
 
 const calendarCols = `c.id, c.account_id, a.name, a.slug, a.provider, c.provider_id, c.provider_name, c.display_name, COALESCE(c.alias, ''),
-	c.description, c.color, c.color_override, c.timezone, c.access_role, c.capabilities, c.is_primary, c.removed, c.sync_enabled, c.visible,
+	c.description, c.color, c.color_override, c.timezone, c.timezone_override, c.access_role, c.capabilities, c.is_primary, c.removed, c.sync_enabled, c.visible,
 	c.policy, c.restrictions, c.publishing, c.created_at, c.updated_at, c.version, a.enabled,
 	COALESCE(s.status, 'pending'), COALESCE(s.initial_done, 0), COALESCE(s.last_sync_at, 0), COALESCE(s.last_attempt_at, 0),
 	COALESCE(s.last_full_sync_at, 0), COALESCE(s.next_sync_at, 0), COALESCE(s.failures, 0), COALESCE(s.last_error, ''),
@@ -493,7 +498,7 @@ func scanCalendar(r interface{ Scan(...any) error }) (Calendar, error) {
 	var caps, restr, pub, pol string
 	var created, updated, lastSync, lastAttempt, lastFull, next int64
 	err := r.Scan(&c.ID, &c.AccountID, &c.AccountName, &c.AccountSlug, &c.Provider, &c.ProviderID, &c.ProviderName, &c.DisplayName, &c.Alias,
-		&c.Description, &c.ProviderColor, &c.ColorOverride, &c.Timezone, &c.AccessRole, &caps, &c.Primary, &c.Removed, &c.SyncEnabled, &c.Visible,
+		&c.Description, &c.ProviderColor, &c.ColorOverride, &c.ProviderTimezone, &c.TimezoneOverride, &c.AccessRole, &caps, &c.Primary, &c.Removed, &c.SyncEnabled, &c.Visible,
 		&pol, &restr, &pub, &created, &updated, &c.Version, &c.AccountActive,
 		&c.Sync.Status, &c.Sync.InitialDone, &lastSync, &lastAttempt, &lastFull, &next, &c.Sync.Failures, &c.Sync.LastError,
 		&c.Sync.Events, &c.Sync.LastDurationMS)
@@ -517,6 +522,7 @@ func scanCalendar(r interface{ Scan(...any) error }) (Calendar, error) {
 	if c.Name == "" {
 		c.Name = c.ProviderName
 	}
+	c.Timezone = cmp.Or(c.TimezoneOverride, c.ProviderTimezone)
 	c.Color = c.ColorOverride
 	if c.Color == "" {
 		c.Color = c.ProviderColor
@@ -686,15 +692,15 @@ func (c *Catalog) Discovered(ctx context.Context, accountID string, infos []prov
 
 // CalendarUpdate is what administrators set on a calendar.
 type CalendarUpdate struct {
-	DisplayName   string              `json:"display_name" maxLength:"200"`
-	Alias         string              `json:"alias" maxLength:"63" doc:"Lowercase letters, digits, - and _"`
-	ColorOverride string              `json:"color_override" doc:"#rrggbb, or empty for the provider's color"`
-	Timezone      string              `json:"timezone" doc:"IANA zone; empty keeps the provider's"`
-	SyncEnabled   bool                `json:"sync_enabled"`
-	Visible       bool                `json:"visible"`
-	Policy        policy.Access       `json:"policy" enum:"hidden,availability_only,read_only,approval_required,auto_approve"`
-	Restrictions  policy.Restrictions `json:"restrictions"`
-	Publishing    Publishing          `json:"publishing"`
+	DisplayName      string              `json:"display_name" maxLength:"200"`
+	Alias            string              `json:"alias" maxLength:"63" doc:"Lowercase letters, digits, - and _"`
+	ColorOverride    string              `json:"color_override" doc:"#rrggbb, or empty for the provider's color"`
+	TimezoneOverride string              `json:"timezone_override" doc:"IANA zone, or empty for the provider's"`
+	SyncEnabled      bool                `json:"sync_enabled"`
+	Visible          bool                `json:"visible"`
+	Policy           policy.Access       `json:"policy" enum:"hidden,availability_only,read_only,approval_required,auto_approve"`
+	Restrictions     policy.Restrictions `json:"restrictions"`
+	Publishing       Publishing          `json:"publishing"`
 }
 
 var colorRe = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
@@ -705,9 +711,10 @@ func (u *CalendarUpdate) Validate() error {
 	u.Alias = strings.TrimSpace(u.Alias)
 	v.Check(ValidSlug(u.Alias), "alias", "must be 1-63 lowercase letters, digits, - or _, starting with a letter or digit")
 	v.Check(u.ColorOverride == "" || colorRe.MatchString(u.ColorOverride), "color_override", "must be #rrggbb")
-	if u.Timezone != "" {
-		_, err := time.LoadLocation(u.Timezone)
-		v.Check(err == nil, "timezone", "%q is not an IANA time zone", u.Timezone)
+	u.TimezoneOverride = strings.TrimSpace(u.TimezoneOverride)
+	if u.TimezoneOverride != "" {
+		_, err := time.LoadLocation(u.TimezoneOverride)
+		v.Check(err == nil, "timezone_override", "%q is not an IANA time zone such as Europe/Vilnius", u.TimezoneOverride)
 	}
 	v.Check(u.Policy.Valid(), "policy", "must be one of %v", policy.Levels)
 	if err := u.Restrictions.Validate(); err != nil {
@@ -760,13 +767,9 @@ func (c *Catalog) UpdateCalendar(ctx context.Context, ref string, in CalendarUpd
 		}
 		restr, _ := json.Marshal(in.Restrictions)
 		pub, _ := json.Marshal(in.Publishing)
-		tz := in.Timezone
-		if tz == "" {
-			tz = cur.Timezone
-		}
-		ok, err := store.Changed(ctx, tx, `UPDATE calendars SET display_name = ?, alias = ?, color_override = ?, timezone = ?, sync_enabled = ?,
+		ok, err := store.Changed(ctx, tx, `UPDATE calendars SET display_name = ?, alias = ?, color_override = ?, timezone_override = ?, sync_enabled = ?,
 			visible = ?, policy = ?, restrictions = ?, publishing = ?, updated_at = ?, version = version + 1 WHERE id = ? AND version = ?`,
-			strings.TrimSpace(in.DisplayName), in.Alias, in.ColorOverride, tz, in.SyncEnabled, in.Visible, string(in.Policy), string(restr), string(pub),
+			strings.TrimSpace(in.DisplayName), in.Alias, in.ColorOverride, in.TimezoneOverride, in.SyncEnabled, in.Visible, string(in.Policy), string(restr), string(pub),
 			tx.NowMillis(), cur.ID, cur.Version)
 		if err != nil {
 			return err

@@ -36,7 +36,7 @@ test.describe('approvals', () => {
       const cals = await a.call<{ items: { id: string; alias: string; provider_id: string }[] }>('GET', '/calendars')
       const cal = cals.body.items.find((c) => c.provider_id.includes(name))!
       await a.update<{ restrictions: Record<string, unknown> } & Record<string, unknown>>(`/calendars/${cal.id}`, (c) => ({
-        display_name: c.display_name, alias: c.alias, color_override: c.color_override, timezone: c.timezone, sync_enabled: true, visible: true,
+        display_name: c.display_name, alias: c.alias, color_override: c.color_override, timezone_override: c.timezone_override, sync_enabled: true, visible: true,
         policy: 'approval_required', restrictions: { ...c.restrictions, allow_create: true }, publishing: c.publishing,
       }))
       const created = await a.call<{ client: { id: string }; token: string }>('POST', '/mcp-clients', { name: 'E2E assistant', enabled: true })

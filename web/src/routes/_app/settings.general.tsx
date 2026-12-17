@@ -133,7 +133,7 @@ function Preferences() {
             <div className="flex flex-col gap-4">
               <Row>
                 <TextField name="service_name" label="Name of this service" placeholder="Chronicle" hint="Shown to MCP clients and in published events." />
-                <SelectField name="timezone" label="Time zone" options={zoneOptions(v.timezone)} hint="Your zone. Events are shown in it." />
+                <SelectField name="timezone" label="Time zone" options={zoneOptions(v.timezone)} hint="Your zone; events are shown in it. Until it is saved here, the server’s own zone (TZ) is used." />
               </Row>
               <Row cols={3}>
                 <SelectField

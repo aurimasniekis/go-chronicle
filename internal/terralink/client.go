@@ -64,7 +64,7 @@ output "assistant_token" {
 			"description":     {Type: schema.TypeString, Optional: true, Validators: &schema.Validators{MaxLength: ptr(int64(1000))}, Description: "What the client is for."},
 			"enabled":         {Type: schema.TypeBool, Optional: true, Computed: true, Default: true, Description: "A disabled client's tokens are refused."},
 			"tools":           {Type: schema.TypeSet, Element: &schema.TypeSpec{Type: schema.TypeString}, Optional: true, Description: "The tools the client may call, such as list_events; unset: all."},
-			"rate_per_minute": {Type: schema.TypeInt64, Optional: true, Computed: true, Default: int64(120), Validators: &schema.Validators{Min: ptr(int64(1)), Max: ptr(int64(10000))}, Description: "Tool calls allowed per minute."},
+			"rate_per_minute": {Type: schema.TypeInt64, Optional: true, Computed: true, Default: int64(120), Validators: &schema.Validators{Min: ptr(int64(0)), Max: ptr(int64(10000))}, Description: "Tool calls allowed per minute; 0: no limit."},
 			"expires_at":      {Type: schema.TypeString, Optional: true, Description: "When the client stops working, as RFC 3339 such as 2027-01-01T00:00:00Z; unset: never.", Example: "2027-01-01T00:00:00Z"},
 			"grants": {Type: schema.TypeMap, Element: &schema.TypeSpec{Type: schema.TypeString}, Optional: true,
 				Description: "Calendar alias or ID → access: availability, read, propose or write. Unset: no calendar."},
@@ -136,7 +136,7 @@ func clientInput(c clientState) (clients.Input, error) {
 		return clients.Input{}, link.InvalidArgument("/name", "name starts or ends with spaces", "Chronicle would store it without them.")
 	}
 	in := clients.Input{Name: c.Name, Slug: deref(c.Slug), Description: deref(c.Description), Enabled: c.Enabled,
-		Tools: c.Tools, RatePerMinute: int(c.RatePerMinute)}
+		Tools: c.Tools, RatePerMinute: ptr(int(c.RatePerMinute))}
 	if c.ExpiresAt != nil {
 		t, err := time.Parse(time.RFC3339, *c.ExpiresAt)
 		if err != nil {

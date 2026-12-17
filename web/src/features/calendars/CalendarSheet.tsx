@@ -32,7 +32,7 @@ export function toUpdate(c: Calendar): CalendarUpdate {
     display_name: c.display_name,
     alias: c.alias,
     color_override: c.color_override,
-    timezone: c.timezone,
+    timezone_override: c.timezone_override,
     sync_enabled: c.sync_enabled,
     visible: c.visible,
     policy: c.policy,
@@ -90,7 +90,7 @@ const ERROR_FIELDS: [RegExp, string][] = [
   [/^display_name/, 'display_name'],
   [/^alias/, 'alias'],
   [/^color_override/, 'color_override'],
-  [/^timezone/, 'timezone'],
+  [/^timezone/, 'timezone_override'],
   [/^publishing\.notifications/, 'offsets'],
 ]
 
@@ -324,11 +324,11 @@ function Editor({
                   </div>
                 )}
               </Field>
-              <Field label="Time zone" error={errors.timezone}>
+              <Field label="Time zone" hint="Kept when the provider changes its zone." error={errors.timezone_override}>
                 {(p) => (
-                  <NativeSelect {...p} value={draft.timezone} onChange={(e) => set('timezone', e.target.value)}>
-                    <option value="">The provider’s</option>
-                    {[...(draft.timezone && !timeZones().includes(draft.timezone) ? [draft.timezone] : []), ...timeZones()].map((z) => (
+                  <NativeSelect {...p} value={draft.timezone_override} onChange={(e) => set('timezone_override', e.target.value)}>
+                    <option value="">{c.provider_timezone ? `The provider’s (${c.provider_timezone.replaceAll('_', ' ')})` : 'The provider’s'}</option>
+                    {[...(draft.timezone_override && !timeZones().includes(draft.timezone_override) ? [draft.timezone_override] : []), ...timeZones()].map((z) => (
                       <option key={z} value={z}>
                         {z.replaceAll('_', ' ')}
                       </option>

@@ -40,7 +40,7 @@ func calendarSchema() schema.Resource {
 				"configuration. Attributes left out keep what the calendar has. Destroying the resource does not remove the " +
 				"calendar: it hides it from MCP clients again (policy `hidden`), puts the restrictions of new calendars back and " +
 				"stops publishing it. Alias, display name, color, time zone, sync and visibility stay as they are.\n\n" +
-				"Note that discovery puts the provider's time zone back when it differs, so a `timezone` override shows as drift after the account is next discovered.\n\n" +
+				"`timezone_override` sets the calendar's zone; the provider's (`provider_timezone`) is kept apart and never overwrites it. `timezone` is the zone in effect.\n\n" +
 				"A change is refused when the calendar changed in Chronicle since Terraform last read it; apply again to see the difference first.",
 			Examples: []schema.Example{
 				{Title: "Let agents propose changes to the work calendar", HCL: `resource "tl_chronicle_calendar" "work" {
@@ -80,8 +80,11 @@ func calendarSchema() schema.Resource {
 				Description: "The stable short name MCP clients and event subjects use. Unset: kept as it is."},
 			"color_override": {Type: schema.TypeString, Optional: true, Computed: true, KeepPrior: keep, Validators: &schema.Validators{Pattern: `^(#[0-9a-fA-F]{6})?$`},
 				Description: "#rrggbb, or empty for the provider's color. Unset: kept as it is."},
-			"timezone": {Type: schema.TypeString, Optional: true, Computed: true, KeepPrior: keep,
-				Description: "An IANA zone such as Europe/Vilnius. Unset: kept as it is (normally the provider's)."},
+			"timezone_override": {Type: schema.TypeString, Optional: true, Computed: true, KeepPrior: keep,
+				Description: "An IANA zone such as Europe/Vilnius, or empty for the provider's. Unset: kept as it is."},
+			"provider_timezone": {Type: schema.TypeString, Computed: true, KeepPrior: keep, Description: "The provider's zone for the calendar."},
+			"timezone": {Type: schema.TypeString, Computed: true, KeepPrior: &schema.KeepPrior{UnlessChanged: []string{"timezone_override"}},
+				Description: "The zone in effect: the override, else the provider's; empty: Chronicle's general time zone."},
 			"sync_enabled": {Type: schema.TypeBool, Optional: true, Computed: true, KeepPrior: keep, Description: "Synchronize the calendar's events. Unset: kept as it is."},
 			"visible":      {Type: schema.TypeBool, Optional: true, Computed: true, KeepPrior: keep, Description: "Shown in the web app's calendar views. Unset: kept as it is."},
 			"policy": {Type: schema.TypeString, Required: true, Validators: &schema.Validators{OneOf: levels(), OneOfDocs: map[string]string{
@@ -187,20 +190,22 @@ func (b *publishingBlock) publishing() catalog.Publishing {
 // calendarState is the resource's state; the configurable attributes that
 // may be left out are pointers, nil while unknown in a plan.
 type calendarState struct {
-	ID            string             `json:"id"`
-	Calendar      string             `json:"calendar"`
-	AccountID     string             `json:"account_id"`
-	Provider      string             `json:"account_provider"`
-	Name          string             `json:"name"`
-	DisplayName   *string            `json:"display_name"`
-	Alias         *string            `json:"alias"`
-	ColorOverride *string            `json:"color_override"`
-	Timezone      *string            `json:"timezone"`
-	SyncEnabled   *bool              `json:"sync_enabled"`
-	Visible       *bool              `json:"visible"`
-	Policy        string             `json:"policy"`
-	Restrictions  *restrictionsBlock `json:"restrictions"`
-	Publishing    *publishingBlock   `json:"publishing"`
+	ID               string             `json:"id"`
+	Calendar         string             `json:"calendar"`
+	AccountID        string             `json:"account_id"`
+	Provider         string             `json:"account_provider"`
+	Name             string             `json:"name"`
+	DisplayName      *string            `json:"display_name"`
+	Alias            *string            `json:"alias"`
+	ColorOverride    *string            `json:"color_override"`
+	TimezoneOverride *string            `json:"timezone_override"`
+	ProviderTZ       string             `json:"provider_timezone"`
+	Timezone         string             `json:"timezone"`
+	SyncEnabled      *bool              `json:"sync_enabled"`
+	Visible          *bool              `json:"visible"`
+	Policy           string             `json:"policy"`
+	Restrictions     *restrictionsBlock `json:"restrictions"`
+	Publishing       *publishingBlock   `json:"publishing"`
 }
 
 // calendarApplied is the private state: the calendar's version when
@@ -222,7 +227,8 @@ func calendarOf(c catalog.Calendar, ref string) (calendarState, calendarApplied)
 	}
 	return calendarState{
 		ID: c.ID, Calendar: ref, AccountID: c.AccountID, Provider: c.Provider, Name: c.Name,
-		DisplayName: ptr(c.DisplayName), Alias: ptr(c.Alias), ColorOverride: ptr(c.ColorOverride), Timezone: ptr(c.Timezone),
+		DisplayName: ptr(c.DisplayName), Alias: ptr(c.Alias), ColorOverride: ptr(c.ColorOverride),
+		TimezoneOverride: ptr(c.TimezoneOverride), ProviderTZ: c.ProviderTimezone, Timezone: c.Timezone,
 		SyncEnabled: ptr(c.SyncEnabled), Visible: ptr(c.Visible), Policy: string(c.Policy),
 		Restrictions: restrictionsOf(c.Restrictions), Publishing: publishingOf(c.Publishing),
 	}, calendarApplied{Version: c.Version}
@@ -231,7 +237,7 @@ func calendarOf(c catalog.Calendar, ref string) (calendarState, calendarApplied)
 // calendarUpdate is the calendar's configuration with what cfg sets over it.
 func calendarUpdate(cur catalog.Calendar, cfg calendarState) (catalog.CalendarUpdate, error) {
 	u := catalog.CalendarUpdate{
-		DisplayName: cur.DisplayName, Alias: cur.Alias, ColorOverride: cur.ColorOverride, Timezone: cur.Timezone,
+		DisplayName: cur.DisplayName, Alias: cur.Alias, ColorOverride: cur.ColorOverride, TimezoneOverride: cur.TimezoneOverride,
 		SyncEnabled: cur.SyncEnabled, Visible: cur.Visible, Policy: policy.Access(cfg.Policy),
 		Restrictions: cur.Restrictions, Publishing: cur.Publishing,
 	}
@@ -247,11 +253,11 @@ func calendarUpdate(cur catalog.Calendar, cfg calendarState) (catalog.CalendarUp
 	if cfg.ColorOverride != nil {
 		u.ColorOverride = *cfg.ColorOverride
 	}
-	if cfg.Timezone != nil {
-		if *cfg.Timezone == "" {
-			return u, link.InvalidArgument("/timezone", "timezone is empty", "Leave it out to keep the calendar's zone.")
+	if cfg.TimezoneOverride != nil {
+		if strings.TrimSpace(*cfg.TimezoneOverride) != *cfg.TimezoneOverride {
+			return u, link.InvalidArgument("/timezone_override", "timezone_override starts or ends with spaces", "Chronicle would store it without them.")
 		}
-		u.Timezone = *cfg.Timezone
+		u.TimezoneOverride = *cfg.TimezoneOverride
 	}
 	if cfg.SyncEnabled != nil {
 		u.SyncEnabled = *cfg.SyncEnabled
@@ -392,7 +398,7 @@ func (h *calendarHandler) Delete(ctx context.Context, req *link.DeleteRequest) e
 		return h.fail(ctx, "read the approval settings", err, nil)
 	}
 	in := catalog.CalendarUpdate{
-		DisplayName: cur.DisplayName, Alias: cur.Alias, ColorOverride: cur.ColorOverride, Timezone: cur.Timezone,
+		DisplayName: cur.DisplayName, Alias: cur.Alias, ColorOverride: cur.ColorOverride, TimezoneOverride: cur.TimezoneOverride,
 		SyncEnabled: cur.SyncEnabled, Visible: cur.Visible, Policy: policy.Hidden, Restrictions: defaults.DefaultRestrictions,
 		Publishing: catalog.Publishing{Privacy: catalog.PrivacyBasic, Events: []string{}, Notifications: catalog.Notifications{OffsetsMinutes: []int{}}},
 	}

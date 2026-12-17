@@ -71,7 +71,7 @@ type Retention struct {
 	AuditDays      int `json:"audit_days" minimum:"0" doc:"Audit events are deleted after this many days; 0: never"`
 	DeliveriesDays int `json:"deliveries_days" minimum:"0" doc:"Webhook deliveries and published events are deleted after this many days; 0: never"`
 	RequestsDays   int `json:"requests_days" minimum:"0" doc:"The MCP request log is kept this many days; 0: never deleted"`
-	DeletedDays    int `json:"deleted_events_days" minimum:"0" doc:"Events of calendars no longer synchronized are kept this many days"`
+	DeletedDays    int `json:"deleted_events_days" minimum:"0" doc:"Events of calendars no longer synchronized (turned off, or gone at the provider) are kept this many days after the last synchronization; 0: always"`
 }
 
 // Pulse is the connection to the event bus.
@@ -151,7 +151,7 @@ func Default[T Section]() T {
 	var v T
 	switch p := any(&v).(type) {
 	case *General:
-		*p = General{ServiceName: "Chronicle", Timezone: "UTC", DateFormat: "iso", TimeFormat: "24h", WeekStart: "monday",
+		*p = General{ServiceName: "Chronicle", Timezone: ServerZone(), DateFormat: "iso", TimeFormat: "24h", WeekStart: "monday",
 			DefaultView: "week", WorkingDays: []string{"monday", "tuesday", "wednesday", "thursday", "friday"},
 			WorkdayStart: "09:00", WorkdayEnd: "17:00", MeetingMinutes: 30, BufferMinutes: 0}
 	case *Sync:

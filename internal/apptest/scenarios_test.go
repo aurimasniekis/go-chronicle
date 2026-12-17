@@ -154,7 +154,7 @@ func (e *env) policy(p string) {
 	for _, k := range []string{"allow_create", "allow_update", "allow_delete", "allow_series_changes"} {
 		r[k] = true
 	}
-	body := map[string]any{"display_name": c["display_name"], "alias": c["alias"], "color_override": c["color_override"], "timezone": c["timezone"],
+	body := map[string]any{"display_name": c["display_name"], "alias": c["alias"], "color_override": c["color_override"], "timezone_override": c["timezone_override"],
 		"sync_enabled": true, "visible": true, "policy": p, "restrictions": r, "publishing": c["publishing"]}
 	e.admin.Want(200, "PUT", "/api/v1/calendars/"+e.cal, body, nil, http.Header{"If-Match": {h.Get("ETag")}})
 }

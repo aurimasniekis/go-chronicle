@@ -1395,13 +1395,16 @@ export interface components {
             provider_color: string;
             provider_id: string;
             provider_name: string;
+            provider_timezone: string;
             publishing: components["schemas"]["CatalogPublishing"];
             /** @description The provider no longer lists the calendar */
             removed: boolean;
             restrictions: components["schemas"]["PolicyRestrictions"];
             sync: components["schemas"]["CatalogSyncState"];
             sync_enabled: boolean;
+            /** @description Effective IANA zone: the override, else the provider's; empty: the owner's zone */
             timezone: string;
+            timezone_override: string;
             /** Format: date-time */
             updated_at: string;
             /** Format: int64 */
@@ -1420,8 +1423,8 @@ export interface components {
             publishing: components["schemas"]["CatalogPublishing"];
             restrictions: components["schemas"]["PolicyRestrictions"];
             sync_enabled: boolean;
-            /** @description IANA zone; empty keeps the provider's */
-            timezone: string;
+            /** @description IANA zone, or empty for the provider's */
+            timezone_override: string;
             visible: boolean;
         };
         CatalogNotifications: {
@@ -1516,7 +1519,7 @@ export interface components {
             name: string;
             /**
              * Format: int64
-             * @description Default 120; 0 keeps the default
+             * @description Calls a minute; left out: 120; 0: no limit
              */
             rate_per_minute?: number;
             /** @description Default: from the name */
@@ -2057,7 +2060,7 @@ export interface components {
             audit_days: number;
             /**
              * Format: int64
-             * @description Events of calendars no longer synchronized are kept this many days
+             * @description Events of calendars no longer synchronized (turned off, or gone at the provider) are kept this many days after the last synchronization; 0: always
              */
             deleted_events_days: number;
             /**

@@ -12,6 +12,7 @@ import (
 	"net/netip"
 	"os"
 	"strings"
+	_ "time/tzdata" // zone names work without the system's zoneinfo (distroless images)
 
 	"github.com/aurimasniekis/go-x/auth/rbac"
 	"github.com/aurimasniekis/go-x/buildinfo"

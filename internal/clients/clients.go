@@ -77,9 +77,14 @@ type Input struct {
 	Description   string    `json:"description,omitempty" maxLength:"1000"`
 	Enabled       bool      `json:"enabled"`
 	Tools         []string  `json:"tools,omitempty" doc:"Tool names; empty: all"`
-	RatePerMinute int       `json:"rate_per_minute,omitempty" minimum:"0" maximum:"10000" doc:"Default 120; 0 keeps the default"`
+	RatePerMinute *int      `json:"rate_per_minute,omitempty" minimum:"0" maximum:"10000" doc:"Calls a minute; left out: 120; 0: no limit"`
 	ExpiresAt     time.Time `json:"expires_at,omitzero" doc:"The client stops working then; empty: never"`
 }
+
+// DefaultRate is the rate limit of a client that sets none, in calls a minute.
+const DefaultRate = 120
+
+func ptr[T any](v T) *T { return &v }
 
 // Scope is the scope of client tokens: every token grants its client's
 // access, nothing more.
@@ -226,9 +231,10 @@ func (s *Service) validate(in *Input) error {
 	for _, t := range in.Tools {
 		v.Check(len(s.Tools) == 0 || slices.Contains(s.Tools, t), "tools", "%q is not a tool", t)
 	}
-	if in.RatePerMinute == 0 {
-		in.RatePerMinute = 120
+	if in.RatePerMinute == nil {
+		in.RatePerMinute = ptr(DefaultRate)
 	}
+	v.Check(*in.RatePerMinute >= 0 && *in.RatePerMinute <= 10000, "rate_per_minute", "must be 0 (no limit) to 10000")
 	return v.Err()
 }
 
@@ -258,7 +264,7 @@ func (s *Service) Create(ctx context.Context, in Input) (Created, error) {
 	var raw string
 	err = s.st.Tx(ctx, "mcp_client.create", func(tx *sqlitedb.Tx) error {
 		_, err := tx.ExecContext(ctx, `INSERT INTO mcp_clients (id, slug, name, description, enabled, tools, rate_per_minute, expires_at, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, id, in.Slug, in.Name, in.Description, in.Enabled, string(tools), in.RatePerMinute, expires(in.ExpiresAt),
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, id, in.Slug, in.Name, in.Description, in.Enabled, string(tools), *in.RatePerMinute, expires(in.ExpiresAt),
 			tx.NowMillis(), tx.NowMillis())
 		if err != nil {
 			if strings.Contains(err.Error(), "UNIQUE") {
@@ -270,7 +276,7 @@ func (s *Service) Create(ctx context.Context, in Input) (Created, error) {
 			return err
 		}
 		return s.st.Record(ctx, tx, store.Change{Kind: "mcp_client", Action: "create", ID: id, Name: in.Name, Version: 1,
-			Details: map[string]any{"tools": in.Tools, "rate_per_minute": in.RatePerMinute}})
+			Details: map[string]any{"tools": in.Tools, "rate_per_minute": *in.RatePerMinute}})
 	})
 	if err != nil {
 		return Created{}, err
@@ -296,7 +302,7 @@ func (s *Service) Update(ctx context.Context, ref string, in Input, check func(C
 	tools, _ := json.Marshal(in.Tools)
 	err = s.st.Tx(ctx, "mcp_client.update", func(tx *sqlitedb.Tx) error {
 		ok, err := store.Changed(ctx, tx, `UPDATE mcp_clients SET slug = ?, name = ?, description = ?, enabled = ?, tools = ?, rate_per_minute = ?, expires_at = ?,
-			updated_at = ?, version = version + 1 WHERE id = ? AND version = ?`, in.Slug, in.Name, in.Description, in.Enabled, string(tools), in.RatePerMinute,
+			updated_at = ?, version = version + 1 WHERE id = ? AND version = ?`, in.Slug, in.Name, in.Description, in.Enabled, string(tools), *in.RatePerMinute,
 			expires(in.ExpiresAt), tx.NowMillis(), cur.ID, cur.Version)
 		if err != nil {
 			if strings.Contains(err.Error(), "UNIQUE") {
@@ -308,7 +314,7 @@ func (s *Service) Update(ctx context.Context, ref string, in Input, check func(C
 			return apperr.New(apperr.CodeConflict, "the client changed meanwhile; reload and try again")
 		}
 		return s.st.Record(ctx, tx, store.Change{Kind: "mcp_client", Action: "update", ID: cur.ID, Name: in.Name, Version: cur.Version + 1,
-			Details: map[string]any{"enabled": in.Enabled, "tools": in.Tools, "rate_per_minute": in.RatePerMinute}})
+			Details: map[string]any{"enabled": in.Enabled, "tools": in.Tools, "rate_per_minute": *in.RatePerMinute}})
 	})
 	if err != nil {
 		return cur, err

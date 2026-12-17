@@ -91,7 +91,7 @@ function Details({ client: c, manage, onDelete }: { client: McpClient; manage: b
         items={[
           { label: 'State', value: c.enabled ? <Badge tone="success">Enabled</Badge> : <Badge>Disabled</Badge> },
           { label: 'Tools', value: tools.length ? tools.map(toolLabel).join(', ') : 'All tools' },
-          { label: 'Rate limit', value: `${formatCount(c.rate_per_minute)} requests a minute` },
+          { label: 'Rate limit', value: c.rate_per_minute > 0 ? `${formatCount(c.rate_per_minute)} requests a minute` : 'No limit' },
           { label: 'Stops working', value: set(c.expires_at) ? formatDate(c.expires_at) : 'Never' },
           { label: 'Last used', value: set(c.last_used_at) ? <RelativeTime value={c.last_used_at} /> : 'Never' },
           { label: 'Requests', value: formatCount(c.request_count) },

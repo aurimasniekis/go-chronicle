@@ -116,9 +116,13 @@ func AddCalendars(ops *Operations, c Calendars) {
 			if err != nil {
 				return nil, err
 			}
-			c.Connector.RevokeGoogle(ctx, acc)
+			revoke := c.Connector.GoogleRevoker(ctx, acc)
+			if err := c.Catalog.DeleteAccount(ctx, acc.ID); err != nil {
+				return nil, err
+			}
 			c.Connector.Invalidate(acc.ID)
-			return nil, c.Catalog.DeleteAccount(ctx, acc.ID)
+			revoke(ctx)
+			return nil, nil
 		})
 	Add(ops, huma.Operation{OperationID: "test-account", Method: http.MethodPost, Path: "/accounts/{id}/test", Summary: "Check an account's credentials", Tags: tags}, manageAcc,
 		func(ctx context.Context, in *ByID) (*struct{}, error) { return nil, c.Connector.Test(ctx, in.ID) })

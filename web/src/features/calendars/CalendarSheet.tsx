@@ -2,7 +2,6 @@ import * as React from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Plus, RefreshCw, RotateCcw } from 'lucide-react'
 import { Button, IconButton } from '@/components/ui/button'
-import { Checkbox } from '@/components/ui/checkbox'
 import { Chip } from '@/components/ui/chip'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { ErrorState, Skeleton } from '@/components/ui/feedback'
@@ -11,17 +10,19 @@ import { Input, NativeSelect } from '@/components/ui/input'
 import { KVList } from '@/components/ui/kv-list'
 import { Notice } from '@/components/ui/notice'
 import { Sheet, SheetContent } from '@/components/ui/sheet'
+import { Segmented } from '@/components/ui/segmented'
 import { RelativeTime } from '@/components/ui/time'
 import { ApiError, api, errorMessage, type Versioned } from '@/lib/api/client'
-import { calendarQuery } from '@/lib/api/queries'
+import { accountsQuery, calendarQuery } from '@/lib/api/queries'
 import type { Calendar, CalendarUpdate } from '@/lib/api/types'
 import { formatCount } from '@/lib/format'
 import { useAppMutation } from '@/lib/mutation'
 import { useCan } from '@/lib/session'
 import { timeZones } from '@/lib/timezones'
 import { CalendarDot } from './CalendarDot'
-import { RadioCards, SheetSection, SwitchRow } from './controls'
-import { CONFLICT_OPTIONS, HIDDEN_FIELDS, POLICIES, PRIVACY_LEVELS, PUBLISHED_ACTIONS, RESTRICTION_FLAGS } from './policy'
+import { CheckboxGroup, RadioCards, SheetSection, SwitchRow } from './controls'
+import { PolicyFields, type PolicyValue } from './PolicyFields'
+import { PRIVACY_LEVELS, PUBLISHED_ACTIONS } from './policy'
 import { PROVIDER_LABEL, PolicyBadge, SyncStatus } from './status'
 
 const WIDTH = 540
@@ -35,6 +36,7 @@ export function toUpdate(c: Calendar): CalendarUpdate {
     timezone_override: c.timezone_override,
     sync_enabled: c.sync_enabled,
     visible: c.visible,
+    policy_source: c.policy_source,
     policy: c.policy,
     restrictions: { ...c.restrictions, hidden_fields: [...(c.restrictions.hidden_fields ?? [])] },
     publishing: {
@@ -151,6 +153,7 @@ function Editor({
     success: (saved) => `${saved.data.name} was saved.`,
   })
 
+  const accounts = useQuery(accountsQuery)
   const sync = useAppMutation({
     mutationFn: () => api.post('/calendars/{id}/sync', { path: { id: c.id } }),
     invalidate: [['calendars']],
@@ -158,7 +161,6 @@ function Editor({
   })
 
   const set = <K extends keyof CalendarUpdate>(key: K, value: CalendarUpdate[K]) => setDraft((d) => ({ ...d, [key]: value }))
-  const setR = <K extends keyof CalendarUpdate['restrictions']>(key: K, value: CalendarUpdate['restrictions'][K]) => setDraft((d) => ({ ...d, restrictions: { ...d.restrictions, [key]: value } }))
   const setP = <K extends keyof CalendarUpdate['publishing']>(key: K, value: CalendarUpdate['publishing'][K]) => setDraft((d) => ({ ...d, publishing: { ...d.publishing, [key]: value } }))
   const setN = <K extends keyof CalendarUpdate['publishing']['notifications']>(key: K, value: CalendarUpdate['publishing']['notifications'][K]) =>
     setDraft((d) => ({ ...d, publishing: { ...d.publishing, notifications: { ...d.publishing.notifications, [key]: value } } }))
@@ -195,8 +197,12 @@ function Editor({
     if (fresh) take(fresh)
   }
 
-  const proposes = draft.policy === 'approval_required' || draft.policy === 'auto_approve'
-  const reads = proposes || draft.policy === 'read_only'
+  const following = draft.policy_source === 'account'
+  const account = accounts.data?.find((a) => a.id === c.account_id)
+  // The account's policy: from the account, else what the calendar shows while it follows it.
+  const accountPolicy: PolicyValue = account
+    ? { policy: account.policy, restrictions: { ...account.restrictions, hidden_fields: [...(account.restrictions.hidden_fields ?? [])] } }
+    : { policy: c.policy, restrictions: c.restrictions }
   const publishing = draft.publishing
   const shownColour = draft.color_override || c.provider_color || c.color
 
@@ -341,46 +347,34 @@ function Editor({
             <SwitchRow label="Show in the calendar views" hint="Hidden calendars still synchronize and follow their MCP policy." checked={draft.visible} onChange={(v) => set('visible', v)} disabled={readOnly} />
           </SheetSection>
 
-          <SheetSection title="MCP policy" description="What MCP clients may see and do with this calendar.">
-            {!c.capabilities.write && proposes && <Notice tone="warning">Chronicle has read-only access to this calendar, so approved changes cannot be applied. Grant write access at the provider first.</Notice>}
-            <RadioCards
-              legend="MCP policy"
-              value={draft.policy}
-              onChange={(v) => set('policy', v)}
-              disabled={readOnly}
-              options={POLICIES}
-            />
-          </SheetSection>
-
-          <SheetSection title="Restrictions" description="Limits on the changes MCP clients may propose or make.">
-            {!proposes && <Notice>These apply once clients may propose changes: choose “Approval required” or “Auto-approve”.</Notice>}
-            <div className="grid gap-x-5 gap-y-3.5 sm:grid-cols-2">
-              {RESTRICTION_FLAGS.map((f) => (
-                <SwitchRow key={f.key} label={f.label} hint={f.hint} checked={draft.restrictions[f.key]} onChange={(v) => setR(f.key, v)} disabled={readOnly || !proposes} />
-              ))}
-            </div>
-            <Field label="Overlapping events" hint={CONFLICT_OPTIONS.find((o) => o.value === draft.restrictions.conflicts)?.hint}>
-              {(p) => (
-                <NativeSelect {...p} disabled={readOnly || !proposes} value={draft.restrictions.conflicts} onChange={(e) => setR('conflicts', e.target.value as CalendarUpdate['restrictions']['conflicts'])}>
-                  {CONFLICT_OPTIONS.map((o) => (
-                    <option key={o.value} value={o.value}>
-                      {o.label}
-                    </option>
-                  ))}
-                </NativeSelect>
-              )}
-            </Field>
-            <CheckboxGroup
-              legend="Hidden from MCP clients"
-              hint={reads ? 'Clients read events without these details.' : 'Apply once clients may read events.'}
-              options={HIDDEN_FIELDS}
-              value={draft.restrictions.hidden_fields ?? []}
-              onChange={(v) => setR('hidden_fields', v)}
-              disabled={readOnly || !reads}
-              cols={3}
-            />
-          </SheetSection>
-
+          <PolicyFields
+            value={following ? accountPolicy : { policy: draft.policy ?? 'hidden', restrictions: draft.restrictions }}
+            onChange={(v) => setDraft((d) => ({ ...d, ...v }))}
+            disabled={readOnly || following}
+            readOnlyAccess={!c.capabilities.write}
+            description="What MCP clients may see and do with this calendar."
+            lead={
+              <div className="flex flex-col gap-1.5">
+                <Segmented
+                  label="Whose policy applies"
+                  value={draft.policy_source ?? 'calendar'}
+                  disabled={readOnly}
+                  onValueChange={(v) =>
+                    setDraft((d) => (v === 'calendar' && d.policy_source === 'account' ? { ...d, policy_source: v, ...accountPolicy } : { ...d, policy_source: v }))
+                  }
+                  options={[
+                    { value: 'account', label: `Follow ${c.account_name}` },
+                    { value: 'calendar', label: 'Set for this calendar' },
+                  ]}
+                />
+                <p className="text-meta font-normal text-muted">
+                  {following
+                    ? 'The account’s policy and restrictions apply, and follow when they change. Change them on the account’s menu under Calendars.'
+                    : 'This calendar keeps its own policy and restrictions whatever the account’s are.'}
+                </p>
+              </div>
+            }
+          />
           <SheetSection title="Publishing" description="Changes to this calendar’s events sent to Pulse and webhooks.">
             <SwitchRow label="Publish events of this calendar" checked={publishing.enabled} onChange={(v) => setP('enabled', v)} disabled={readOnly} />
             <div className={publishing.enabled ? 'contents' : 'pointer-events-none flex flex-col gap-4 opacity-60'} aria-disabled={!publishing.enabled || undefined}>
@@ -433,48 +427,6 @@ function Editor({
         <button type="submit" hidden aria-hidden="true" tabIndex={-1} />
       </form>
     </SheetContent>
-  )
-}
-
-function CheckboxGroup<V extends string>({
-  legend,
-  hint,
-  options,
-  value,
-  onChange,
-  disabled,
-  cols = 3,
-}: {
-  legend: string
-  hint?: string
-  options: readonly { value: V; label: string }[]
-  value: string[]
-  onChange: (v: V[]) => void
-  disabled?: boolean
-  cols?: 3 | 4
-}) {
-  const id = React.useId()
-  return (
-    <fieldset disabled={disabled} aria-describedby={hint ? `${id}-hint` : undefined} className={disabled ? 'opacity-60' : undefined}>
-      <legend className="mb-2 text-meta text-secondary">{legend}</legend>
-      <div className={cols === 4 ? 'grid grid-cols-2 gap-x-4 gap-y-2.5 sm:grid-cols-4' : 'grid grid-cols-2 gap-x-4 gap-y-2.5 sm:grid-cols-3'}>
-        {options.map((o) => (
-          <label key={o.value} className="flex items-center gap-2 text-[13px] text-primary">
-            <Checkbox
-              checked={value.includes(o.value)}
-              disabled={disabled}
-              onCheckedChange={(on) => onChange(options.filter((x) => (x.value === o.value ? on === true : value.includes(x.value))).map((x) => x.value))}
-            />
-            {o.label}
-          </label>
-        ))}
-      </div>
-      {hint && (
-        <p id={`${id}-hint`} className="mt-1.5 text-meta font-normal text-muted">
-          {hint}
-        </p>
-      )}
-    </fieldset>
   )
 }
 

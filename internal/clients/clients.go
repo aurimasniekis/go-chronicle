@@ -32,11 +32,19 @@ import (
 type Grant struct {
 	CalendarID string       `json:"calendar_id"`
 	Calendar   string       `json:"calendar" doc:"Alias of the calendar"`
-	Access     policy.Grant `json:"access" enum:"availability,read,propose,write"`
+	Access     policy.Grant `json:"access" enum:"none,availability,read,propose,write" doc:"none keeps the calendar from the client although its account is granted"`
 	// Effective is the access the client really has: the lower of the
 	// grant and the calendar's policy, read-only where Chronicle cannot
 	// write, hidden for calendars that are not synchronized.
 	Effective policy.Access `json:"effective" enum:"hidden,availability_only,read_only,approval_required,auto_approve"`
+}
+
+// AccountGrant is what a client is given for every calendar of an account
+// that has no grant of its own.
+type AccountGrant struct {
+	AccountID string       `json:"account_id"`
+	Account   string       `json:"account" doc:"Slug of the account"`
+	Access    policy.Grant `json:"access" enum:"availability,read,propose,write"`
 }
 
 // Client is an MCP client.
@@ -51,11 +59,14 @@ type Client struct {
 	ExpiresAt     time.Time `json:"expires_at,omitzero"`
 	LastUsedAt    time.Time `json:"last_used_at,omitzero"`
 	RequestCount  int64     `json:"request_count"`
-	Grants        []Grant   `json:"grants"`
-	Tokens        []Token   `json:"tokens"`
-	CreatedAt     time.Time `json:"created_at"`
-	UpdatedAt     time.Time `json:"updated_at"`
-	Version       int64     `json:"version"`
+	Grants        []Grant   `json:"grants" doc:"Grants of single calendars; they override the account grants"`
+	// AccountGrants apply to every calendar of an account without a grant
+	// of its own, those discovered later included.
+	AccountGrants []AccountGrant `json:"account_grants"`
+	Tokens        []Token        `json:"tokens"`
+	CreatedAt     time.Time      `json:"created_at"`
+	UpdatedAt     time.Time      `json:"updated_at"`
+	Version       int64          `json:"version"`
 	// ETag is the tag to send as If-Match when changing this version.
 	humakit.ETagField
 }
@@ -190,6 +201,15 @@ func (s *Service) fill(ctx context.Context, c *Client, cals map[string]catalog.C
 	}
 	slices.SortFunc(grants, func(a, b Grant) int { return strings.Compare(a.Calendar, b.Calendar) })
 	c.Grants = grants
+	rows, err = s.st.Read().QueryContext(ctx, `SELECT g.account_id, a.slug, g.access FROM mcp_account_grants g JOIN accounts a ON a.id = g.account_id
+		WHERE g.client_id = ? ORDER BY a.slug`, c.ID)
+	c.AccountGrants, err = store.Collect(rows, err, func(r *sql.Rows) (AccountGrant, error) {
+		var g AccountGrant
+		return g, r.Scan(&g.AccountID, &g.Account, &g.Access)
+	})
+	if err != nil {
+		return err
+	}
 	recs, err := s.tokens.List(ctx, token.Filter{OwnerID: c.ID})
 	if err != nil {
 		return err
@@ -352,12 +372,19 @@ func (s *Service) Delete(ctx context.Context, ref string) error {
 // GrantInput sets the grants of a client.
 type GrantInput struct {
 	Calendar string       `json:"calendar" doc:"Calendar ID or alias"`
-	Access   policy.Grant `json:"access" enum:"availability,read,propose,write"`
+	Access   policy.Grant `json:"access" enum:"none,availability,read,propose,write" doc:"none keeps the calendar from the client although its account is granted"`
 }
 
-// SetGrants replaces every grant of a client. check, when set, sees the
-// client as stored (for If-Match).
-func (s *Service) SetGrants(ctx context.Context, ref string, grants []GrantInput, check func(Client) error) (Client, error) {
+// AccountGrantInput grants every calendar of an account.
+type AccountGrantInput struct {
+	Account string       `json:"account" doc:"Account ID or slug"`
+	Access  policy.Grant `json:"access" enum:"availability,read,propose,write"`
+}
+
+// SetGrants replaces every calendar grant of a client and, when accounts is
+// not nil, every account grant. check, when set, sees the client as stored
+// (for If-Match).
+func (s *Service) SetGrants(ctx context.Context, ref string, grants []GrantInput, accounts *[]AccountGrantInput, check func(Client) error) (Client, error) {
 	cur, err := s.Get(ctx, ref)
 	if err != nil {
 		return cur, err
@@ -375,8 +402,20 @@ func (s *Service) SetGrants(ctx context.Context, ref string, grants []GrantInput
 			v.Check(false, "grants", "calendar %q not found", g.Calendar)
 			continue
 		}
-		v.Check(g.Access.Valid(), "grants", "access must be availability, read, propose or write")
+		v.Check(g.Access.ValidForCalendar(), "grants", "access must be none, availability, read, propose or write")
 		ids[cal.ID] = g.Access
+	}
+	accIDs := map[string]policy.Grant{}
+	if accounts != nil {
+		for _, g := range *accounts {
+			acc, err := s.cat.Account(ctx, g.Account)
+			if err != nil {
+				v.Check(false, "account_grants", "account %q not found", g.Account)
+				continue
+			}
+			v.Check(g.Access.Valid(), "account_grants", "access must be availability, read, propose or write")
+			accIDs[acc.ID] = g.Access
+		}
 	}
 	if err := v.Err(); err != nil {
 		return cur, err
@@ -392,6 +431,18 @@ func (s *Service) SetGrants(ctx context.Context, ref string, grants []GrantInput
 				return err
 			}
 			details[id] = access
+		}
+		if accounts != nil {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM mcp_account_grants WHERE client_id = ?`, cur.ID); err != nil {
+				return err
+			}
+			for id, access := range accIDs {
+				if _, err := tx.ExecContext(ctx, `INSERT INTO mcp_account_grants (client_id, account_id, access, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`,
+					cur.ID, id, string(access), tx.NowMillis(), tx.NowMillis()); err != nil {
+					return err
+				}
+				details[id] = access
+			}
 		}
 		ok, err := store.Changed(ctx, tx, `UPDATE mcp_clients SET version = version + 1, updated_at = ? WHERE id = ? AND version = ?`,
 			tx.NowMillis(), cur.ID, cur.Version)
@@ -531,6 +582,22 @@ type Access struct {
 	Effective policy.Access
 }
 
+// GrantFor returns what the client is granted for a calendar: its own grant,
+// else its account's. A grant of none, or no grant, gives false.
+func (c Client) GrantFor(cal catalog.Calendar) (policy.Grant, bool) {
+	for _, g := range c.Grants {
+		if g.CalendarID == cal.ID {
+			return g.Access, g.Access != policy.GrantNone
+		}
+	}
+	for _, g := range c.AccountGrants {
+		if g.AccountID == cal.AccountID {
+			return g.Access, true
+		}
+	}
+	return "", false
+}
+
 // Accesses returns the client's effective access to every calendar it can
 // at least see busy time of.
 func (s *Service) Accesses(ctx context.Context, c Client) ([]Access, error) {
@@ -539,12 +606,11 @@ func (s *Service) Accesses(ctx context.Context, c Client) ([]Access, error) {
 		return nil, err
 	}
 	var out []Access
-	for _, g := range c.Grants {
-		cal, ok := cals[g.CalendarID]
+	for _, cal := range cals {
+		grant, ok := c.GrantFor(cal)
 		if !ok {
 			continue
 		}
-		grant := g.Access
 		eff := policy.Effective(cal.PolicyView(), &grant)
 		if eff.CanSeeBusy() {
 			out = append(out, Access{Calendar: cal, Grant: &grant, Effective: eff})

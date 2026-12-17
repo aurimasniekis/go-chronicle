@@ -49,9 +49,13 @@ type Account struct {
 	LastError       string        `json:"last_error"`
 	LastSyncAt      time.Time     `json:"last_sync_at"`
 	Calendars       int           `json:"calendars"`
-	CreatedAt       time.Time     `json:"created_at"`
-	UpdatedAt       time.Time     `json:"updated_at"`
-	Version         int64         `json:"version"`
+	// Policy and Restrictions apply to every calendar of the account that
+	// does not override them, those discovered later included.
+	Policy       policy.Access       `json:"policy" enum:"hidden,availability_only,read_only,approval_required,auto_approve" doc:"MCP policy of the account's calendars that do not override it"`
+	Restrictions policy.Restrictions `json:"restrictions"`
+	CreatedAt    time.Time           `json:"created_at"`
+	UpdatedAt    time.Time           `json:"updated_at"`
+	Version      int64               `json:"version"`
 	// ETag is the tag to send as If-Match when changing this version.
 	humakit.ETagField
 }
@@ -157,8 +161,9 @@ type Calendar struct {
 	Removed          bool                  `json:"removed" doc:"The provider no longer lists the calendar"`
 	SyncEnabled      bool                  `json:"sync_enabled"`
 	Visible          bool                  `json:"visible" doc:"Shown in the calendar views"`
-	Policy           policy.Access         `json:"policy" enum:"hidden,availability_only,read_only,approval_required,auto_approve"`
-	Restrictions     policy.Restrictions   `json:"restrictions"`
+	Policy           policy.Access         `json:"policy" enum:"hidden,availability_only,read_only,approval_required,auto_approve" doc:"Effective MCP policy: the calendar's own, or its account's"`
+	Restrictions     policy.Restrictions   `json:"restrictions" doc:"Effective restrictions: the calendar's own, or its account's"`
+	PolicySource     string                `json:"policy_source" enum:"account,calendar" doc:"Whose policy and restrictions apply: the account's, or the calendar's own"`
 	Publishing       Publishing            `json:"publishing"`
 	Sync             SyncState             `json:"sync"`
 	AccountActive    bool                  `json:"account_active"`
@@ -220,17 +225,19 @@ func (c *Catalog) changed(tx *sqlitedb.Tx, accountID string) {
 
 const accountCols = `a.id, a.slug, a.provider, a.name, a.identity, a.email, a.config, a.credentials_hint, a.enabled, a.status,
 	a.last_error, a.last_sync_at, a.created_at, a.updated_at, a.version,
-	(SELECT COUNT(*) FROM calendars c WHERE c.account_id = a.id AND c.removed = 0)`
+	(SELECT COUNT(*) FROM calendars c WHERE c.account_id = a.id AND c.removed = 0), a.policy, a.restrictions`
 
 func scanAccount(r interface{ Scan(...any) error }) (Account, error) {
 	var a Account
-	var cfg string
+	var cfg, pol, restr string
 	var lastSync, created, updated int64
 	err := r.Scan(&a.ID, &a.Slug, &a.Provider, &a.Name, &a.Identity, &a.Email, &cfg, &a.CredentialsHint, &a.Enabled, &a.Status,
-		&a.LastError, &lastSync, &created, &updated, &a.Version, &a.Calendars)
+		&a.LastError, &lastSync, &created, &updated, &a.Version, &a.Calendars, &pol, &restr)
 	if err != nil {
 		return a, err
 	}
+	a.Policy = policy.Access(pol)
+	a.Restrictions, _ = policy.ParseRestrictions(restr)
 	_ = json.Unmarshal([]byte(cfg), &a.Config)
 	a.LastSyncAt, a.CreatedAt, a.UpdatedAt = millis(lastSync), sqlitedb.FromMillis(created), sqlitedb.FromMillis(updated)
 	return a, nil
@@ -353,9 +360,16 @@ func (c *Catalog) CreateAccount(ctx context.Context, in NewAccount) (Account, bo
 			if err != nil {
 				return err
 			}
+			// A new account hides its calendars from clients (policy hidden)
+			// and starts with the default restrictions.
+			defaults, err := settings.Get[settings.Approvals](ctx, tx)
+			if err != nil {
+				return err
+			}
+			restr, _ := json.Marshal(defaults.DefaultRestrictions)
 			if _, err := tx.ExecContext(ctx, `INSERT INTO accounts (id, slug, provider, name, identity, email, config, credentials, credentials_hint,
-				status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`,
-				id, slug, in.Provider, in.Name, in.Identity, in.Email, string(cfg), sealed, in.Hint, now, now); err != nil {
+				status, policy, restrictions, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 'hidden', ?, ?, ?)`,
+				id, slug, in.Provider, in.Name, in.Identity, in.Email, string(cfg), sealed, in.Hint, string(restr), now, now); err != nil {
 				return err
 			}
 			return c.st.Record(ctx, tx, store.Change{Kind: "account", Action: "create", ID: id, Name: in.Name, Version: 1,
@@ -491,7 +505,8 @@ func (c *Catalog) DeleteAccount(ctx context.Context, id string) error {
 
 const calendarCols = `c.id, c.account_id, a.name, a.slug, a.provider, c.provider_id, c.provider_name, c.display_name, COALESCE(c.alias, ''),
 	c.description, c.color, c.color_override, c.timezone, c.timezone_override, c.access_role, c.capabilities, c.is_primary, c.removed, c.sync_enabled, c.visible,
-	c.policy, c.restrictions, c.publishing, c.created_at, c.updated_at, c.version, a.enabled,
+	CASE WHEN c.policy_override = 1 THEN c.policy ELSE a.policy END, CASE WHEN c.policy_override = 1 THEN c.restrictions ELSE a.restrictions END, c.policy_override,
+	c.publishing, c.created_at, c.updated_at, c.version, a.enabled,
 	COALESCE(s.status, 'pending'), COALESCE(s.initial_done, 0), COALESCE(s.last_sync_at, 0), COALESCE(s.last_attempt_at, 0),
 	COALESCE(s.last_full_sync_at, 0), COALESCE(s.next_sync_at, 0), COALESCE(s.failures, 0), COALESCE(s.last_error, ''),
 	COALESCE(s.events_count, 0), COALESCE(s.last_duration_ms, 0)`
@@ -501,16 +516,21 @@ const calendarFrom = ` FROM calendars c JOIN accounts a ON a.id = c.account_id L
 func scanCalendar(r interface{ Scan(...any) error }) (Calendar, error) {
 	var c Calendar
 	var caps, restr, pub, pol string
+	var override bool
 	var created, updated, lastSync, lastAttempt, lastFull, next int64
 	err := r.Scan(&c.ID, &c.AccountID, &c.AccountName, &c.AccountSlug, &c.Provider, &c.ProviderID, &c.ProviderName, &c.DisplayName, &c.Alias,
 		&c.Description, &c.ProviderColor, &c.ColorOverride, &c.ProviderTimezone, &c.TimezoneOverride, &c.AccessRole, &caps, &c.Primary, &c.Removed, &c.SyncEnabled, &c.Visible,
-		&pol, &restr, &pub, &created, &updated, &c.Version, &c.AccountActive,
+		&pol, &restr, &override, &pub, &created, &updated, &c.Version, &c.AccountActive,
 		&c.Sync.Status, &c.Sync.InitialDone, &lastSync, &lastAttempt, &lastFull, &next, &c.Sync.Failures, &c.Sync.LastError,
 		&c.Sync.Events, &c.Sync.LastDurationMS)
 	if err != nil {
 		return c, err
 	}
 	c.Policy = policy.Access(pol)
+	c.PolicySource = PolicyFromAccount
+	if override {
+		c.PolicySource = PolicyFromCalendar
+	}
 	_ = json.Unmarshal([]byte(caps), &c.Capabilities)
 	c.Restrictions, _ = policy.ParseRestrictions(restr)
 	c.Publishing = defaultPublishing()
@@ -609,8 +629,8 @@ func (c *Catalog) Calendar(ctx context.Context, ref string) (Calendar, error) {
 }
 
 // Discovered records what the provider lists for an account: new
-// calendars are added hidden to clients (policy hidden, unpublished, no
-// grants) but synchronized for the owner; calendars no longer listed are
+// calendars follow the account's MCP policy and the clients' grants of the
+// account, are unpublished and synchronized; calendars no longer listed are
 // marked removed. It returns the IDs of new calendars.
 func (c *Catalog) Discovered(ctx context.Context, accountID string, infos []provider.CalendarInfo) ([]string, error) {
 	var added []string
@@ -697,16 +717,26 @@ func (c *Catalog) Discovered(ctx context.Context, accountID string, infos []prov
 
 // CalendarUpdate is what administrators set on a calendar.
 type CalendarUpdate struct {
-	DisplayName      string              `json:"display_name" maxLength:"200"`
-	Alias            string              `json:"alias" maxLength:"63" doc:"Lowercase letters, digits, - and _"`
-	ColorOverride    string              `json:"color_override" doc:"#rrggbb, or empty for the provider's color"`
-	TimezoneOverride string              `json:"timezone_override" doc:"IANA zone, or empty for the provider's"`
-	SyncEnabled      bool                `json:"sync_enabled"`
-	Visible          bool                `json:"visible"`
-	Policy           policy.Access       `json:"policy" enum:"hidden,availability_only,read_only,approval_required,auto_approve"`
-	Restrictions     policy.Restrictions `json:"restrictions"`
-	Publishing       Publishing          `json:"publishing"`
+	DisplayName      string `json:"display_name" maxLength:"200"`
+	Alias            string `json:"alias" maxLength:"63" doc:"Lowercase letters, digits, - and _"`
+	ColorOverride    string `json:"color_override" doc:"#rrggbb, or empty for the provider's color"`
+	TimezoneOverride string `json:"timezone_override" doc:"IANA zone, or empty for the provider's"`
+	SyncEnabled      bool   `json:"sync_enabled"`
+	Visible          bool   `json:"visible"`
+	// PolicySource "account" makes the calendar follow its account's policy
+	// and restrictions, ignoring Policy and Restrictions; "calendar" (also
+	// when empty) sets its own.
+	PolicySource string              `json:"policy_source,omitempty" enum:"account,calendar" doc:"account: follow the account's policy and restrictions (policy and restrictions are then ignored); calendar, the default: use the ones given"`
+	Policy       policy.Access       `json:"policy,omitempty" enum:"hidden,availability_only,read_only,approval_required,auto_approve"`
+	Restrictions policy.Restrictions `json:"restrictions"`
+	Publishing   Publishing          `json:"publishing"`
 }
+
+// Where a calendar's policy comes from.
+const (
+	PolicyFromAccount  = "account"
+	PolicyFromCalendar = "calendar"
+)
 
 var colorRe = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
 
@@ -721,9 +751,15 @@ func (u *CalendarUpdate) Validate() error {
 		_, err := time.LoadLocation(u.TimezoneOverride)
 		v.Check(err == nil, "timezone_override", "%q is not an IANA time zone such as Europe/Vilnius", u.TimezoneOverride)
 	}
-	v.Check(u.Policy.Valid(), "policy", "must be one of %v", policy.Levels)
-	if err := u.Restrictions.Validate(); err != nil {
-		v.Check(false, "restrictions", "%s", err.Error())
+	if u.PolicySource == "" {
+		u.PolicySource = PolicyFromCalendar
+	}
+	v.Check(u.PolicySource == PolicyFromAccount || u.PolicySource == PolicyFromCalendar, "policy_source", "must be account or calendar")
+	if u.PolicySource == PolicyFromCalendar {
+		v.Check(u.Policy.Valid(), "policy", "must be one of %v", policy.Levels)
+		if err := u.Restrictions.Validate(); err != nil {
+			v.Check(false, "restrictions", "%s", err.Error())
+		}
 	}
 	v.Check(PrivacyRank(u.Publishing.Privacy) >= 0, "publishing.privacy", "must be busy, basic or full")
 	for _, e := range u.Publishing.Events {
@@ -772,10 +808,13 @@ func (c *Catalog) UpdateCalendar(ctx context.Context, ref string, in CalendarUpd
 		}
 		restr, _ := json.Marshal(in.Restrictions)
 		pub, _ := json.Marshal(in.Publishing)
+		// Following the account keeps the calendar's own policy stored, unused.
+		own := in.PolicySource == PolicyFromCalendar
 		ok, err := store.Changed(ctx, tx, `UPDATE calendars SET display_name = ?, alias = ?, color_override = ?, timezone_override = ?, sync_enabled = ?,
-			visible = ?, policy = ?, restrictions = ?, publishing = ?, updated_at = ?, version = version + 1 WHERE id = ? AND version = ?`,
-			strings.TrimSpace(in.DisplayName), in.Alias, in.ColorOverride, in.TimezoneOverride, in.SyncEnabled, in.Visible, string(in.Policy), string(restr), string(pub),
-			tx.NowMillis(), cur.ID, cur.Version)
+			visible = ?, policy_override = ?, policy = CASE WHEN ? THEN ? ELSE policy END, restrictions = CASE WHEN ? THEN ? ELSE restrictions END,
+			publishing = ?, updated_at = ?, version = version + 1 WHERE id = ? AND version = ?`,
+			strings.TrimSpace(in.DisplayName), in.Alias, in.ColorOverride, in.TimezoneOverride, in.SyncEnabled, in.Visible, own, own, string(in.Policy), own, string(restr),
+			string(pub), tx.NowMillis(), cur.ID, cur.Version)
 		if err != nil {
 			return err
 		}
@@ -789,13 +828,16 @@ func (c *Catalog) UpdateCalendar(ctx context.Context, ref string, in CalendarUpd
 			}
 		}
 		details := map[string]any{}
-		if cur.Policy != in.Policy {
+		if cur.PolicySource != in.PolicySource {
+			details["policy_source"] = map[string]any{"from": cur.PolicySource, "to": in.PolicySource}
+		}
+		if own && cur.Policy != in.Policy {
 			details["policy"] = map[string]any{"from": cur.Policy, "to": in.Policy}
 		}
 		if cur.Alias != in.Alias {
 			details["alias"] = map[string]any{"from": cur.Alias, "to": in.Alias}
 		}
-		if !jsonEqual(cur.Restrictions, in.Restrictions) {
+		if own && !jsonEqual(cur.Restrictions, in.Restrictions) {
 			details["restrictions"] = in.Restrictions
 		}
 		if !jsonEqual(cur.Publishing, in.Publishing) {
@@ -811,6 +853,94 @@ func (c *Catalog) UpdateCalendar(ctx context.Context, ref string, in CalendarUpd
 		return cur, err
 	}
 	return c.Calendar(ctx, cur.ID)
+}
+
+// AccountPolicy is the MCP policy and restrictions of every calendar of an
+// account that does not override them, including calendars found later.
+type AccountPolicy struct {
+	Policy       policy.Access       `json:"policy" enum:"hidden,availability_only,read_only,approval_required,auto_approve"`
+	Restrictions policy.Restrictions `json:"restrictions"`
+}
+
+// Validate checks a policy.
+func (p *AccountPolicy) Validate() error {
+	var v apperr.Validation
+	v.Check(p.Policy.Valid(), "policy", "must be one of %v", policy.Levels)
+	if err := p.Restrictions.Validate(); err != nil {
+		v.Check(false, "restrictions", "%s", err.Error())
+	}
+	if p.Restrictions.HiddenFields == nil {
+		p.Restrictions.HiddenFields = []string{}
+	}
+	return v.Err()
+}
+
+// PolicyChange is a calendar whose effective policy level changed, with the
+// level it had.
+type PolicyChange struct {
+	Calendar Calendar
+	From     policy.Access
+}
+
+// UpdateAccountPolicy sets an account's policy and restrictions; check sees
+// the current account (for If-Match). It returns the calendars that follow
+// the account and whose policy level changed.
+func (c *Catalog) UpdateAccountPolicy(ctx context.Context, ref string, in AccountPolicy, check func(Account) error) (Account, []PolicyChange, error) {
+	cur, err := c.Account(ctx, ref)
+	if err != nil {
+		return cur, nil, err
+	}
+	if check != nil {
+		if err := check(cur); err != nil {
+			return cur, nil, err
+		}
+	}
+	if err := in.Validate(); err != nil {
+		return cur, nil, err
+	}
+	before, err := c.Calendars(ctx, CalendarFilter{AccountID: cur.ID})
+	if err != nil {
+		return cur, nil, err
+	}
+	err = c.st.Tx(ctx, "account.policy", func(tx *sqlitedb.Tx) error {
+		restr, _ := json.Marshal(in.Restrictions)
+		ok, err := store.Changed(ctx, tx, `UPDATE accounts SET policy = ?, restrictions = ?, updated_at = ?, version = version + 1 WHERE id = ? AND version = ?`,
+			string(in.Policy), string(restr), tx.NowMillis(), cur.ID, cur.Version)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return apperr.New(apperr.CodeConflict, "the account changed meanwhile; reload and try again")
+		}
+		details := map[string]any{}
+		if cur.Policy != in.Policy {
+			details["policy"] = map[string]any{"from": cur.Policy, "to": in.Policy}
+		}
+		if !jsonEqual(cur.Restrictions, in.Restrictions) {
+			details["restrictions"] = in.Restrictions
+		}
+		c.changed(tx, cur.ID)
+		return c.st.Record(ctx, tx, store.Change{Kind: "account", Action: "policy", ID: cur.ID, Name: cur.Name, Version: cur.Version + 1, Details: details})
+	})
+	if err != nil {
+		return cur, nil, err
+	}
+	after, err := c.Calendars(ctx, CalendarFilter{AccountID: cur.ID})
+	if err != nil {
+		return cur, nil, err
+	}
+	was := map[string]policy.Access{}
+	for _, cal := range before {
+		was[cal.ID] = cal.Policy
+	}
+	var changed []PolicyChange
+	for _, cal := range after {
+		if from, ok := was[cal.ID]; ok && from != cal.Policy {
+			changed = append(changed, PolicyChange{Calendar: cal, From: from})
+		}
+	}
+	acc, err := c.Account(ctx, cur.ID)
+	return acc, changed, err
 }
 
 func jsonEqual(a, b any) bool {

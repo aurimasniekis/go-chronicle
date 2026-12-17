@@ -78,12 +78,33 @@ like an unknown calendar. An `availability_only` calendar appears in
 `check_conflicts`, but its events cannot be read (`404`), and conflicts on it
 are listed without ref or title.
 
-New calendars start with policy `hidden`; new clients have no grants.
+New accounts start with policy `hidden`; new clients have no grants.
+
+### Accounts and calendars
+
+Policies and grants can be set once for a whole account, so calendars an
+account gets later need no configuration:
+
+- **Policy.** An account has a policy and restrictions (`PUT
+  /api/v1/accounts/{id}/policy`, the account's *MCP policy* menu under
+  Calendars, or `tl_chronicle_account`). A calendar follows them
+  (`policy_source: account`) unless it sets its own (`policy_source:
+  calendar`); calendars found later follow the account. A calendar's
+  `policy` and `restrictions` in the API are the ones in effect.
+- **Grants.** A client can be granted an account (`account_grants`): the
+  grant covers every calendar of the account, those found later included. A
+  grant of one calendar wins over the account's; a calendar grant of `none`
+  keeps one calendar of a granted account from the client.
+
+When Chronicle was upgraded to account policies (migration 0007), each
+account took the policy and restrictions most of its calendars had; the
+calendars that had them follow the account, the others keep theirs.
 
 ### Restrictions
 
 Restrictions narrow what a calendar allows beyond its policy
-(`policy.Restrictions`); defaults for newly discovered calendars come from
+(`policy.Restrictions`); they go with the policy, from the account or the
+calendar. A newly connected account starts with the defaults of
 **Settings → Approvals**.
 
 | Restriction | Default | Effect |
@@ -343,10 +364,13 @@ Admin API (`internal/httpapi/proposals.go`):
 | --- | --- |
 | `GET /api/v1/mcp-clients`, `GET /api/v1/mcp-clients/{id}`, `GET /api/v1/mcp-clients/tools`, `GET /api/v1/mcp-requests` | `clients:read` |
 | `POST /api/v1/mcp-clients` (returns the first token), `PUT /api/v1/mcp-clients/{id}` (If-Match), `DELETE /api/v1/mcp-clients/{id}` (revokes tokens, withdraws pending proposals) | `clients:manage` |
-| `PUT /api/v1/mcp-clients/{id}/grants` (replaces all grants; If-Match) | `clients:manage` |
-| `POST /api/v1/mcp-clients/{id}/tokens`, `DELETE /api/v1/mcp-clients/{id}/tokens/{token}` | `clients:manage` |
+| `PUT /api/v1/mcp-clients/{id}/grants` (replaces the calendar grants, and the account grants when `account_grants` is given; If-Match) | `clients:manage` |
+| `POST /api/v1/mcp-clients/{id}/tokens`, `PATCH /api/v1/mcp-clients/{id}/tokens/{token}` (rename, new lifetime from now; revives an expired token), `DELETE /api/v1/mcp-clients/{id}/tokens/{token}` | `clients:manage` |
+| `PUT /api/v1/accounts/{id}/policy` (an account's policy and restrictions; If-Match) | `calendars:manage` |
 
-A client's grants list shows each grant's `effective` access, so the result
-of policy, grant and provider permission is visible where it is set.
+A client's grants list shows each calendar grant's `effective` access, so the
+result of policy, grant and provider permission is visible where it is set;
+the web app's client sheet shows it for inherited grants too. Listed items
+carry `etag`, the tag to send as If-Match.
 
 <!-- #endregion agents -->

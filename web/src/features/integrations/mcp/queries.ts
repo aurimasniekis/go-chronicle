@@ -9,6 +9,7 @@ export type McpClient = Schemas['ClientsClient']
 export type McpClientInput = Schemas['ClientsInput']
 export type McpGrant = Schemas['ClientsGrant']
 export type McpGrantInput = Schemas['ClientsGrantInput']
+export type McpAccountGrant = Schemas['ClientsAccountGrant']
 export type McpToken = Schemas['ClientsToken']
 export type McpRequest = Schemas['ClientsRequest']
 

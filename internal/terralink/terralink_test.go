@@ -7,6 +7,7 @@ import (
 	"maps"
 	"net/http"
 	"net/netip"
+	"slices"
 	"strings"
 	"testing"
 
@@ -336,18 +337,80 @@ func TestCalendar(t *testing.T) {
 
 	// Import by alias.
 	imp := h.Import("calendar", "home")
-	if imp.Values["calendar"] != "home" || imp.Values["policy"] != "hidden" || imp.Values["restrictions"] == nil {
+	if imp.Values["calendar"] != "home" || imp.Values["policy"] != nil || imp.Values["effective_policy"] != "hidden" || imp.Values["restrictions"] == nil {
 		t.Fatalf("import: %v", imp.Values)
 	}
 
-	// Destroying hides the calendar again; the calendar stays.
+	// Destroying makes the calendar follow its account again; the calendar stays.
 	h.Delete("calendar", st)
 	cal = must(s.Catalog.Calendar(t.Context(), cal.ID))
-	if cal.Policy != policy.Hidden || cal.Publishing.Enabled || !cal.Restrictions.AllowDelete || len(cal.Restrictions.HiddenFields) != 0 || cal.Alias != "office" {
+	if cal.PolicySource != catalog.PolicyFromAccount || cal.Policy != policy.Hidden || cal.Publishing.Enabled || !cal.Restrictions.AllowDelete ||
+		len(cal.Restrictions.HiddenFields) != 0 || cal.Alias != "office" {
 		t.Fatalf("after delete: %+v", cal)
 	}
-	if st = h.Read("calendar", st); st.Values["policy"] != "hidden" {
+	if st = h.Read("calendar", st); st.Values["policy"] != nil || st.Values["effective_policy"] != "hidden" {
 		t.Fatalf("read after delete: %v", st.Values)
+	}
+}
+
+// TestAccountPolicy: an account's policy applies to its calendars without
+// one of their own, those discovered later included; a calendar's own wins.
+func TestAccountPolicy(t *testing.T) {
+	s := apptest.New(t)
+	calendars(t, s)
+	h := harness(t, s)
+	ctx := t.Context()
+	work := must(s.Catalog.Calendar(ctx, "work"))
+
+	st := h.Create("account", map[string]any{"account": work.AccountSlug, "policy": "read_only",
+		"restrictions": restrictions(map[string]any{"hidden_fields": []any{"attendees"}})})
+	if st.Values["policy"] != "read_only" || st.Values["id"] != work.AccountID {
+		t.Fatalf("create: %v", st.Values)
+	}
+	for _, c := range must(s.Catalog.Calendars(ctx, catalog.CalendarFilter{AccountID: work.AccountID})) {
+		if c.PolicySource == catalog.PolicyFromAccount && (c.Policy != policy.ReadOnly || !slices.Equal(c.Restrictions.HiddenFields, []string{"attendees"})) {
+			t.Fatalf("%s follows the account but has %s %v", c.Alias, c.Policy, c.Restrictions.HiddenFields)
+		}
+	}
+	// A calendar found later follows the account.
+	caps := provider.Capabilities{Read: true, Write: true}
+	if _, err := s.Catalog.Discovered(app.System(ctx, "test"), work.AccountID, []provider.CalendarInfo{
+		{ProviderID: "/office/work/", Name: "Work", AccessRole: "owner", Primary: true, Capabilities: caps},
+		{ProviderID: "/office/home/", Name: "Home", AccessRole: "owner", Capabilities: caps},
+		{ProviderID: "/office/new/", Name: "New", AccessRole: "owner", Capabilities: caps},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var added catalog.Calendar
+	for _, c := range must(s.Catalog.Calendars(ctx, catalog.CalendarFilter{AccountID: work.AccountID})) {
+		if c.ProviderID == "/office/new/" {
+			added = c
+		}
+	}
+	if added.PolicySource != catalog.PolicyFromAccount || added.Policy != policy.ReadOnly {
+		t.Fatalf("new calendar: %s from %s", added.Policy, added.PolicySource)
+	}
+	// A calendar's own policy wins over the account's.
+	cs := h.Create("calendar", map[string]any{"calendar": added.ID, "policy": "approval_required"})
+	if cs.Values["effective_policy"] != "approval_required" {
+		t.Fatalf("own policy: %v", cs.Values)
+	}
+	st = h.Update("account", st, map[string]any{"account": work.AccountSlug, "policy": "availability_only"})
+	if c := must(s.Catalog.Calendar(ctx, added.ID)); c.Policy != policy.ApprovalRequired {
+		t.Fatalf("an override followed the account: %s", c.Policy)
+	}
+	if c := must(s.Catalog.Calendar(ctx, "work")); c.PolicySource == catalog.PolicyFromAccount && c.Policy != policy.AvailabilityOnly {
+		t.Fatalf("work did not follow the account: %s", c.Policy)
+	}
+	// Without its own policy the calendar follows the account again.
+	cs = h.Update("calendar", cs, map[string]any{"calendar": added.ID})
+	if cs.Values["policy"] != nil || cs.Values["effective_policy"] != "availability_only" {
+		t.Fatalf("back to the account: %v", cs.Values)
+	}
+	// Destroying the account resource hides its calendars again.
+	h.Delete("account", st)
+	if c := must(s.Catalog.Calendar(ctx, added.ID)); c.Policy != policy.Hidden {
+		t.Fatalf("after delete: %s", c.Policy)
 	}
 }
 
@@ -393,7 +456,7 @@ func TestMCPClient(t *testing.T) {
 		t.Fatalf("read: %v", st.Values)
 	}
 	// A grant changed in the web app shows as drift.
-	if _, err := s.Clients.SetGrants(app.System(ctx, "web"), c.ID, []clientsGrant{{Calendar: "work", Access: policy.GrantRead}}, nil); err != nil {
+	if _, err := s.Clients.SetGrants(app.System(ctx, "web"), c.ID, []clientsGrant{{Calendar: "work", Access: policy.GrantRead}}, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	st = h.Read("mcp_client", st)

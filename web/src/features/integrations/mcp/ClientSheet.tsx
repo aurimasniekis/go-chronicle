@@ -17,7 +17,7 @@ import { CalendarDot } from '@/features/calendars/CalendarDot'
 import type { Policy } from '@/features/calendars/policy'
 import { PolicyBadge } from '@/features/calendars/status'
 import { api, errorMessage } from '@/lib/api/client'
-import { calendarsQuery } from '@/lib/api/queries'
+import { accountsQuery, calendarsQuery } from '@/lib/api/queries'
 import type { Calendar } from '@/lib/api/types'
 import { formatCount, formatDate, formatDateTime } from '@/lib/format'
 import { useAppMutation } from '@/lib/mutation'
@@ -111,16 +111,33 @@ function Details({ client: c, manage, onDelete }: { client: McpClient; manage: b
   )
 }
 
-/** Grants edits, per calendar, the most the client may do there; the calendar's policy can lower it. */
+/** A calendar's choice: its own grant, or its account's (no grant of its own). */
+type CalendarChoice = GrantChoice | 'account'
+
+/**
+ * Grants edits the most the client may do: per account, for all its
+ * calendars, those found later included, and per calendar, overriding the
+ * account. The calendar's policy can lower it.
+ */
 function Grants({ client, manage }: { client: McpClient; manage: boolean }) {
   const qc = useQueryClient()
   const calendars = useQuery(calendarsQuery)
-  const saved = React.useMemo(() => new Map((client.grants ?? []).map((g) => [g.calendar_id, g])), [client.grants])
-  const fromServer = React.useCallback(() => Object.fromEntries([...saved.values()].map((g) => [g.calendar_id, g.access as GrantChoice])) as Record<string, GrantChoice>, [saved])
+  const accounts = useQuery(accountsQuery)
+  const savedCal = React.useMemo(() => new Map((client.grants ?? []).map((g) => [g.calendar_id, g])), [client.grants])
+  const savedAcc = React.useMemo(() => new Map((client.account_grants ?? []).map((g) => [g.account_id, g.access as GrantChoice])), [client.account_grants])
+  const fromServer = React.useCallback(
+    () => ({
+      cal: Object.fromEntries([...savedCal.values()].map((g) => [g.calendar_id, g.access as CalendarChoice])) as Record<string, CalendarChoice>,
+      acc: Object.fromEntries(savedAcc) as Record<string, GrantChoice>,
+    }),
+    [savedCal, savedAcc],
+  )
   const [draft, setDraft] = React.useState(fromServer)
-  const choice = (id: string): GrantChoice => draft[id] ?? 'none'
-  const dirty = (id: string) => choice(id) !== (saved.get(id)?.access ?? 'none')
-  const anyDirty = (calendars.data ?? []).some((c) => dirty(c.id))
+  const calChoice = (id: string): CalendarChoice => draft.cal[id] ?? 'account'
+  const accChoice = (id: string): GrantChoice => draft.acc[id] ?? 'none'
+  const calDirty = (id: string) => calChoice(id) !== ((savedCal.get(id)?.access as CalendarChoice | undefined) ?? 'account')
+  const accDirty = (id: string) => accChoice(id) !== (savedAcc.get(id) ?? 'none')
+  const anyDirty = (calendars.data ?? []).some((c) => calDirty(c.id)) || (accounts.data ?? []).some((a) => accDirty(a.id))
 
   // A change made elsewhere shows while nothing is changed here.
   React.useEffect(() => {
@@ -133,31 +150,78 @@ function Grants({ client, manage }: { client: McpClient; manage: boolean }) {
       api.put('/mcp-clients/{id}/grants', {
         path: { id: client.id },
         ifMatch: client.etag,
-        body: { grants: Object.entries(draft).flatMap(([calendar, access]) => (access === 'none' ? [] : [{ calendar, access }])) },
+        body: {
+          // A calendar's none matters only where its account is granted.
+          grants: Object.entries(draft.cal).flatMap(([calendar, access]) => {
+            const cal = calendars.data?.find((c) => c.id === calendar)
+            if (access === 'account' || (access === 'none' && (!cal || accChoice(cal.account_id) === 'none'))) return []
+            return [{ calendar, access }]
+          }),
+          account_grants: Object.entries(draft.acc).flatMap(([account, access]) => (access === 'none' ? [] : [{ account, access }])),
+        },
       }),
     invalidate: [['mcp-clients']],
     success: `The calendars of ${client.name} were saved.`,
     onSuccess: (c) => {
       qc.setQueryData<McpClient[]>(['mcp-clients', 'list'], (list) => list?.map((x) => (x.id === c.id ? c : x)))
-      setDraft(Object.fromEntries((c.grants ?? []).map((g) => [g.calendar_id, g.access])))
     },
   })
 
-  if (calendars.isPending) return <Skeleton className="h-40" />
+  if (calendars.isPending || accounts.isPending) return <Skeleton className="h-40" />
   if (calendars.isError) return <ErrorState title="The calendars could not be loaded" error={calendars.error} onRetry={() => void calendars.refetch()} className="py-8" />
-  const list = (calendars.data ?? []).filter((c) => !c.removed || saved.has(c.id))
-  if (list.length === 0) return <EmptyState icon={KeyRound} title="No calendars yet" description="Connect an account under Calendars first." className="py-10" />
+  if (accounts.isError) return <ErrorState title="The accounts could not be loaded" error={accounts.error} onRetry={() => void accounts.refetch()} className="py-8" />
+  const list = (calendars.data ?? []).filter((c) => !c.removed || savedCal.has(c.id))
+  const groups = (accounts.data ?? []).map((a) => ({ account: a, calendars: list.filter((c) => c.account_id === a.id) }))
+  if (groups.length === 0) return <EmptyState icon={KeyRound} title="No calendars yet" description="Connect an account under Calendars first." className="py-10" />
 
   return (
     <div className="flex flex-col gap-4">
       <p className="text-[13px] leading-5 text-muted">
-        What the client may do on each calendar. It never gets more than the calendar&rsquo;s policy allows, so the result is shown beside each choice.
+        What the client may do. An account&rsquo;s grant covers all its calendars, including those it gets later; a calendar&rsquo;s own choice wins over it. The client never gets more than the
+        calendar&rsquo;s policy allows, so the result is shown beside each choice.
       </p>
-      <ul className="divide-y divide-subtle rounded-lg border border-subtle">
-        {list.map((cal) => (
-          <GrantRow key={cal.id} cal={cal} value={choice(cal.id)} changed={dirty(cal.id)} server={saved.get(cal.id)?.effective} readOnly={!manage} onChange={(v) => setDraft((d) => ({ ...d, [cal.id]: v }))} />
-        ))}
-      </ul>
+      {groups.map(({ account: a, calendars: cals }) => (
+        <section key={a.id} aria-label={`Grants for ${a.name}`} className="overflow-hidden rounded-lg border border-subtle">
+          <div className="flex flex-col gap-2 bg-subtle/40 px-3 py-2.5 sm:flex-row sm:items-center sm:gap-3">
+            <label htmlFor={`grant-acc-${a.id}`} className="min-w-0 flex-1 text-[13px] font-semibold text-primary">
+              <span className="truncate">{a.name}</span>
+              <span className="mt-0.5 block text-meta font-normal text-muted">All its calendars{cals.length ? '' : ' (none yet)'}</span>
+            </label>
+            <div className="flex items-center gap-2">
+              <NativeSelect
+                id={`grant-acc-${a.id}`}
+                value={accChoice(a.id)}
+                disabled={!manage}
+                onChange={(e) => setDraft((d) => ({ ...d, acc: { ...d.acc, [a.id]: e.target.value as GrantChoice } }))}
+                className="w-36"
+              >
+                {ACCESS.map((x) => (
+                  <option key={x.value} value={x.value}>
+                    {x.label}
+                  </option>
+                ))}
+              </NativeSelect>
+              <span className="flex w-36 items-center gap-1.5 text-micro text-muted">{accDirty(a.id) && 'unsaved'}</span>
+            </div>
+          </div>
+          {cals.length > 0 && (
+            <ul className="divide-y divide-subtle border-t border-subtle">
+              {cals.map((cal) => (
+                <GrantRow
+                  key={cal.id}
+                  cal={cal}
+                  value={calChoice(cal.id)}
+                  accountGrant={accChoice(a.id)}
+                  changed={calDirty(cal.id) || (calChoice(cal.id) === 'account' && accDirty(a.id))}
+                  server={savedCal.get(cal.id)?.effective}
+                  readOnly={!manage}
+                  onChange={(v) => setDraft((d) => ({ ...d, cal: { ...d.cal, [cal.id]: v } }))}
+                />
+              ))}
+            </ul>
+          )}
+        </section>
+      ))}
       {manage && anyDirty && (
         <div className="flex items-center justify-end gap-2">
           <Button onClick={() => setDraft(fromServer())} disabled={save.isPending}>
@@ -175,23 +239,28 @@ function Grants({ client, manage }: { client: McpClient; manage: boolean }) {
 function GrantRow({
   cal,
   value,
+  accountGrant,
   changed,
   server,
   readOnly,
   onChange,
 }: {
   cal: Calendar
-  value: GrantChoice
+  value: CalendarChoice
+  accountGrant: GrantChoice
   changed: boolean
   server?: Policy
   readOnly: boolean
-  onChange: (v: GrantChoice) => void
+  onChange: (v: CalendarChoice) => void
 }) {
   const id = `grant-${cal.id}`
-  const effective = changed || !server ? effectiveAccess(cal, value) : server
-  const lowered = value !== 'none' && effective !== ceilingOf(value)
+  const resolved = value === 'account' ? accountGrant : value
+  // The server's result only for a calendar grant of its own; an inherited one is computed here.
+  const effective = changed || !server || value === 'account' ? effectiveAccess(cal, resolved) : server
+  const lowered = resolved !== 'none' && effective !== ceilingOf(resolved)
+  const accountLabel = ACCESS.find((a) => a.value === accountGrant)?.label ?? 'None'
   return (
-    <li className="flex flex-col gap-2 px-3 py-2.5 sm:flex-row sm:items-center sm:gap-3">
+    <li className="flex flex-col gap-2 px-3 py-2.5 pl-6 sm:flex-row sm:items-center sm:gap-3">
       <div className="min-w-0 flex-1">
         <label htmlFor={id} className="flex items-center gap-2 text-[13px] font-medium text-primary">
           <CalendarDot color={cal.color} />
@@ -200,10 +269,12 @@ function GrantRow({
         </label>
         <span className="mt-0.5 flex items-center gap-1.5 pl-[18px] text-meta font-normal text-muted">
           Policy <PolicyBadge policy={cal.policy} />
+          {cal.policy_source === 'account' && <span>from the account</span>}
         </span>
       </div>
       <div className="flex items-center gap-2 pl-[18px] sm:pl-0">
-        <NativeSelect id={id} value={value} disabled={readOnly} onChange={(e) => onChange(e.target.value as GrantChoice)} className="w-36" aria-describedby={`${id}-effective`}>
+        <NativeSelect id={id} value={value} disabled={readOnly} onChange={(e) => onChange(e.target.value as CalendarChoice)} className="w-36" aria-describedby={`${id}-effective`}>
+          <option value="account">Account’s ({accountLabel})</option>
           {ACCESS.map((a) => (
             <option key={a.value} value={a.value}>
               {a.label}

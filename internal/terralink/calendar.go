@@ -14,7 +14,6 @@ import (
 	"github.com/aurimasniekis/go-chronicle/internal/catalog"
 	"github.com/aurimasniekis/go-chronicle/internal/identity"
 	"github.com/aurimasniekis/go-chronicle/internal/policy"
-	"github.com/aurimasniekis/go-chronicle/internal/settings"
 )
 
 func levels() []string {
@@ -25,11 +24,46 @@ func levels() []string {
 	return out
 }
 
-func calendarSchema() schema.Resource {
+// restrictionsAttribute is the restrictions block of calendars and accounts.
+func restrictionsAttribute(description string) *schema.Attribute {
 	d := policy.DefaultRestrictions()
 	flag := func(def bool, desc string) *schema.Attribute {
 		return &schema.Attribute{Type: schema.TypeBool, Optional: true, Computed: true, Default: def, Description: desc}
 	}
+	return &schema.Attribute{Type: schema.TypeNested, Nesting: schema.NestingSingle, Optional: true, Computed: true, KeepPrior: &schema.KeepPrior{},
+		Description: description,
+		Attributes: map[string]*schema.Attribute{
+			"allow_create":           flag(d.AllowCreate, "Clients may create events."),
+			"allow_update":           flag(d.AllowUpdate, "Clients may change events."),
+			"allow_delete":           flag(d.AllowDelete, "Clients may delete events."),
+			"allow_attendee_changes": flag(d.AllowAttendeeChanges, "Clients may change guest lists."),
+			"allow_series_changes":   flag(d.AllowSeriesChanges, "Clients may change more than one occurrence of a series."),
+			"allow_invitations":      flag(d.AllowInvitations, "Changes may e-mail attendees."),
+			"allow_responses":        flag(d.AllowResponses, "Clients may answer invitations."),
+			"allow_move_out":         flag(d.AllowMoveOut, "Clients may move events to another calendar."),
+			"own_events_only":        flag(d.OwnEventsOnly, "Clients may change and delete only events they created through Chronicle."),
+			"approve_destructive":    flag(d.ApproveDestructive, "Deletes wait for approval even where other changes apply at once."),
+			"conflicts": {Type: schema.TypeString, Optional: true, Computed: true, Default: d.Conflicts,
+				Validators:  &schema.Validators{OneOf: []string{policy.ConflictsWarn, policy.ConflictsRequireApproval, policy.ConflictsReject}},
+				Description: "A change that makes a scheduling conflict: warn, require_approval or reject."},
+			"hidden_fields": {Type: schema.TypeSet, Element: &schema.TypeSpec{Type: schema.TypeString}, Optional: true, Computed: true, Default: []any{},
+				Description: "Event fields clients never read: description, location, attendees, conference, organizer."},
+		},
+	}
+}
+
+// policyDocs explains each policy level.
+//
+//nolint:gochecknoglobals // read-only table
+var policyDocs = map[string]string{
+	"hidden":            "MCP clients do not see the calendar.",
+	"availability_only": "Clients see busy time only.",
+	"read_only":         "Clients read events.",
+	"approval_required": "Clients propose changes, which wait for a person.",
+	"auto_approve":      "Clients' changes apply at once.",
+}
+
+func calendarSchema() schema.Resource {
 	keep := &schema.KeepPrior{}
 	return schema.Resource{
 		Docs: schema.Docs{
@@ -37,9 +71,10 @@ func calendarSchema() schema.Resource {
 			Category: "Calendars",
 			DescriptionMD: "Calendars come from the accounts connected in the web app; Terraform cannot create or remove one. " +
 				"Creating this resource adopts an existing calendar, named by its ID or alias in `calendar`, and applies the " +
-				"configuration. Attributes left out keep what the calendar has. Destroying the resource does not remove the " +
-				"calendar: it hides it from MCP clients again (policy `hidden`), puts the restrictions of new calendars back and " +
-				"stops publishing it. Alias, display name, color, time zone, sync and visibility stay as they are.\n\n" +
+				"configuration. Attributes left out keep what the calendar has, except `policy`: unset, the calendar follows its " +
+				"account's policy and restrictions (set with `tl_chronicle_account`), as calendars discovered later do. " +
+				"Destroying the resource does not remove the calendar: it follows its account's policy again and stops " +
+				"publishing. Alias, display name, color, time zone, sync and visibility stay as they are.\n\n" +
 				"`timezone_override` sets the calendar's zone; the provider's (`provider_timezone`) is kept apart and never overwrites it. `timezone` is the zone in effect.\n\n" +
 				"A change is refused when the calendar changed in Chronicle since Terraform last read it; apply again to see the difference first.",
 			Examples: []schema.Example{
@@ -87,32 +122,13 @@ func calendarSchema() schema.Resource {
 				Description: "The zone in effect: the override, else the provider's; empty: Chronicle's general time zone."},
 			"sync_enabled": {Type: schema.TypeBool, Optional: true, Computed: true, KeepPrior: keep, Description: "Synchronize the calendar's events. Unset: kept as it is."},
 			"visible":      {Type: schema.TypeBool, Optional: true, Computed: true, KeepPrior: keep, Description: "Shown in the web app's calendar views. Unset: kept as it is."},
-			"policy": {Type: schema.TypeString, Required: true, Validators: &schema.Validators{OneOf: levels(), OneOfDocs: map[string]string{
-				"hidden":            "MCP clients do not see the calendar.",
-				"availability_only": "Clients see busy time only.",
-				"read_only":         "Clients read events.",
-				"approval_required": "Clients propose changes, which wait for a person.",
-				"auto_approve":      "Clients' changes apply at once.",
-			}}, Description: "The most any MCP client may do on the calendar; a client's grant can only lower it."},
-			"restrictions": {Type: schema.TypeNested, Nesting: schema.NestingSingle, Optional: true, Computed: true, KeepPrior: keep,
-				Description: "What changes clients may make beyond the policy. Unset: kept as they are; set: what it leaves out takes the default.",
-				Attributes: map[string]*schema.Attribute{
-					"allow_create":           flag(d.AllowCreate, "Clients may create events."),
-					"allow_update":           flag(d.AllowUpdate, "Clients may change events."),
-					"allow_delete":           flag(d.AllowDelete, "Clients may delete events."),
-					"allow_attendee_changes": flag(d.AllowAttendeeChanges, "Clients may change guest lists."),
-					"allow_series_changes":   flag(d.AllowSeriesChanges, "Clients may change more than one occurrence of a series."),
-					"allow_invitations":      flag(d.AllowInvitations, "Changes may e-mail attendees."),
-					"allow_responses":        flag(d.AllowResponses, "Clients may answer invitations."),
-					"allow_move_out":         flag(d.AllowMoveOut, "Clients may move events to another calendar."),
-					"own_events_only":        flag(d.OwnEventsOnly, "Clients may change and delete only events they created through Chronicle."),
-					"approve_destructive":    flag(d.ApproveDestructive, "Deletes wait for approval even where other changes apply at once."),
-					"conflicts": {Type: schema.TypeString, Optional: true, Computed: true, Default: d.Conflicts,
-						Validators:  &schema.Validators{OneOf: []string{policy.ConflictsWarn, policy.ConflictsRequireApproval, policy.ConflictsReject}},
-						Description: "A change that makes a scheduling conflict: warn, require_approval or reject."},
-					"hidden_fields": {Type: schema.TypeSet, Element: &schema.TypeSpec{Type: schema.TypeString}, Optional: true, Computed: true, Default: []any{},
-						Description: "Event fields clients never read: description, location, attendees, conference, organizer."},
-				}},
+			"policy": {Type: schema.TypeString, Optional: true, Validators: &schema.Validators{OneOf: levels(), OneOfDocs: policyDocs},
+				Description: "The calendar's own policy: the most any MCP client may do on it; a client's grant can only lower it. " +
+					"Unset: the calendar follows its account's policy and restrictions (`tl_chronicle_account`)."},
+			"effective_policy": {Type: schema.TypeString, Computed: true, KeepPrior: &schema.KeepPrior{UnlessChanged: []string{"policy"}},
+				Description: "The policy in effect: `policy`, else the account's."},
+			"restrictions": restrictionsAttribute("What changes clients may make beyond the policy, used only with `policy` set; without it the account's apply. " +
+				"Unset: kept as they are; set: what it leaves out takes the default."),
 			"publishing": {Type: schema.TypeNested, Nesting: schema.NestingSingle, Optional: true, Computed: true, KeepPrior: keep,
 				Description: "What the calendar publishes to Pulse and webhooks. Unset: kept as it is; set: what it leaves out takes the default.",
 				Attributes: map[string]*schema.Attribute{
@@ -203,7 +219,8 @@ type calendarState struct {
 	Timezone         string             `json:"timezone"`
 	SyncEnabled      *bool              `json:"sync_enabled"`
 	Visible          *bool              `json:"visible"`
-	Policy           string             `json:"policy"`
+	Policy           *string            `json:"policy"`
+	EffectivePolicy  string             `json:"effective_policy"`
 	Restrictions     *restrictionsBlock `json:"restrictions"`
 	Publishing       *publishingBlock   `json:"publishing"`
 }
@@ -229,17 +246,28 @@ func calendarOf(c catalog.Calendar, ref string) (calendarState, calendarApplied)
 		ID: c.ID, Calendar: ref, AccountID: c.AccountID, Provider: c.Provider, Name: c.Name,
 		DisplayName: ptr(c.DisplayName), Alias: ptr(c.Alias), ColorOverride: ptr(c.ColorOverride),
 		TimezoneOverride: ptr(c.TimezoneOverride), ProviderTZ: c.ProviderTimezone, Timezone: c.Timezone,
-		SyncEnabled: ptr(c.SyncEnabled), Visible: ptr(c.Visible), Policy: string(c.Policy),
+		SyncEnabled: ptr(c.SyncEnabled), Visible: ptr(c.Visible), Policy: ownPolicy(c), EffectivePolicy: string(c.Policy),
 		Restrictions: restrictionsOf(c.Restrictions), Publishing: publishingOf(c.Publishing),
 	}, calendarApplied{Version: c.Version}
+}
+
+// ownPolicy is the calendar's own policy, null when it follows its account.
+func ownPolicy(c catalog.Calendar) *string {
+	if c.PolicySource != catalog.PolicyFromCalendar {
+		return nil
+	}
+	return ptr(string(c.Policy))
 }
 
 // calendarUpdate is the calendar's configuration with what cfg sets over it.
 func calendarUpdate(cur catalog.Calendar, cfg calendarState) (catalog.CalendarUpdate, error) {
 	u := catalog.CalendarUpdate{
 		DisplayName: cur.DisplayName, Alias: cur.Alias, ColorOverride: cur.ColorOverride, TimezoneOverride: cur.TimezoneOverride,
-		SyncEnabled: cur.SyncEnabled, Visible: cur.Visible, Policy: policy.Access(cfg.Policy),
+		SyncEnabled: cur.SyncEnabled, Visible: cur.Visible, PolicySource: catalog.PolicyFromAccount,
 		Restrictions: cur.Restrictions, Publishing: cur.Publishing,
+	}
+	if cfg.Policy != nil {
+		u.PolicySource, u.Policy = catalog.PolicyFromCalendar, policy.Access(*cfg.Policy)
 	}
 	if cfg.DisplayName != nil {
 		if strings.TrimSpace(*cfg.DisplayName) != *cfg.DisplayName {
@@ -306,13 +334,8 @@ func (h *calendarHandler) write(ctx context.Context, cur catalog.Calendar, in ca
 	if err != nil {
 		return cal, h.fail(ctx, "configure a calendar", err, calendarSchema().Attributes)
 	}
-	if cur.Policy != cal.Policy && h.s.Publisher != nil {
-		if err := h.s.Store.Tx(ctx, "calendar.policy-event", func(tx *sqlitedb.Tx) error {
-			return h.s.Publisher.CalendarEvent(ctx, tx, "policy_changed", cal, "policy of "+cal.Name+": "+string(cur.Policy)+" → "+string(cal.Policy),
-				map[string]any{"from": cur.Policy, "to": cal.Policy})
-		}); err != nil {
-			h.s.Log.WarnContext(ctx, "terralink: publish a policy change", "error", err)
-		}
+	if cur.Policy != cal.Policy {
+		h.policyChanged(ctx, catalog.PolicyChange{Calendar: cal, From: cur.Policy})
 	}
 	if h.s.Hooks.Calendars != nil {
 		h.s.Hooks.Calendars()
@@ -379,8 +402,22 @@ func (h *calendarHandler) Update(ctx context.Context, req *link.UpdateRequest) (
 	return &link.UpdateResponse{State: st, Private: priv}, nil
 }
 
-// Delete hides the calendar from MCP clients again and stops publishing
-// it; the calendar itself stays.
+// policyChanged publishes a calendar's new policy level.
+func (h *handlers) policyChanged(ctx context.Context, ch catalog.PolicyChange) {
+	if h.s.Publisher == nil {
+		return
+	}
+	cal := ch.Calendar
+	if err := h.s.Store.Tx(ctx, "calendar.policy-event", func(tx *sqlitedb.Tx) error {
+		return h.s.Publisher.CalendarEvent(ctx, tx, "policy_changed", cal, "policy of "+cal.Name+": "+string(ch.From)+" → "+string(cal.Policy),
+			map[string]any{"from": ch.From, "to": cal.Policy})
+	}); err != nil {
+		h.s.Log.WarnContext(ctx, "terralink: publish a policy change", "error", err)
+	}
+}
+
+// Delete makes the calendar follow its account's policy again and stops
+// publishing it; the calendar itself stays.
 func (h *calendarHandler) Delete(ctx context.Context, req *link.DeleteRequest) error {
 	if err := h.allow(ctx, identity.CalendarsManage); err != nil {
 		return err
@@ -393,13 +430,9 @@ func (h *calendarHandler) Delete(ctx context.Context, req *link.DeleteRequest) e
 		}
 		return h.fail(ctx, "read a calendar", err, nil)
 	}
-	defaults, err := settings.Get[settings.Approvals](ctx, h.s.Store.Read())
-	if err != nil {
-		return h.fail(ctx, "read the approval settings", err, nil)
-	}
 	in := catalog.CalendarUpdate{
 		DisplayName: cur.DisplayName, Alias: cur.Alias, ColorOverride: cur.ColorOverride, TimezoneOverride: cur.TimezoneOverride,
-		SyncEnabled: cur.SyncEnabled, Visible: cur.Visible, Policy: policy.Hidden, Restrictions: defaults.DefaultRestrictions,
+		SyncEnabled: cur.SyncEnabled, Visible: cur.Visible, PolicySource: catalog.PolicyFromAccount, Restrictions: cur.Restrictions,
 		Publishing: catalog.Publishing{Privacy: catalog.PrivacyBasic, Events: []string{}, Notifications: catalog.Notifications{OffsetsMinutes: []int{}}},
 	}
 	_, err = h.write(ctx, cur, in, 0)
@@ -566,6 +599,7 @@ output "accounts" {
 					"enabled":   {Type: schema.TypeBool, Computed: true, Description: "The account is synchronized."},
 					"status":    {Type: schema.TypeString, Computed: true, Description: "pending, ok, error or needs_reauth."},
 					"calendars": {Type: schema.TypeInt64, Computed: true, Description: "How many calendars the account has."},
+					"policy":    {Type: schema.TypeString, Computed: true, Description: "The MCP policy of the account's calendars that do not set their own."},
 				}},
 		},
 	}
@@ -581,6 +615,7 @@ type accountItem struct {
 	Enabled   bool   `json:"enabled"`
 	Status    string `json:"status"`
 	Calendars int64  `json:"calendars"`
+	Policy    string `json:"policy"`
 }
 
 type accountsSource struct{ *handlers }
@@ -596,7 +631,7 @@ func (h *accountsSource) Read(ctx context.Context, _ *link.DataSourceReadRequest
 	items := make([]accountItem, 0, len(list))
 	for _, a := range list {
 		items = append(items, accountItem{ID: a.ID, Slug: a.Slug, Name: a.Name, Provider: a.Provider, Identity: a.Identity, Email: a.Email,
-			Enabled: a.Enabled, Status: a.Status, Calendars: int64(a.Calendars)})
+			Enabled: a.Enabled, Status: a.Status, Calendars: int64(a.Calendars), Policy: string(a.Policy)})
 	}
 	return &link.DataSourceReadResponse{State: map[string]any{"accounts": items}}, nil
 }

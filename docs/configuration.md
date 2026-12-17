@@ -134,7 +134,7 @@ capped at 10), at most `max_backoff_minutes`, or the provider's
 | `expire_hours` | 72 | 0–8760; 0 = never. Pending proposals expire after this. |
 | `expire_past` | true | Expire pending proposals once their start time has passed. |
 | `include_pending_in_availability` | false | Count pending proposals as busy in `get_availability`. |
-| `default_restrictions` | see [mcp.md](mcp.md#restrictions) | Restrictions given to newly discovered calendars. |
+| `default_restrictions` | see [mcp.md](mcp.md#restrictions) | Restrictions given to newly connected accounts, which their calendars follow. |
 
 ### Retention
 
@@ -175,6 +175,7 @@ Set on the Calendars page (`PUT /api/v1/calendars/{id}`, `calendars:manage`,
 | `timezone_override` | IANA zone, or empty for the provider's. The provider's zone (`provider_timezone`) is kept apart and never replaces an override; `timezone` in the response is the zone in effect. |
 | `sync_enabled` | Synchronize the calendar; off also hides it from clients. |
 | `visible` | Shown in the web interface's calendar views. |
-| `policy` | MCP access level ([mcp.md](mcp.md#access-levels)). |
-| `restrictions` | [mcp.md](mcp.md#restrictions). |
+| `policy_source` | `account`: follow the account's policy and restrictions (`policy` and `restrictions` are then ignored); `calendar` (the default): use the ones given ([mcp.md](mcp.md#accounts-and-calendars)). |
+| `policy` | MCP access level ([mcp.md](mcp.md#access-levels)); in the response, the level in effect. |
+| `restrictions` | [mcp.md](mcp.md#restrictions); in the response, the ones in effect. |
 | `publishing` | `enabled`, `privacy` (`busy`, `basic`, `full`), `events`, `notifications` ([integrations.md](integrations.md#what-is-published)). |

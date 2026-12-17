@@ -1,4 +1,5 @@
 import * as React from 'react'
+import { Checkbox } from '@/components/ui/checkbox'
 import { Switch } from '@/components/ui/switch'
 import { cn } from '@/lib/utils'
 
@@ -96,5 +97,48 @@ export function SheetSection({ title, description, children }: { title: string; 
       {description && <p className="mt-0.5 text-meta font-normal text-muted">{description}</p>}
       <div className="mt-3.5 flex flex-col gap-4">{children}</div>
     </section>
+  )
+}
+
+/** CheckboxGroup picks any number of options. */
+export function CheckboxGroup<V extends string>({
+  legend,
+  hint,
+  options,
+  value,
+  onChange,
+  disabled,
+  cols = 3,
+}: {
+  legend: string
+  hint?: string
+  options: readonly { value: V; label: string }[]
+  value: string[]
+  onChange: (v: V[]) => void
+  disabled?: boolean
+  cols?: 3 | 4
+}) {
+  const id = React.useId()
+  return (
+    <fieldset disabled={disabled} aria-describedby={hint ? `${id}-hint` : undefined} className={disabled ? 'opacity-60' : undefined}>
+      <legend className="mb-2 text-meta text-secondary">{legend}</legend>
+      <div className={cols === 4 ? 'grid grid-cols-2 gap-x-4 gap-y-2.5 sm:grid-cols-4' : 'grid grid-cols-2 gap-x-4 gap-y-2.5 sm:grid-cols-3'}>
+        {options.map((o) => (
+          <label key={o.value} className="flex items-center gap-2 text-[13px] text-primary">
+            <Checkbox
+              checked={value.includes(o.value)}
+              disabled={disabled}
+              onCheckedChange={(on) => onChange(options.filter((x) => (x.value === o.value ? on === true : value.includes(x.value))).map((x) => x.value))}
+            />
+            {o.label}
+          </label>
+        ))}
+      </div>
+      {hint && (
+        <p id={`${id}-hint`} className="mt-1.5 text-meta font-normal text-muted">
+          {hint}
+        </p>
+      )}
+    </fieldset>
   )
 }

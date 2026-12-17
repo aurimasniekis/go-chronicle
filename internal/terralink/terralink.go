@@ -95,6 +95,7 @@ func New(s Services) (*link.Frozen, error) {
 		def  schema.Resource
 		impl resource
 	}{
+		{"account", accountSchema(), &accountHandler{h}},
 		{"calendar", calendarSchema(), &calendarHandler{h}},
 		{"mcp_client", clientSchema(), &clientHandler{h}},
 		{"webhook", webhookSchema(), &webhookHandler{h}},

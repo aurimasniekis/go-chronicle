@@ -76,6 +76,14 @@ var Grants = []Grant{GrantAvailability, GrantRead, GrantPropose, GrantWrite}
 // Valid reports whether g is a known grant.
 func (g Grant) Valid() bool { return slices.Contains(Grants, g) }
 
+// GrantNone is a calendar grant that keeps one calendar of a granted
+// account from the client.
+const GrantNone Grant = "none"
+
+// ValidForCalendar reports whether g can be granted for one calendar: any
+// grant, or none.
+func (g Grant) ValidForCalendar() bool { return g == GrantNone || g.Valid() }
+
 // Ceiling is the most access the grant allows.
 func (g Grant) Ceiling() Access {
 	switch g {

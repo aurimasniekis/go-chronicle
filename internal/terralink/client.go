@@ -34,7 +34,9 @@ func clientSchema() schema.Resource {
 			Summary:  "An MCP client: an agent that reaches Chronicle's calendar tools with a bearer token.",
 			Category: "MCP",
 			DescriptionMD: "A client sees only the calendars it has a grant for, and on each does the lower of its grant and the " +
-				"calendar's policy. `grants` maps a calendar's alias or ID to the access given: availability, read, propose or write.\n\n" +
+				"calendar's policy. `account_grants` maps an account's slug or ID to the access given on every calendar of the account, " +
+				"those connected later included: availability, read, propose or write. `grants` maps a calendar's alias or ID to the " +
+				"access on that calendar, which wins over its account's; `none` keeps one calendar of a granted account from the client.\n\n" +
 				"Creating the client issues its token, which `token` holds: Chronicle shows a token only once, so Terraform keeps it " +
 				"in state to hand it to the agent. Raise `token_version` to issue a new token; the one Terraform issued before is revoked. " +
 				"Tokens issued in the web app are left alone.",
@@ -42,9 +44,12 @@ func clientSchema() schema.Resource {
   name            = "Assistant"
   description     = "The team's scheduling agent"
   rate_per_minute = 60
+  account_grants = {
+    "work-google" = "propose"
+  }
   grants = {
-    (tl_chronicle_calendar.work.alias)     = "propose"
     (tl_chronicle_calendar.personal.alias) = "availability"
+    holidays                               = "none"
   }
 }
 
@@ -67,7 +72,9 @@ output "assistant_token" {
 			"rate_per_minute": {Type: schema.TypeInt64, Optional: true, Computed: true, Default: int64(120), Validators: &schema.Validators{Min: ptr(int64(0)), Max: ptr(int64(10000))}, Description: "Tool calls allowed per minute; 0: no limit."},
 			"expires_at":      {Type: schema.TypeString, Optional: true, Description: "When the client stops working, as RFC 3339 such as 2027-01-01T00:00:00Z; unset: never.", Example: "2027-01-01T00:00:00Z"},
 			"grants": {Type: schema.TypeMap, Element: &schema.TypeSpec{Type: schema.TypeString}, Optional: true,
-				Description: "Calendar alias or ID → access: availability, read, propose or write. Unset: no calendar."},
+				Description: "Calendar alias or ID → access: none, availability, read, propose or write; wins over the account's grant. Unset: no calendar grants."},
+			"account_grants": {Type: schema.TypeMap, Element: &schema.TypeSpec{Type: schema.TypeString}, Optional: true,
+				Description: "Account slug or ID → access on every calendar of the account without a grant of its own: availability, read, propose or write. Unset: no account grants."},
 			"token": {Type: schema.TypeString, Computed: true, Sensitive: true, KeepPrior: &schema.KeepPrior{UnlessChanged: []string{"token_version"}},
 				Description: "The bearer token Terraform issued for the client, for its MCP connection. Null after an import."},
 			"token_version": {Type: schema.TypeInt64, Optional: true, Description: "Raise it to issue a new token and revoke the one Terraform issued before."},
@@ -85,6 +92,7 @@ type clientState struct {
 	RatePerMinute int64             `json:"rate_per_minute"`
 	ExpiresAt     *string           `json:"expires_at"`
 	Grants        map[string]string `json:"grants"`
+	AccountGrants map[string]string `json:"account_grants"`
 	Token         *string           `json:"token"`
 	TokenVersion  *int64            `json:"token_version"`
 }
@@ -110,7 +118,7 @@ func optStr(server string, prior *string) *string {
 	return str(server)
 }
 
-func clientOf(c clients.Client, prior clientState, token *string, cals map[string]catalog.Calendar) clientState {
+func clientOf(c clients.Client, prior clientState, token *string, cals map[string]catalog.Calendar, accs map[string]catalog.Account) clientState {
 	s := clientState{ID: c.ID, Slug: ptr(c.Slug), Name: c.Name, Description: optStr(c.Description, prior.Description), Enabled: c.Enabled,
 		Tools: optionalList(c.Tools, prior.Tools), RatePerMinute: int64(c.RatePerMinute), Token: token, TokenVersion: prior.TokenVersion}
 	if !c.ExpiresAt.IsZero() {
@@ -128,7 +136,73 @@ func clientOf(c clients.Client, prior clientState, token *string, cals map[strin
 			s.Grants[calendarRef(g.CalendarID, cals, keys)] = string(g.Access)
 		}
 	}
+	if len(c.AccountGrants) > 0 || prior.AccountGrants != nil {
+		keys := slices.Collect(maps.Keys(prior.AccountGrants))
+		s.AccountGrants = map[string]string{}
+		for _, g := range c.AccountGrants {
+			s.AccountGrants[accountRef(g.AccountID, accs, keys)] = string(g.Access)
+		}
+	}
 	return s
+}
+
+// accountRef names an account as the configuration did, else by its slug.
+func accountRef(id string, accs map[string]catalog.Account, prior []string) string {
+	acc, ok := accs[id]
+	for _, p := range prior {
+		if p == id || ok && p == acc.Slug {
+			return p
+		}
+	}
+	if ok {
+		return acc.Slug
+	}
+	return id
+}
+
+// accountIndex maps every account's ID to it.
+func (h *handlers) accountIndex(ctx context.Context) (map[string]catalog.Account, error) {
+	all, err := h.s.Catalog.Accounts(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]catalog.Account, len(all))
+	for _, a := range all {
+		out[a.ID] = a
+	}
+	return out, nil
+}
+
+// accountGrantsInput resolves the configured account grants to account IDs.
+func accountGrantsInput(grants map[string]string, accs map[string]catalog.Account) ([]clients.AccountGrantInput, map[string]policy.Grant, error) {
+	byID := map[string]policy.Grant{}
+	named := map[string]string{}
+	in := []clients.AccountGrantInput{}
+	for _, ref := range slices.Sorted(maps.Keys(grants)) {
+		at := "/account_grants/" + strings.NewReplacer("~", "~0", "/", "~1").Replace(ref)
+		access := policy.Grant(grants[ref])
+		if !access.Valid() {
+			return nil, nil, link.InvalidArgument(at, fmt.Sprintf("%q is not an access", grants[ref]), "One of "+strings.Join(grantNames(), ", ")+".")
+		}
+		var acc catalog.Account
+		found := false
+		for _, a := range accs {
+			if a.ID == ref || a.Slug == ref {
+				acc, found = a, true
+				break
+			}
+		}
+		if !found {
+			return nil, nil, link.InvalidArgument(at, "no account "+ref, "Name an account by its slug or ID; the tl_chronicle_accounts data source lists them.")
+		}
+		if other, dup := named[acc.ID]; dup {
+			return nil, nil, link.InvalidArgument(at, ref+" and "+other+" are the same account", "Give each account one grant.")
+		}
+		named[acc.ID] = ref
+		byID[acc.ID] = access
+		in = append(in, clients.AccountGrantInput{Account: acc.ID, Access: access})
+	}
+	return in, byID, nil
 }
 
 func clientInput(c clientState) (clients.Input, error) {
@@ -156,8 +230,8 @@ func grantsInput(grants map[string]string, cals map[string]catalog.Calendar) ([]
 	for _, ref := range slices.Sorted(maps.Keys(grants)) {
 		at := "/grants/" + strings.NewReplacer("~", "~0", "/", "~1").Replace(ref)
 		access := policy.Grant(grants[ref])
-		if !access.Valid() {
-			return nil, nil, link.InvalidArgument(at, fmt.Sprintf("%q is not an access", grants[ref]), "One of "+strings.Join(grantNames(), ", ")+".")
+		if !access.ValidForCalendar() {
+			return nil, nil, link.InvalidArgument(at, fmt.Sprintf("%q is not an access", grants[ref]), "One of none, "+strings.Join(grantNames(), ", ")+".")
 		}
 		cal, ok := resolveCalendar(cals, ref)
 		if !ok {
@@ -173,12 +247,17 @@ func grantsInput(grants map[string]string, cals map[string]catalog.Calendar) ([]
 	return in, byID, nil
 }
 
-func sameGrants(c clients.Client, want map[string]policy.Grant) bool {
-	if len(c.Grants) != len(want) {
+func sameGrants(c clients.Client, want, wantAccounts map[string]policy.Grant) bool {
+	if len(c.Grants) != len(want) || len(c.AccountGrants) != len(wantAccounts) {
 		return false
 	}
 	for _, g := range c.Grants {
 		if want[g.CalendarID] != g.Access {
+			return false
+		}
+	}
+	for _, g := range c.AccountGrants {
+		if wantAccounts[g.AccountID] != g.Access {
 			return false
 		}
 	}
@@ -216,13 +295,21 @@ func (h *clientHandler) Create(ctx context.Context, req *link.CreateRequest) (*l
 	if err != nil {
 		return nil, err
 	}
+	accs, err := h.accountIndex(ctx)
+	if err != nil {
+		return nil, h.fail(ctx, "list accounts", err, nil)
+	}
+	accGrants, _, err := accountGrantsInput(cfg.AccountGrants, accs)
+	if err != nil {
+		return nil, err
+	}
 	created, err := h.s.Clients.Create(ctx, in)
 	if err != nil {
 		return nil, h.fail(ctx, "create an MCP client", err, clientSchema().Attributes)
 	}
 	c := created.Client
-	if len(grants) > 0 {
-		if c, err = h.s.Clients.SetGrants(ctx, c.ID, grants, versionIs(c.Version)); err != nil {
+	if len(grants) > 0 || len(accGrants) > 0 {
+		if c, err = h.s.Clients.SetGrants(ctx, c.ID, grants, &accGrants, versionIs(c.Version)); err != nil {
 			// Leave nothing behind that Terraform does not know about.
 			if derr := h.s.Clients.Delete(ctx, created.Client.ID); derr != nil {
 				h.s.Log.ErrorContext(ctx, "terralink: remove a half-created MCP client", "error", derr, "client", created.Client.ID)
@@ -234,7 +321,7 @@ func (h *clientHandler) Create(ctx context.Context, req *link.CreateRequest) (*l
 	if len(c.Tokens) == 1 {
 		priv.TokenID = c.Tokens[0].ID
 	}
-	return &link.CreateResponse{State: clientOf(c, cfg, str(created.Token), cals), Private: priv}, nil
+	return &link.CreateResponse{State: clientOf(c, cfg, str(created.Token), cals, accs), Private: priv}, nil
 }
 
 func (h *clientHandler) Read(ctx context.Context, req *link.ReadRequest) (*link.ReadResponse, error) {
@@ -257,7 +344,11 @@ func (h *clientHandler) Read(ctx context.Context, req *link.ReadRequest) (*link.
 	if err != nil {
 		return nil, h.fail(ctx, "list calendars", err, nil)
 	}
-	return &link.ReadResponse{State: clientOf(c, prior, prior.Token, cals), Private: readClientApplied(req.Private)}, nil
+	accs, err := h.accountIndex(ctx)
+	if err != nil {
+		return nil, h.fail(ctx, "list accounts", err, nil)
+	}
+	return &link.ReadResponse{State: clientOf(c, prior, prior.Token, cals, accs), Private: readClientApplied(req.Private)}, nil
 }
 
 func (h *clientHandler) Update(ctx context.Context, req *link.UpdateRequest) (*link.UpdateResponse, error) {
@@ -286,12 +377,20 @@ func (h *clientHandler) Update(ctx context.Context, req *link.UpdateRequest) (*l
 	if err != nil {
 		return nil, err
 	}
+	accs, err := h.accountIndex(ctx)
+	if err != nil {
+		return nil, h.fail(ctx, "list accounts", err, nil)
+	}
+	accGrants, wantAccounts, err := accountGrantsInput(cfg.AccountGrants, accs)
+	if err != nil {
+		return nil, err
+	}
 	c, err := h.s.Clients.Update(ctx, prior.ID, in, nil)
 	if err != nil {
 		return nil, h.fail(ctx, "change an MCP client", err, clientSchema().Attributes)
 	}
-	if !sameGrants(c, want) {
-		if c, err = h.s.Clients.SetGrants(ctx, c.ID, grants, versionIs(c.Version)); err != nil {
+	if !sameGrants(c, want, wantAccounts) {
+		if c, err = h.s.Clients.SetGrants(ctx, c.ID, grants, &accGrants, versionIs(c.Version)); err != nil {
 			return nil, h.fail(ctx, "grant an MCP client calendars", err, clientSchema().Attributes)
 		}
 	}
@@ -312,7 +411,7 @@ func (h *clientHandler) Update(ctx context.Context, req *link.UpdateRequest) (*l
 			return nil, h.fail(ctx, "read an MCP client", err, nil)
 		}
 	}
-	return &link.UpdateResponse{State: clientOf(c, cfg, token, cals), Private: priv}, nil
+	return &link.UpdateResponse{State: clientOf(c, cfg, token, cals, accs), Private: priv}, nil
 }
 
 func (h *clientHandler) Delete(ctx context.Context, req *link.DeleteRequest) error {
@@ -335,5 +434,9 @@ func (h *clientHandler) Import(ctx context.Context, req *link.ImportRequest) (*l
 	if err != nil {
 		return nil, h.fail(ctx, "list calendars", err, nil)
 	}
-	return &link.ImportResponse{State: clientOf(c, clientState{}, nil, cals)}, nil
+	accs, err := h.accountIndex(ctx)
+	if err != nil {
+		return nil, h.fail(ctx, "list accounts", err, nil)
+	}
+	return &link.ImportResponse{State: clientOf(c, clientState{}, nil, cals, accs)}, nil
 }

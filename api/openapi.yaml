@@ -353,11 +353,22 @@ components:
           type: string
         name:
           type: string
+        policy:
+          description: MCP policy of the account's calendars that do not override it
+          enum:
+            - hidden
+            - availability_only
+            - read_only
+            - approval_required
+            - auto_approve
+          type: string
         provider:
           enum:
             - google
             - caldav
           type: string
+        restrictions:
+          $ref: "#/components/schemas/PolicyRestrictions"
         slug:
           type: string
         status:
@@ -387,6 +398,8 @@ components:
         - last_error
         - last_sync_at
         - calendars
+        - policy
+        - restrictions
         - created_at
         - updated_at
         - version
@@ -408,6 +421,23 @@ components:
           type: string
         write:
           type: boolean
+      type: object
+    CatalogAccountPolicy:
+      additionalProperties: false
+      properties:
+        policy:
+          enum:
+            - hidden
+            - availability_only
+            - read_only
+            - approval_required
+            - auto_approve
+          type: string
+        restrictions:
+          $ref: "#/components/schemas/PolicyRestrictions"
+      required:
+        - policy
+        - restrictions
       type: object
     CatalogCalendar:
       additionalProperties: false
@@ -448,12 +478,19 @@ components:
           description: Display name, or the provider's name when none is set
           type: string
         policy:
+          description: "Effective MCP policy: the calendar's own, or its account's"
           enum:
             - hidden
             - availability_only
             - read_only
             - approval_required
             - auto_approve
+          type: string
+        policy_source:
+          description: "Whose policy and restrictions apply: the account's, or the calendar's own"
+          enum:
+            - account
+            - calendar
           type: string
         primary:
           type: boolean
@@ -477,6 +514,7 @@ components:
           type: boolean
         restrictions:
           $ref: "#/components/schemas/PolicyRestrictions"
+          description: "Effective restrictions: the calendar's own, or its account's"
         sync:
           $ref: "#/components/schemas/CatalogSyncState"
         sync_enabled:
@@ -521,6 +559,7 @@ components:
         - visible
         - policy
         - restrictions
+        - policy_source
         - publishing
         - sync
         - account_active
@@ -549,6 +588,12 @@ components:
             - approval_required
             - auto_approve
           type: string
+        policy_source:
+          description: "account: follow the account's policy and restrictions (policy and restrictions are then ignored); calendar, the default: use the ones given"
+          enum:
+            - account
+            - calendar
+          type: string
         publishing:
           $ref: "#/components/schemas/CatalogPublishing"
         restrictions:
@@ -567,7 +612,6 @@ components:
         - timezone_override
         - sync_enabled
         - visible
-        - policy
         - restrictions
         - publishing
       type: object
@@ -669,9 +713,52 @@ components:
         - last_duration_ms
         - stale
       type: object
+    ClientsAccountGrant:
+      additionalProperties: false
+      properties:
+        access:
+          enum:
+            - availability
+            - read
+            - propose
+            - write
+          type: string
+        account:
+          description: Slug of the account
+          type: string
+        account_id:
+          type: string
+      required:
+        - account_id
+        - account
+        - access
+      type: object
+    ClientsAccountGrantInput:
+      additionalProperties: false
+      properties:
+        access:
+          enum:
+            - availability
+            - read
+            - propose
+            - write
+          type: string
+        account:
+          description: Account ID or slug
+          type: string
+      required:
+        - account
+        - access
+      type: object
     ClientsClient:
       additionalProperties: false
       properties:
+        account_grants:
+          items:
+            $ref: "#/components/schemas/ClientsAccountGrant"
+          type:
+            - array
+            - "null"
         created_at:
           format: date-time
           type: string
@@ -686,6 +773,7 @@ components:
           format: date-time
           type: string
         grants:
+          description: Grants of single calendars; they override the account grants
           items:
             $ref: "#/components/schemas/ClientsGrant"
           type:
@@ -735,6 +823,7 @@ components:
         - rate_per_minute
         - request_count
         - grants
+        - account_grants
         - tokens
         - created_at
         - updated_at
@@ -756,7 +845,9 @@ components:
       additionalProperties: false
       properties:
         access:
+          description: none keeps the calendar from the client although its account is granted
           enum:
+            - none
             - availability
             - read
             - propose
@@ -785,7 +876,9 @@ components:
       additionalProperties: false
       properties:
         access:
+          description: none keeps the calendar from the client although its account is granted
           enum:
+            - none
             - availability
             - read
             - propose
@@ -1059,6 +1152,11 @@ components:
     HttpapiGrantsBody:
       additionalProperties: false
       properties:
+        account_grants:
+          description: "Grants of whole accounts, for their calendars without a grant of their own; left out: kept as they are"
+          items:
+            $ref: "#/components/schemas/ClientsAccountGrantInput"
+          type: array
         grants:
           items:
             $ref: "#/components/schemas/ClientsGrantInput"
@@ -2033,7 +2131,7 @@ components:
       properties:
         default_restrictions:
           $ref: "#/components/schemas/PolicyRestrictions"
-          description: Restrictions of newly discovered calendars
+          description: Restrictions of newly connected accounts, which their calendars follow
         expire_hours:
           description: "Pending proposals expire after this many hours; 0: never"
           format: int64
@@ -2568,6 +2666,56 @@ paths:
         - Accounts
       x-mcp-class: write
       x-mcp-permission: accounts:manage
+  /accounts/{id}/policy:
+    put:
+      description: |-
+        The policy and restrictions of every calendar of the account that does not override them, including calendars found later.
+
+        Requires `calendars:manage`.
+      operationId: update-account-policy
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+        - description: Entity tag of the resource version this update is based on
+          in: header
+          name: If-Match
+          schema:
+            description: Entity tag of the resource version this update is based on
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CatalogAccountPolicy"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CatalogAccount"
+          description: OK
+          headers:
+            ETag:
+              schema:
+                type: string
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      security:
+        - session: []
+        - token: []
+      summary: Set an account's MCP policy
+      tags:
+        - Calendars
+      x-mcp-class: write
+      x-mcp-permission: calendars:manage
   /accounts/{id}/refresh:
     post:
       description: Requires `accounts:manage`.
@@ -3151,7 +3299,7 @@ paths:
   /mcp-clients/{id}/grants:
     put:
       description: |-
-        Replaces every grant. What the client can do is the lower of the grant and the calendar's policy.
+        Replaces every calendar grant, and the account grants when given. A calendar's own grant wins over its account's; none keeps one calendar of a granted account from the client. What the client can do is the lower of the grant and the calendar's policy.
 
         Requires `clients:manage`.
       operationId: set-mcp-client-grants

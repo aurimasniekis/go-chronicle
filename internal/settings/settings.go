@@ -62,7 +62,7 @@ type Approvals struct {
 	// IncludePendingInAvailability counts pending proposals as busy time
 	// when clients ask for availability.
 	IncludePendingInAvailability bool                `json:"include_pending_in_availability"`
-	DefaultRestrictions          policy.Restrictions `json:"default_restrictions" doc:"Restrictions of newly discovered calendars"`
+	DefaultRestrictions          policy.Restrictions `json:"default_restrictions" doc:"Restrictions of newly connected accounts, which their calendars follow"`
 }
 
 // Retention says how long history is kept.

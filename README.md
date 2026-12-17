@@ -10,9 +10,10 @@ controlled access to them over MCP:
   sync tokens) and CalDAV servers (RFC 6764 discovery, `sync-collection` or
   ETag comparison) are synchronized into one SQLite database with a
   normalized event model, recurring series expanded into occurrences.
-- **Per-calendar MCP policies.** Every calendar has an access level
+- **MCP policies per account and calendar.** Every calendar has an access level
   (`hidden`, `availability_only`, `read_only`, `approval_required`,
-  `auto_approve`) and restrictions. Each MCP client gets per-calendar grants;
+  `auto_approve`) and restrictions, set per account and overridable per
+  calendar. Each MCP client gets grants per account or per calendar;
   what it may do is the lower of the grant, the policy and what the provider
   allows Chronicle's account to do.
 - **Approval queue.** Every change an agent asks for is a proposal. Depending

@@ -211,6 +211,8 @@ type tokenIssued struct {
 
 type grantsBody struct {
 	Grants []clients.GrantInput `json:"grants"`
+	// AccountGrants, when present, replaces the account grants too.
+	AccountGrants *[]clients.AccountGrantInput `json:"account_grants,omitempty" doc:"Grants of whole accounts, for their calendars without a grant of their own; left out: kept as they are"`
 }
 
 type requestsInput struct {
@@ -233,6 +235,7 @@ func AddClients(ops *Operations, d Proposals) {
 		Description: "Returns its first token once. A new client sees no calendar until it is granted some.", Tags: tags, DefaultStatus: http.StatusCreated}, manage,
 		func(ctx context.Context, in *struct{ Body clients.Input }) (*clientCreated, error) {
 			c, err := d.Clients.Create(ctx, in.Body)
+			tag(&c.Client)
 			return &clientCreated{Body: c}, err
 		})
 	Add(ops, huma.Operation{OperationID: "get-mcp-client", Method: http.MethodGet, Path: "/mcp-clients/{id}", Summary: "Get an MCP client", Tags: tags}, read,
@@ -251,13 +254,14 @@ func AddClients(ops *Operations, d Proposals) {
 		Description: "Revokes its tokens and withdraws its pending proposals.", Tags: tags}, manage,
 		func(ctx context.Context, in *ByID) (*struct{}, error) { return nil, d.Clients.Delete(ctx, in.ID) })
 	Add(ops, huma.Operation{OperationID: "set-mcp-client-grants", Method: http.MethodPut, Path: "/mcp-clients/{id}/grants", Summary: "Set the calendars a client may use",
-		Description: "Replaces every grant. What the client can do is the lower of the grant and the calendar's policy.", Tags: tags}, manage,
+		Description: "Replaces every calendar grant, and the account grants when given. A calendar's own grant wins over its account's; " +
+			"none keeps one calendar of a granted account from the client. What the client can do is the lower of the grant and the calendar's policy.", Tags: tags}, manage,
 		func(ctx context.Context, in *struct {
 			ByID
 			humakit.IfMatchInput
 			Body grantsBody
 		}) (*Versioned[clients.Client], error) {
-			return versioned(d.Clients.SetGrants(ctx, in.ID, in.Body.Grants, matches[clients.Client](in.IfMatchInput)))
+			return versioned(d.Clients.SetGrants(ctx, in.ID, in.Body.Grants, in.Body.AccountGrants, matches[clients.Client](in.IfMatchInput)))
 		})
 	Add(ops, huma.Operation{OperationID: "issue-mcp-client-token", Method: http.MethodPost, Path: "/mcp-clients/{id}/tokens", Summary: "Issue a token for a client",
 		Tags: tags, DefaultStatus: http.StatusCreated}, manage,

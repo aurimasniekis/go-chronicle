@@ -1,5 +1,5 @@
 import * as React from 'react'
-import { CalendarDays, Ellipsis, Eye, EyeOff, ListRestart, Pencil, PlugZap, RefreshCw, Trash2 } from 'lucide-react'
+import { Bot, CalendarDays, Ellipsis, Eye, EyeOff, ListRestart, Pencil, PlugZap, RefreshCw, Trash2 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button, IconButton } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -18,6 +18,7 @@ import { useAppMutation } from '@/lib/mutation'
 import { useCan } from '@/lib/session'
 import { cn } from '@/lib/utils'
 import { AccountDialog } from './AccountDialog'
+import { AccountPolicySheet } from './AccountPolicySheet'
 import { CalendarDot } from './CalendarDot'
 import { PRIVACY_LEVELS } from './policy'
 import { AccountStatusBadge, PROVIDER_LABEL, PolicyBadge, ProviderIcon, SyncStatus } from './status'
@@ -28,6 +29,7 @@ export function AccountCard({ account: a, calendars, selectedId, onOpen }: { acc
   const manageCalendars = useCan('calendars:manage')
   const [editing, setEditing] = React.useState<Versioned<Account>>()
   const [removing, setRemoving] = React.useState(false)
+  const [policy, setPolicy] = React.useState(false)
   const syncable = calendars.filter((c) => c.sync_enabled && !c.removed)
 
   const test = useAppMutation({
@@ -84,7 +86,21 @@ export function AccountCard({ account: a, calendars, selectedId, onOpen }: { acc
           </div>
         ),
       },
-      { id: 'policy', header: 'MCP policy', width: '10rem', cell: (c) => <PolicyBadge policy={c.policy} /> },
+      {
+        id: 'policy',
+        header: 'MCP policy',
+        width: '11rem',
+        cell: (c) => (
+          <span className="flex items-center gap-1.5">
+            <PolicyBadge policy={c.policy} />
+            {c.policy_source === 'calendar' && (
+              <Tooltip content="Set for this calendar; the account’s policy does not apply">
+                <span className="text-micro text-muted">own</span>
+              </Tooltip>
+            )}
+          </span>
+        ),
+      },
       { id: 'sync', header: 'Sync', width: '11rem', from: 'md', cell: (c) => <SyncStatus calendar={c} /> },
       { id: 'events', header: 'Events', width: '5rem', align: 'right', from: 'lg', cell: (c) => <span className="tabular text-muted">{formatCount(c.sync.events)}</span> },
       {
@@ -143,6 +159,15 @@ export function AccountCard({ account: a, calendars, selectedId, onOpen }: { acc
               synchronized <RelativeTime value={a.last_sync_at} />
             </span>
           </p>
+          <button
+            type="button"
+            onClick={() => setPolicy(true)}
+            className="mt-1.5 flex items-center gap-1.5 rounded-xs text-meta font-normal text-muted hover:text-primary"
+            aria-label={`MCP policy of ${a.name}: ${a.policy}`}
+          >
+            MCP policy <PolicyBadge policy={a.policy} />
+            <span className="hidden sm:inline">for calendars that do not set their own</span>
+          </button>
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
           {manageCalendars && syncable.length > 0 && (
@@ -151,25 +176,34 @@ export function AccountCard({ account: a, calendars, selectedId, onOpen }: { acc
               Sync now
             </Button>
           )}
-          {manageAccounts && (
+          {(manageAccounts || manageCalendars) && (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <IconButton label={`Actions for ${a.name}`} icon={<Ellipsis />} size="icon-sm" />
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
-                <DropdownMenuItem disabled={test.isPending} onSelect={() => test.mutate()}>
-                  <PlugZap aria-hidden="true" /> Test connection
-                </DropdownMenuItem>
-                <DropdownMenuItem disabled={refresh.isPending} onSelect={() => refresh.mutate()}>
-                  <ListRestart aria-hidden="true" /> Look for new calendars
-                </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => void edit()}>
-                  <Pencil aria-hidden="true" /> Edit account
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem destructive onSelect={() => setRemoving(true)}>
-                  <Trash2 aria-hidden="true" /> Remove account
-                </DropdownMenuItem>
+                {manageCalendars && (
+                  <DropdownMenuItem onSelect={() => setPolicy(true)}>
+                    <Bot aria-hidden="true" /> MCP policy
+                  </DropdownMenuItem>
+                )}
+                {manageAccounts && (
+                  <>
+                    <DropdownMenuItem disabled={test.isPending} onSelect={() => test.mutate()}>
+                      <PlugZap aria-hidden="true" /> Test connection
+                    </DropdownMenuItem>
+                    <DropdownMenuItem disabled={refresh.isPending} onSelect={() => refresh.mutate()}>
+                      <ListRestart aria-hidden="true" /> Look for new calendars
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onSelect={() => void edit()}>
+                      <Pencil aria-hidden="true" /> Edit account
+                    </DropdownMenuItem>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem destructive onSelect={() => setRemoving(true)}>
+                      <Trash2 aria-hidden="true" /> Remove account
+                    </DropdownMenuItem>
+                  </>
+                )}
               </DropdownMenuContent>
             </DropdownMenu>
           )}
@@ -198,6 +232,7 @@ export function AccountCard({ account: a, calendars, selectedId, onOpen }: { acc
         empty={<EmptyState icon={CalendarDays} title="No calendars found" description="The account lists none yet. Look for new calendars once some exist." className="py-8" />}
       />
       {editing && <AccountDialog account={editing} onClose={() => setEditing(undefined)} />}
+      {policy && <AccountPolicySheet account={a} calendars={calendars} readOnly={!manageCalendars} onClose={() => setPolicy(false)} />}
       <ConfirmDialog
         open={removing}
         onOpenChange={setRemoving}

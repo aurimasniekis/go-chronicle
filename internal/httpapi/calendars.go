@@ -187,13 +187,27 @@ func AddCalendars(ops *Operations, c Calendars) {
 				return nil, err
 			}
 			if before.Policy != cal.Policy {
-				_ = c.Store.Tx(ctx, "calendar.policy-event", func(tx *sqlitedb.Tx) error {
-					return c.Publisher.CalendarEvent(ctx, tx, "policy_changed", cal, "policy of "+cal.Name+": "+string(before.Policy)+" → "+string(cal.Policy),
-						map[string]any{"from": before.Policy, "to": cal.Policy})
-				})
+				c.policyChanged(ctx, catalog.PolicyChange{Calendar: cal, From: before.Policy})
 			}
 			c.Syncer.Wake()
 			return versioned(cal, nil)
+		})
+	Add(ops, huma.Operation{OperationID: "update-account-policy", Method: http.MethodPut, Path: "/accounts/{id}/policy", Summary: "Set an account's MCP policy",
+		Description: "The policy and restrictions of every calendar of the account that does not override them, including calendars found later.",
+		Tags:        tags}, manageCal,
+		func(ctx context.Context, in *struct {
+			ByID
+			humakit.IfMatchInput
+			Body catalog.AccountPolicy
+		}) (*Versioned[catalog.Account], error) {
+			acc, changed, err := c.Catalog.UpdateAccountPolicy(ctx, in.ID, in.Body, matches[catalog.Account](in.IfMatchInput))
+			if err != nil {
+				return nil, err
+			}
+			for _, ch := range changed {
+				c.policyChanged(ctx, ch)
+			}
+			return versioned(acc, nil)
 		})
 	Add(ops, huma.Operation{OperationID: "sync-calendar", Method: http.MethodPost, Path: "/calendars/{id}/sync", Summary: "Synchronize a calendar now", Tags: tags,
 		DefaultStatus: http.StatusAccepted}, manageCal,
@@ -490,4 +504,13 @@ type Preferences struct {
 
 type preferencesOut struct {
 	Body Preferences
+}
+
+// policyChanged publishes a calendar's new policy level.
+func (c Calendars) policyChanged(ctx context.Context, ch catalog.PolicyChange) {
+	cal := ch.Calendar
+	_ = c.Store.Tx(ctx, "calendar.policy-event", func(tx *sqlitedb.Tx) error {
+		return c.Publisher.CalendarEvent(ctx, tx, "policy_changed", cal, "policy of "+cal.Name+": "+string(ch.From)+" → "+string(cal.Policy),
+			map[string]any{"from": ch.From, "to": cal.Policy})
+	})
 }

@@ -98,6 +98,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/accounts/{id}/policy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set an account's MCP policy
+         * @description The policy and restrictions of every calendar of the account that does not override them, including calendars found later.
+         *
+         *     Requires `calendars:manage`.
+         */
+        put: operations["update-account-policy"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/accounts/{id}/refresh": {
         parameters: {
             query?: never;
@@ -390,7 +412,7 @@ export interface paths {
         get?: never;
         /**
          * Set the calendars a client may use
-         * @description Replaces every grant. What the client can do is the lower of the grant and the calendar's policy.
+         * @description Replaces every calendar grant, and the account grants when given. A calendar's own grant wins over its account's; none keeps one calendar of a granted account from the client. What the client can do is the lower of the grant and the calendar's policy.
          *
          *     Requires `clients:manage`.
          */
@@ -1359,8 +1381,14 @@ export interface components {
             /** Format: date-time */
             last_sync_at: string;
             name: string;
+            /**
+             * @description MCP policy of the account's calendars that do not override it
+             * @enum {string}
+             */
+            policy: "hidden" | "availability_only" | "read_only" | "approval_required" | "auto_approve";
             /** @enum {string} */
             provider: "google" | "caldav";
+            restrictions: components["schemas"]["PolicyRestrictions"];
             slug: string;
             /** @enum {string} */
             status: "pending" | "ok" | "error" | "needs_reauth";
@@ -1375,6 +1403,11 @@ export interface components {
             url?: string;
             username?: string;
             write?: boolean;
+        };
+        CatalogAccountPolicy: {
+            /** @enum {string} */
+            policy: "hidden" | "availability_only" | "read_only" | "approval_required" | "auto_approve";
+            restrictions: components["schemas"]["PolicyRestrictions"];
         };
         CatalogCalendar: {
             access_role: string;
@@ -1397,8 +1430,16 @@ export interface components {
             id: string;
             /** @description Display name, or the provider's name when none is set */
             name: string;
-            /** @enum {string} */
+            /**
+             * @description Effective MCP policy: the calendar's own, or its account's
+             * @enum {string}
+             */
             policy: "hidden" | "availability_only" | "read_only" | "approval_required" | "auto_approve";
+            /**
+             * @description Whose policy and restrictions apply: the account's, or the calendar's own
+             * @enum {string}
+             */
+            policy_source: "account" | "calendar";
             primary: boolean;
             /** @enum {string} */
             provider: "google" | "caldav";
@@ -1409,6 +1450,7 @@ export interface components {
             publishing: components["schemas"]["CatalogPublishing"];
             /** @description The provider no longer lists the calendar */
             removed: boolean;
+            /** @description Effective restrictions: the calendar's own, or its account's */
             restrictions: components["schemas"]["PolicyRestrictions"];
             sync: components["schemas"]["CatalogSyncState"];
             sync_enabled: boolean;
@@ -1429,7 +1471,12 @@ export interface components {
             color_override: string;
             display_name: string;
             /** @enum {string} */
-            policy: "hidden" | "availability_only" | "read_only" | "approval_required" | "auto_approve";
+            policy?: "hidden" | "availability_only" | "read_only" | "approval_required" | "auto_approve";
+            /**
+             * @description account: follow the account's policy and restrictions (policy and restrictions are then ignored); calendar, the default: use the ones given
+             * @enum {string}
+             */
+            policy_source?: "account" | "calendar";
             publishing: components["schemas"]["CatalogPublishing"];
             restrictions: components["schemas"]["PolicyRestrictions"];
             sync_enabled: boolean;
@@ -1473,7 +1520,21 @@ export interface components {
             /** @enum {string} */
             status: "pending" | "syncing" | "ok" | "error" | "disabled";
         };
+        ClientsAccountGrant: {
+            /** @enum {string} */
+            access: "availability" | "read" | "propose" | "write";
+            /** @description Slug of the account */
+            account: string;
+            account_id: string;
+        };
+        ClientsAccountGrantInput: {
+            /** @enum {string} */
+            access: "availability" | "read" | "propose" | "write";
+            /** @description Account ID or slug */
+            account: string;
+        };
         ClientsClient: {
+            account_grants: components["schemas"]["ClientsAccountGrant"][] | null;
             /** Format: date-time */
             created_at: string;
             description: string;
@@ -1482,6 +1543,7 @@ export interface components {
             etag?: string;
             /** Format: date-time */
             expires_at?: string;
+            /** @description Grants of single calendars; they override the account grants */
             grants: components["schemas"]["ClientsGrant"][] | null;
             id: string;
             /** Format: date-time */
@@ -1506,8 +1568,11 @@ export interface components {
             token: string;
         };
         ClientsGrant: {
-            /** @enum {string} */
-            access: "availability" | "read" | "propose" | "write";
+            /**
+             * @description none keeps the calendar from the client although its account is granted
+             * @enum {string}
+             */
+            access: "none" | "availability" | "read" | "propose" | "write";
             /** @description Alias of the calendar */
             calendar: string;
             calendar_id: string;
@@ -1515,8 +1580,11 @@ export interface components {
             effective: "hidden" | "availability_only" | "read_only" | "approval_required" | "auto_approve";
         };
         ClientsGrantInput: {
-            /** @enum {string} */
-            access: "availability" | "read" | "propose" | "write";
+            /**
+             * @description none keeps the calendar from the client although its account is granted
+             * @enum {string}
+             */
+            access: "none" | "availability" | "read" | "propose" | "write";
             /** @description Calendar ID or alias */
             calendar: string;
         };
@@ -1635,6 +1703,8 @@ export interface components {
             patch: components["schemas"]["ProposalsPatch"];
         };
         HttpapiGrantsBody: {
+            /** @description Grants of whole accounts, for their calendars without a grant of their own; left out: kept as they are */
+            account_grants?: components["schemas"]["ClientsAccountGrantInput"][];
             grants: components["schemas"]["ClientsGrantInput"][] | null;
         };
         HttpapiPreferences: {
@@ -1997,7 +2067,7 @@ export interface components {
             secret: string;
         };
         SettingsApprovals: {
-            /** @description Restrictions of newly discovered calendars */
+            /** @description Restrictions of newly connected accounts, which their calendars follow */
             default_restrictions: components["schemas"]["PolicyRestrictions"];
             /**
              * Format: int64
@@ -2349,6 +2419,45 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemError"];
+                };
+            };
+        };
+    };
+    "update-account-policy": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Entity tag of the resource version this update is based on */
+                "If-Match"?: string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CatalogAccountPolicy"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogAccount"];
+                };
             };
             /** @description Error */
             default: {

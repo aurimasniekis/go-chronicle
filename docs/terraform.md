@@ -9,7 +9,8 @@ and Settings pages manage. It goes through the same services, with the same chec
 | Resource | What it is | Identity, for import |
 |---|---|---|
 | `tl_chronicle_calendar` | The configuration of a discovered calendar: alias, display, sync, MCP policy, restrictions, publishing | Calendar ID or alias |
-| `tl_chronicle_mcp_client` | An MCP client, its calendar grants and its token | ID or slug |
+| `tl_chronicle_account` | The MCP policy and restrictions of a connected account, which its calendars follow | Slug or ID |
+| `tl_chronicle_mcp_client` | An MCP client, its account and calendar grants and its token | ID or slug |
 | `tl_chronicle_webhook` | An outbound webhook and its signing secret | ID or slug |
 | `tl_chronicle_settings` | One settings section: `general`, `sync`, `approvals`, `retention`, `pulse`, `google`, `caldav` or `webhooks` | The section's name |
 
@@ -156,21 +157,41 @@ resource "tl_chronicle_settings" "google" {
 
 <!-- #region resources -->
 
+### `tl_chronicle_account`
+
+| Attribute | | |
+|---|---|---|
+| `account` | required, replaces | The account to adopt: its slug or ID. |
+| `policy` | required | The policy of every calendar of the account without one of its own, calendars found later included. |
+| `restrictions` | optional block | As for a calendar. Left out: kept; given: what it leaves out takes the default. |
+| `id`, `slug`, `name`, `account_provider` | computed | |
+
+Accounts are connected in the web app; the resource only adopts one. Destroying it sets the account's policy back to
+`hidden` with the `approvals` settings' `default_restrictions`; calendars with a policy of their own keep it.
+
+```hcl
+resource "tl_chronicle_account" "work" {
+  account = "work-google"
+  policy  = "approval_required"
+}
+```
+
 ### `tl_chronicle_calendar`
 
 | Attribute | | |
 |---|---|---|
 | `calendar` | required, replaces | The calendar to adopt: its ID or its alias at the time. |
-| `policy` | required | `hidden`, `availability_only`, `read_only`, `approval_required` or `auto_approve`: the most any MCP client may do. |
+| `policy` | optional | `hidden`, `availability_only`, `read_only`, `approval_required` or `auto_approve`: the most any MCP client may do. Left out: the calendar follows its account's policy and restrictions (`tl_chronicle_account`). |
 | `display_name`, `alias`, `color_override`, `timezone_override`, `sync_enabled`, `visible` | optional | Left out: kept as the calendar has them. `timezone_override`: an IANA zone, or empty for the provider's. |
-| `restrictions` | optional block | `allow_create`, `allow_update`, `allow_delete`, `allow_attendee_changes`, `allow_series_changes`, `allow_invitations`, `allow_responses`, `allow_move_out`, `own_events_only`, `approve_destructive`, `conflicts` (`warn`, `require_approval`, `reject`), `hidden_fields`. Left out: kept; given: what it leaves out takes the default of a new calendar. |
+| `restrictions` | optional block | Used only with `policy`. `allow_create`, `allow_update`, `allow_delete`, `allow_attendee_changes`, `allow_series_changes`, `allow_invitations`, `allow_responses`, `allow_move_out`, `own_events_only`, `approve_destructive`, `conflicts` (`warn`, `require_approval`, `reject`), `hidden_fields`. Left out: kept; given: what it leaves out takes the default of a new calendar. |
 | `publishing` | optional block | `enabled`, `privacy` (`busy`, `basic`, `full`), `events`, `offsets_minutes`, `at_start`, `at_end`. Left out: kept; given: what it leaves out takes its default (not published, `basic`, all events, no notifications). |
 | `id`, `account_id`, `account_provider`, `name` | computed | The calendar's ID, its account, the account's provider and the effective name. |
 | `provider_timezone`, `timezone` | computed | The provider's zone, and the zone in effect (the override, else the provider's). |
+| `effective_policy` | computed | The policy in effect: `policy`, else the account's. |
 
 Creating the resource adopts the calendar and applies the configuration. Destroying it does not remove the calendar:
-it sets the policy back to `hidden`, puts the restrictions of new calendars (the `approvals` settings'
-`default_restrictions`) back and stops publishing. Alias, display name, color, time zone, sync and visibility stay.
+the calendar follows its account's policy again and stops publishing. Alias, display name, color, time zone, sync and
+visibility stay.
 
 A change is refused with a conflict when the calendar changed in Chronicle after Terraform last read it, so a
 change made in the web app is never overwritten unseen: plan again to see it. The provider's time zone is kept apart
@@ -186,7 +207,8 @@ from `timezone_override`, so discovery never undoes an override.
 | `enabled` | optional, default `true` | A disabled client's tokens are refused. |
 | `tools` | optional | The tools the client may call; left out: all. |
 | `rate_per_minute` | optional, default `120` | Tool calls per minute; 0: no limit. |
-| `grants` | optional map | Calendar alias or ID → `availability`, `read`, `propose` or `write`. A client's access to a calendar is the lower of its grant and the calendar's policy. |
+| `account_grants` | optional map | Account slug or ID → `availability`, `read`, `propose` or `write`, for every calendar of the account without a grant of its own, calendars found later included. |
+| `grants` | optional map | Calendar alias or ID → `none`, `availability`, `read`, `propose` or `write`; wins over the account's grant (`none` keeps the calendar from the client). A client's access to a calendar is the lower of its grant and the calendar's policy. |
 | `token` | computed, sensitive | The bearer token Terraform issued for the MCP endpoint. |
 | `token_version` | optional | Raise it to issue a new token; the one Terraform issued before is revoked. |
 

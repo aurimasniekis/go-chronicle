@@ -7,7 +7,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Activity } from 'lucide-react'
 import { policyInfo, type Policy } from '@/features/calendars/policy'
 import { formatDateTime, formatDuration } from '@/lib/format'
-import { mcpRequestsQuery, type McpClient, type McpGrant, type McpRequest } from './queries'
+import { mcpRequestsQuery, type McpAccountGrant, type McpClient, type McpGrant, type McpRequest } from './queries'
 
 const CHIP_TONE: Record<string, ChipTone> = { neutral: 'neutral', warning: 'warning', accent: 'primary', mcp: 'mcp', success: 'success' }
 
@@ -18,12 +18,20 @@ export function EffectiveBadge({ access }: { access: Policy }) {
 }
 
 /** GrantChips shows a client's grants: each calendar by its alias, in the colour of what the client may do there. */
-export function GrantChips({ grants, max = 4 }: { grants: McpGrant[] | null; max?: number }) {
-  const list = grants ?? []
-  if (list.length === 0) return <span className="text-muted">No calendars</span>
+export function GrantChips({ grants, accountGrants, max = 4 }: { grants: McpGrant[] | null; accountGrants?: McpAccountGrant[] | null; max?: number }) {
+  const accounts = accountGrants ?? []
+  const list = (grants ?? []).filter((g) => g.access !== 'none')
+  if (list.length === 0 && accounts.length === 0) return <span className="text-muted">No calendars</span>
+  const shown = Math.max(0, max - accounts.length)
   return (
     <span className="flex flex-wrap gap-1">
-      {list.slice(0, max).map((g) => {
+      {accounts.map((g) => (
+        <Chip key={g.account_id} tone="tag" title={`Every calendar of ${g.account}: granted ${g.access}`}>
+          <span className="font-mono">{g.account}/*</span>
+          <span className="sr-only">: every calendar, {g.access}</span>
+        </Chip>
+      ))}
+      {list.slice(0, shown).map((g) => {
         const p = policyInfo(g.effective)
         return (
           <Chip key={g.calendar_id} tone={CHIP_TONE[p.tone ?? 'neutral'] ?? 'neutral'} dot title={`${g.calendar}: granted ${g.access}, effective ${p.label.toLowerCase()}`}>
@@ -32,7 +40,7 @@ export function GrantChips({ grants, max = 4 }: { grants: McpGrant[] | null; max
           </Chip>
         )
       })}
-      {list.length > max && <Chip tone="tag">+{list.length - max}</Chip>}
+      {list.length > shown && <Chip tone="tag">+{list.length - shown}</Chip>}
     </span>
   )
 }

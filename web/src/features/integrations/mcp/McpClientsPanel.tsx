@@ -63,7 +63,7 @@ export function McpClientsPanel({ selected, onSelect }: { selected: Selection; o
         </div>
       ),
     },
-    { id: 'grants', header: 'Calendars', from: 'md', cell: (c) => <GrantChips grants={c.grants} /> },
+    { id: 'grants', header: 'Calendars', from: 'md', cell: (c) => <GrantChips grants={c.grants} accountGrants={c.account_grants} /> },
     {
       id: 'used',
       header: 'Last used',

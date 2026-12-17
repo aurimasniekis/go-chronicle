@@ -244,7 +244,7 @@ other than `a-z 0-9 _ -` replaced by `_`. Example:
 | `chronicle.proposal.withdrawn.v1` | `proposal.withdrawn` | The client withdrew it. |
 | `chronicle.calendar.sync_failed.v1` | `calendar.sync_failed` | Synchronizing a calendar started failing (first failure only). |
 | `chronicle.calendar.sync_recovered.v1` | `calendar.sync_recovered` | A failing calendar synchronized again. |
-| `chronicle.calendar.policy_changed.v1` | `calendar.policy_changed` | A calendar's MCP policy changed. |
+| `chronicle.calendar.policy_changed.v1` | `calendar.policy_changed` | A calendar's MCP policy level changed, its own or its account's. |
 | `chronicle.webhook.test.v1` | `webhook.test` | A webhook's test button; webhooks only, never Pulse. |
 
 The catalogue is also served at `GET /api/v1/publishing/event-types`.

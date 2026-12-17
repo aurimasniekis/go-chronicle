@@ -16,6 +16,12 @@ test('sign-in page', async ({ page }) => {
   await expectGoodPage(page)
 })
 
+test('sign-in page has no single sign-on button without OIDC configured', async ({ page }) => {
+  await page.goto('/sign-in')
+  await expect(page.getByLabel('Username')).toBeVisible()
+  await expect(page.getByRole('link', { name: /^Continue with / })).toHaveCount(0)
+})
+
 for (const p of pages) {
   test(`${p.path} opens`, async ({ page }) => {
     await signIn(page)

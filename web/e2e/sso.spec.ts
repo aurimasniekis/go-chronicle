@@ -58,6 +58,7 @@ test('link, sign out, sign in with single sign-on, unlink', async ({ page }) => 
   const list = page.getByRole('list', { name: 'Linked accounts' })
   await expect(list).toBeVisible()
   await expect(list.getByRole('listitem')).toHaveCount(1)
+  await expect(page.getByRole('button', { name: 'Link Porch', exact: true })).toHaveCount(0)
   await expectGoodPage(page)
 
   // Sign out, then back in through the provider.
@@ -78,6 +79,7 @@ test('link, sign out, sign in with single sign-on, unlink', async ({ page }) => 
   await accessible(page)
   await page.getByRole('alertdialog').getByRole('button', { name: 'Unlink', exact: true }).click()
   await expect(page.getByText('No account is linked yet.')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Link Porch', exact: true })).toBeVisible()
   await expectGoodPage(page)
 })
 

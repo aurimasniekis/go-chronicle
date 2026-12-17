@@ -2,7 +2,7 @@ SHELL := /bin/bash
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 # The full commit and its committer date (RFC 3339, UTC), as GoReleaser stamps them. Blank outside a Git checkout.
 COMMIT ?= $(shell git rev-parse HEAD 2>/dev/null)
-DATE ?= $(shell TZ=UTC git log -1 --date=format:%Y-%m-%dT%H:%M:%SZ --format=%cd 2>/dev/null)
+DATE ?= $(shell TZ=UTC git log -1 --date=format-local:%Y-%m-%dT%H:%M:%SZ --format=%cd 2>/dev/null)
 LDFLAGS := -s -w -X main.version=$(VERSION) -X main.commit=$(COMMIT) -X main.date=$(DATE)
 GO ?= go
 GOLANGCI := $(GO) run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0

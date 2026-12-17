@@ -10,7 +10,6 @@ generated from Conventional Commits by the release workflow.
 
 - `chronicle version` reports the commit and date as well as the version, for binaries from `make build`, the
   container image (`COMMIT` and `DATE` build args) and release builds.
-
 - Calendar aggregation from Google (OAuth, incremental sync, push notifications) and CalDAV (`sync-collection`,
   server time zones), with recurring series expanded into occurrences.
 - MCP server and agent API (`/mcp`, `/agent/v1`) with per-account and per-calendar policies, restrictions and grants,

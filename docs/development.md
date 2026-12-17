@@ -180,4 +180,7 @@ checksums into a draft GitHub release, and the multi-arch image is pushed to
 and `CGO_ENABLED=0`, and the result is a distroless static image running as
 non-root with `CHRONICLE_HTTP_LISTEN=0.0.0.0:8090`,
 `CHRONICLE_DATA_DIR=/data`, a `/data` volume, port 8090 and a health check
-(`chronicle healthcheck`).
+(`chronicle healthcheck`). `/data` is created in the image and owned by the non-root user (65532), so a
+fresh named volume is writable. The CI `docker` job runs the image the way deployment does (a fresh volume,
+`--read-only` with a tmpfs `/tmp`, `--cap-drop ALL`, `no-new-privileges`, the master key from a file) and fails
+unless `/readyz` answers on port 8090.

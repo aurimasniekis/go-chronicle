@@ -20,10 +20,14 @@ COPY internal/ internal/
 COPY migrations/ migrations/
 COPY --from=web /src/internal/webui/dist/ internal/webui/dist/
 ARG VERSION=dev
-RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /out/chronicle ./cmd/chronicle
+RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /out/chronicle ./cmd/chronicle \
+ && mkdir /out/data
 
 FROM gcr.io/distroless/static-debian12:nonroot
 COPY --from=build /out/chronicle /usr/local/bin/chronicle
+# An empty /data owned by the nonroot user: a fresh named volume copies this ownership, so the server can write its
+# database there. Distroless has no shell to create it in the final stage.
+COPY --from=build --chown=65532:65532 /out/data /data
 COPY LICENSE NOTICE /usr/share/doc/chronicle/
 ENV CHRONICLE_HTTP_LISTEN=0.0.0.0:8090 \
     CHRONICLE_DATA_DIR=/data

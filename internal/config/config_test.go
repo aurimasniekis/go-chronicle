@@ -113,3 +113,73 @@ func TestPulseBadCredentialsDoNotPrint(t *testing.T) {
 		t.Fatalf("a missing CA file: %v", err)
 	}
 }
+
+// The variables the deployment sets, with the secret from a file.
+func TestOIDCFromEnvironment(t *testing.T) {
+	f := filepath.Join(t.TempDir(), "secret")
+	if err := os.WriteFile(f, []byte("oidc-file-secret\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CHRONICLE_AUTH_OIDC_ISSUER", "https://porch.example.com")
+	t.Setenv("CHRONICLE_AUTH_OIDC_CLIENT_ID", "chronicle")
+	t.Setenv("CHRONICLE_AUTH_OIDC_CLIENT_SECRET_FILE", f)
+	t.Setenv("CHRONICLE_AUTH_OIDC_LABEL", "Porch")
+	t.Setenv("CHRONICLE_AUTH_OIDC_PROVISIONING", "link")
+	o := load(t).Auth.OIDC
+	if !o.Enabled() || o.IssuerURL() != "https://porch.example.com" || o.ClientID != "chronicle" || o.Label != "Porch" {
+		t.Fatalf("got %+v", o)
+	}
+	if o.ClientSecret.Value() != "oidc-file-secret" {
+		t.Fatalf("secret from file: %d bytes", len(o.ClientSecret.Value()))
+	}
+	if o.ProviderID() != "porch" || o.Mode() != ProvisionLink || o.Role() != "viewer" || strings.Join(o.Scopes, " ") != "openid email profile" {
+		t.Fatalf("defaults: id %q, mode %q, role %q, scopes %v", o.ProviderID(), o.Mode(), o.Role(), o.Scopes)
+	}
+}
+
+func TestOIDCOffByDefault(t *testing.T) {
+	if o := load(t).Auth.OIDC; o.Enabled() {
+		t.Fatalf("single sign-on on without an issuer: %+v", o)
+	}
+}
+
+func TestOIDCIssuerTrailingSlash(t *testing.T) {
+	for _, in := range []string{"https://porch.example.com", "https://porch.example.com/", " https://porch.example.com// "} {
+		if got := (OIDC{Issuer: in}).IssuerURL(); got != "https://porch.example.com" {
+			t.Errorf("%q: %q", in, got)
+		}
+	}
+}
+
+func TestOIDCValidation(t *testing.T) {
+	ok := OIDC{Issuer: "https://porch.example.com", ClientID: "chronicle", ClientSecret: config.NewSecret("s")}
+	if err := (Config{Auth: Auth{OIDC: ok}}).Validate(); err != nil {
+		t.Fatalf("valid configuration refused: %v", err)
+	}
+	for name, change := range map[string]func(*OIDC){
+		"client without issuer": func(o *OIDC) { o.Issuer = "" },
+		"issuer not a URL":      func(o *OIDC) { o.Issuer = "porch.example.com" },
+		"issuer with a query":   func(o *OIDC) { o.Issuer = "https://porch.example.com/?x=1" },
+		"no client ID":          func(o *OIDC) { o.ClientID = "" },
+		"no client secret":      func(o *OIDC) { o.ClientSecret = config.Secret{} },
+		"unknown provisioning":  func(o *OIDC) { o.Provisioning = "auto" },
+		"bad provider ID":       func(o *OIDC) { o.ID = "Porch/SSO" },
+		"unknown JIT role":      func(o *OIDC) { o.Provisioning, o.JITRole = ProvisionJIT, "owner" },
+		"JIT rules in link":     func(o *OIDC) { o.EmailDomains = []string{"example.com"} },
+	} {
+		o := ok
+		change(&o)
+		err := (Config{Auth: Auth{OIDC: o}}).Validate()
+		if err == nil || !strings.Contains(err.Error(), "auth.oidc.") {
+			t.Errorf("%s: %v", name, err)
+		}
+		if err != nil && strings.Contains(err.Error(), "s\"") {
+			t.Errorf("%s: the error may show the secret: %v", name, err)
+		}
+	}
+	jit := ok
+	jit.Provisioning, jit.JITRole, jit.Groups = ProvisionJIT, "reviewer", []string{"calendar-users"}
+	if err := jit.Validate(); err != nil {
+		t.Fatalf("valid jit configuration refused: %v", err)
+	}
+}

@@ -4,6 +4,7 @@
 package config
 
 import (
+	"cmp"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/aurimasniekis/go-x/config"
@@ -28,6 +30,97 @@ type Config struct {
 	Bootstrap Bootstrap `yaml:"bootstrap"`
 	Google    Google    `yaml:"google"`
 	Pulse     Pulse     `yaml:"pulse"`
+	Auth      Auth      `yaml:"auth"`
+}
+
+// Auth configures sign-in beyond local passwords.
+type Auth struct {
+	OIDC OIDC `yaml:"oidc"`
+}
+
+// Provisioning modes of single sign-on.
+const (
+	// ProvisionLink signs in only identities a user linked to their account.
+	ProvisionLink = "link"
+	// ProvisionJIT also creates an account on the first sign-in of an
+	// unknown identity that passes the JIT rules.
+	ProvisionJIT = "jit"
+)
+
+// providerIDPattern is what go-x auth/webapi accepts as a provider ID: it is
+// part of the callback path.
+var providerIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
+
+// OIDC configures single sign-on through one OpenID Connect provider. It is
+// on when the issuer is set.
+type OIDC struct {
+	ID                  string        `yaml:"id" default:"porch" desc:"Provider ID, part of the callback URL <external_url>/api/v1/auth/sso/<id>/callback."`
+	Issuer              string        `yaml:"issuer" desc:"Issuer URL of the OpenID Connect provider, such as https://porch.example.com; turns single sign-on on. A trailing slash is removed."`
+	ClientID            string        `yaml:"client_id" desc:"Client ID registered at the provider."`
+	ClientSecret        config.Secret `yaml:"client_secret" desc:"Client secret registered at the provider."`
+	Label               string        `yaml:"label" default:"Porch" desc:"Text of the sign-in button (Continue with <label>)."`
+	Scopes              []string      `yaml:"scopes" default:"openid,email,profile" desc:"Scopes to request; openid is always added."`
+	Provisioning        string        `yaml:"provisioning" default:"link" desc:"link: only identities linked to an account sign in. jit: an unknown identity that passes email_domains and groups gets a new account with jit_role."`
+	JITRole             string        `yaml:"jit_role" default:"viewer" desc:"Role of accounts created by provisioning=jit: viewer, reviewer, manager or admin."`
+	EmailDomains        []string      `yaml:"email_domains" desc:"With provisioning=jit: e-mail domains (of a verified address) allowed to get an account."`
+	Groups              []string      `yaml:"groups" desc:"With provisioning=jit: groups (the groups claim) of which a new account must have one."`
+	RequireSecondFactor bool          `yaml:"require_second_factor" desc:"Ask users who turned on two-factor authentication for their code after a single sign-on too."`
+	AllowPrivateNetwork bool          `yaml:"allow_private_network" desc:"Allow the provider on a private or loopback address. Default: public addresses only."`
+}
+
+// Enabled reports whether single sign-on is configured.
+func (o OIDC) Enabled() bool { return strings.TrimSpace(o.Issuer) != "" }
+
+// ProviderID returns the provider ID, "porch" when none is set.
+func (o OIDC) ProviderID() string { return cmp.Or(o.ID, "porch") }
+
+// Mode returns the provisioning mode, link when none is set.
+func (o OIDC) Mode() string { return cmp.Or(o.Provisioning, ProvisionLink) }
+
+// Role returns the role of provisioned accounts, viewer when none is set.
+func (o OIDC) Role() string { return cmp.Or(o.JITRole, "viewer") }
+
+// IssuerURL returns the issuer without a trailing slash.
+func (o OIDC) IssuerURL() string { return strings.TrimRight(strings.TrimSpace(o.Issuer), "/") }
+
+// Validate checks the section; Config.Validate runs it at startup.
+func (o OIDC) Validate() error {
+	var errs []error
+	add := func(key, format string, args ...any) {
+		errs = append(errs, fmt.Errorf("auth.oidc."+key+": "+format, args...))
+	}
+	if o.Mode() != ProvisionLink && o.Mode() != ProvisionJIT {
+		add("provisioning", "%q is neither link nor jit", o.Provisioning)
+	}
+	if !o.Enabled() {
+		if o.ClientID != "" || o.ClientSecret.IsSet() {
+			add("issuer", "required with a client ID or secret")
+		}
+		return errors.Join(errs...)
+	}
+	if u, err := url.Parse(o.IssuerURL()); err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") ||
+		u.RawQuery != "" || u.Fragment != "" || u.User != nil {
+		add("issuer", "%q is not an http(s) URL without query or fragment", o.Issuer)
+	}
+	if !providerIDPattern.MatchString(o.ProviderID()) {
+		add("id", "%q must be lower-case letters, digits, - and _ (at most 32)", o.ID)
+	}
+	if strings.TrimSpace(o.ClientID) == "" {
+		add("client_id", "required with an issuer")
+	}
+	if strings.TrimSpace(o.ClientSecret.Value()) == "" {
+		add("client_secret", "required with an issuer (set %s_AUTH_OIDC_CLIENT_SECRET or %s_AUTH_OIDC_CLIENT_SECRET_FILE)", EnvPrefix, EnvPrefix)
+	}
+	if o.Mode() == ProvisionJIT {
+		switch o.Role() {
+		case "viewer", "reviewer", "manager", "admin":
+		default:
+			add("jit_role", "%q is not a role (viewer, reviewer, manager or admin)", o.Role())
+		}
+	} else if len(o.EmailDomains) > 0 || len(o.Groups) > 0 {
+		add("provisioning", "email_domains and groups restrict provisioning=jit only; with link they would restrict nothing")
+	}
+	return errors.Join(errs...)
 }
 
 // Pulse fixes the connection to Pulse. What is set here overrides the
@@ -171,6 +264,7 @@ func (c Config) Validate() error {
 	if (c.HTTP.TLSCert == "") != (c.HTTP.TLSKey == "") {
 		errs = append(errs, errors.New("http.tls_cert and http.tls_key must be set together"))
 	}
+	errs = append(errs, c.Auth.OIDC.Validate())
 	return errors.Join(errs...)
 }
 

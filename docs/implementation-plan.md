@@ -9,7 +9,7 @@ tagged release yet). Known defects are listed at the end.
 | Area | Status |
 | --- | --- |
 | Server, configuration, storage | Done |
-| People, roles, sessions, API tokens | Done (local accounts; no single sign-on configured) |
+| People, roles, sessions, API tokens | Done (local accounts and single sign-on through one OIDC provider) |
 | Google provider | Done (push notifications with polling as fallback) |
 | CalDAV provider | Done (no scheduling / iTIP) |
 | Normalized model, recurrence, scopes | Done |
@@ -53,6 +53,10 @@ tagged release yet). Known defects are listed at the end.
 - Roles `viewer`, `reviewer`, `manager`, `admin`; one permission per admin
   operation; masking of private events without `events:private`.
 - First administrator from `bootstrap.password` or `create-admin`.
+- Single sign-on through one OpenID Connect provider from `auth.oidc`
+  (go-x `auth/oidc`): linked identities only by default, optional
+  just-in-time accounts with a role and e-mail domain or group rules,
+  link and unlink API, audit; tested against go-x `oidctest`.
 
 ### Providers and synchronization
 
@@ -133,9 +137,10 @@ tagged release yet). Known defects are listed at the end.
 
 ### Authentication
 
-- Single sign-on: the identity store can create federated users and the
-  web interface knows about identities, but no OIDC provider is configured
-  by the server.
+- The web interface lists single sign-on at sign-in but cannot link or
+  unlink identities yet; the API for it exists (`/api/v1/auth/sso/<id>/link`,
+  `/api/v1/auth/identities`).
+- Password sign-in cannot be turned off.
 
 ### Operations
 

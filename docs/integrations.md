@@ -1,7 +1,8 @@
 # Integrations
 
 This document covers the calendar providers Chronicle reads from and writes
-to (Google, CalDAV) and the destinations it publishes to (Pulse, webhooks).
+to (Google, CalDAV), the destinations it publishes to (Pulse, webhooks) and the
+identity provider people can sign in with (OIDC).
 
 <!-- #region providers -->
 
@@ -475,3 +476,81 @@ what it changes: `calendars:manage`, `clients:manage`, `publishing:manage`
 services, validation and audit log as the admin API.
 
 <!-- #endregion terralink -->
+
+<!-- #region sso -->
+
+## OIDC (single sign-on)
+
+People can sign in through one OpenID Connect provider (Porch, or any provider
+with discovery and the authorization code flow with PKCE) next to their
+password and two-factor authentication, which stay available as a fallback.
+Implementation: go-x `auth/oidc` and `auth/webapi`, wired in
+`internal/app/sso.go`.
+
+### 1. Register a client at the provider
+
+- Type: confidential client (a client secret), authorization code with PKCE (S256).
+- Redirect URI: `<external_url>/api/v1/auth/sso/<id>/callback`, for example
+  `https://chronicle.example.com/api/v1/auth/sso/porch/callback`. `<id>` is
+  `auth.oidc.id` (`porch` by default); `<external_url>` is
+  `http.external_url` exactly as configured.
+- Post-logout or launch URL, where the provider asks for one:
+  `https://chronicle.example.com/sign-in`.
+- Scopes: `openid`, `email`, `profile`.
+
+### 2. Configure Chronicle
+
+Set `CHRONICLE_AUTH_OIDC_ISSUER` (such as `https://porch.example.com`),
+`CHRONICLE_AUTH_OIDC_CLIENT_ID` and `CHRONICLE_AUTH_OIDC_CLIENT_SECRET` or
+`CHRONICLE_AUTH_OIDC_CLIENT_SECRET_FILE`; the other keys are in
+[configuration](configuration.md#oidc-single-sign-on). The issuer must be the
+`iss` the provider writes in its tokens and discovery document; a trailing
+slash in the configured value is removed. Chronicle fetches
+`<issuer>/.well-known/openid-configuration` on the first sign-in, so the
+provider must be reachable from the server over https at a public address
+(`auth.oidc.allow_private_network` allows a private one).
+
+The sign-in page then shows **Continue with <label>**.
+
+### 3. Link accounts
+
+With `provisioning: link` (the default) only an identity that a user linked
+to their account signs in; any other is refused (`sso_error=not_allowed`)
+and no account is created. Identities are matched by the provider's issuer
+and subject, never by e-mail address.
+
+A signed-in user links their identity with the API the web interface uses
+(`/api/v1/auth`, described in `api/openapi.yaml` under *Single sign-on*):
+
+| Endpoint | What it does |
+| --- | --- |
+| `POST /api/v1/auth/sso/<id>/link` | Starts a link flow and answers `{"url": ...}`; the browser goes there, the provider asks the user to sign in again, and the callback links the identity. Needs a recent sign-in (`reauth_required` otherwise) and the CSRF token. |
+| `GET /api/v1/auth/identities` | Lists the user's linked identities (ID, issuer, provider, label, when linked). |
+| `DELETE /api/v1/auth/identities/<identity-id>` | Unlinks one, after a recent sign-in, and ends the sessions it started. The only way to sign in to an account without a password cannot be removed. |
+| `GET /api/v1/auth/sso/<id>/start?next=/path` | Signs in (a browser navigation). With `reauth=1` it reauthenticates the signed-in user instead of asking for the password. |
+
+With `provisioning: jit` a first sign-in of an unknown identity creates an
+account with `auth.oidc.jit_role` (`viewer` by default) when the identity
+passes `email_domains` (a verified address in one of them) and `groups`
+(one of them in the `groups` claim). Without either, everyone the provider
+signs in gets an account, and the server logs a warning.
+
+The provider is trusted to have checked its own second factor: a single
+sign-on does not ask for the local TOTP code unless
+`auth.oidc.require_second_factor` is on.
+
+### Failures and audit
+
+A refused sign-in sends the browser to `/sign-in?sso_error=<flag>`:
+`not_allowed` (unknown identity, or JIT rules), `failed` (bad or replayed
+state, another browser, a token that does not verify, from another issuer or
+for another client), `denied` (the user or provider refused),
+`unavailable` (the provider cannot be reached), `linked_elsewhere` (a link
+of an identity another user holds) or `rate_limited`.
+
+The audit log records `login` (outcome success, denied with reason
+`sso_unknown_identity` or `sso_jit_<rule>`, or failure with `sso_refused`;
+details `method: oidc` and the issuer), `user.signup` for a JIT account,
+`identity.link`, `identity.unlink` and `session.reauth`.
+
+<!-- #endregion sso -->

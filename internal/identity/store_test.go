@@ -49,6 +49,15 @@ func TestUserStoreContract(t *testing.T) {
 	})
 }
 
+// Linking and unlinking SSO identities keeps the webapi.IdentityLinker
+// contract, including the last way to sign in.
+func TestIdentityLinkerContract(t *testing.T) {
+	webapitest.RunIdentities(t, func(t *testing.T) webapitest.IdentitySeeder {
+		db := storetest.Open(t)
+		return seeder{identity.NewStore(db), db, t}
+	})
+}
+
 type fixture struct {
 	users  *identity.Users
 	store  *identity.Store

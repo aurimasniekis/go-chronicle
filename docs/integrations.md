@@ -91,8 +91,8 @@ google:
 - A client from the configuration file is managed there: the API and the web
   interface show it read-only, and changing or removing it is refused (422). If
   the file and the database both have a client of the same name, the file wins.
-  The configuration refuses to start when two of its clients, the default one
-  included, share a client ID.
+  The configuration refuses to start when two of its clients share a client ID,
+  `google.client_id` included.
 - A stored client (added in the web interface or the API) keeps its secret
   sealed and never returns it. While accounts use it, it cannot be removed
   (409), its client ID cannot change (409), and its secret cannot be cleared

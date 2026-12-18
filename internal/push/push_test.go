@@ -175,9 +175,6 @@ func TestChannels(t *testing.T) {
 	}
 }
 
-// TestClientChange: a channel records the client it was opened with; when the
-// account moves to another client the channel is reopened and the old one
-// stopped; an account whose client is missing is skipped.
 // clientWatcher is the provider of an account on one Google client. It records
 // the client each channel is opened with; stopping uses the account's client.
 type clientWatcher struct {
@@ -191,6 +188,9 @@ func (c clientWatcher) Watch(ctx context.Context, calendarID, channelID, address
 	return c.google.Watch(ctx, calendarID, channelID, address, token, ttl)
 }
 
+// TestClientChange: a channel records the client it was opened with; when the
+// account moves to another client the channel is reopened and the old one
+// stopped; an account whose client is missing is skipped.
 func TestClientChange(t *testing.T) {
 	st := storetest.Open(t)
 	cat := catalog.New(st)

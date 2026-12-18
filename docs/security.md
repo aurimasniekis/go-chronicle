@@ -106,12 +106,19 @@ credentials or lets someone forge tokens.
   `recovery`, `totp`, `audit`, `secret`, `mcp-token`. The keys are stored in
   the database wrapped by the **master key** (KEK), which is not in the
   database.
-- Account credentials, the Google client secrets (the default client's and each extra client's), Pulse credentials, webhook
-  secrets, the PKCE verifier of a pending Google connection and TOTP secrets
-  are sealed (authenticated encryption) with the `secret` or `totp` key, bound
-  to the record they belong to.
-- Only Google refresh tokens are stored; access tokens stay in memory. Connecting an account through another client revokes the previous client's refresh token at Google, so no grant is left behind.
-- Client IDs and secrets are never returned by the API, the audit log or TerraLink state; the audit log records that a client's secret was set or removed, not its value.
+- Account credentials, the Google client secrets (the default client's and
+  each extra client's), Pulse credentials, webhook secrets, the PKCE verifier
+  of a pending Google connection and TOTP secrets are sealed (authenticated
+  encryption) with the `secret` or `totp` key, bound to the record they belong
+  to.
+- Only Google refresh tokens are stored; access tokens stay in memory.
+  Connecting an account through another client attempts to revoke the previous
+  client's refresh token at Google; if Google refuses, the failure is logged.
+- Client secrets are never returned by the API, the audit log or TerraLink
+  state. Client IDs are not secret: the settings endpoints return them, and the
+  `client_id` attribute of `tl_chronicle_google_client` holds them in Terraform
+  state. The audit log records that a client's secret was set or removed, not
+  its value.
 - Secrets are write-only in the API: responses carry `has_...` flags and
   hints, never the value.
 - Supply the master key from outside the data directory

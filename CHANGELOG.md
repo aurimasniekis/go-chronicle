@@ -31,6 +31,14 @@ generated from Conventional Commits by the release workflow.
   `default` and configuration clients are refused) and a computed `google_client` on `tl_chronicle_account` and the
   `tl_chronicle_accounts` data source. The Link's contract is 1.1.0.
 
+### Changed
+
+- `PUT /api/v1/settings/google` now refuses (422) a client ID that another Google client already uses: one Google client
+  has one name.
+- Startup logs warnings when two Google clients share a client ID, and when a `google.clients` entry hides a stored
+  client of the same name (the file wins).
+- Push notifications skip an account whose Google client is no longer configured, until the account is connected again.
+
 ### Upgrade and rollback
 
 - Migration 0008 runs at start. It adds the `google_clients` table and `google_client` columns; every existing Google

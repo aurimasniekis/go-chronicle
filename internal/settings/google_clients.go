@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/aurimasniekis/go-x/apperr"
 	"github.com/aurimasniekis/go-x/sqlitedb"
@@ -49,6 +50,10 @@ type GoogleClientView struct {
 	Accounts        int      `json:"accounts" readOnly:"true" doc:"Accounts connected with this client"`
 	Version         int64    `json:"-"`
 }
+
+// VersionOf is what an If-Match names: the stored row's version, not the
+// account count, which changes without an edit.
+func (v GoogleClientView) VersionOf() any { return []any{v.Name, v.Source, v.Version} }
 
 // Ready reports whether the client can be used to connect and sync.
 func (v GoogleClientView) Ready() bool { return v.ClientID != "" && v.HasClientSecret }
@@ -207,6 +212,129 @@ func GoogleClientSecret(ctx context.Context, st *store.Store, name string) (stri
 	return string(plain), err
 }
 
+// ResolveGoogleClient returns the client ID and secret of an effective
+// client, the configuration winning over a stored row; found is false for a
+// name no client has. The default client always exists, maybe incomplete.
+func ResolveGoogleClient(ctx context.Context, st *store.Store, name string) (clientID, secret string, found bool, err error) {
+	if name == "" || name == DefaultGoogleClient {
+		g, err := Effective[Google](ctx, st)
+		if err != nil {
+			return "", "", false, err
+		}
+		secret, err := EffectiveSecret[Google](ctx, st)
+		return g.ClientID, secret, err == nil, err
+	}
+	if c, ok := overridesOf(st).googleClient(name); ok {
+		return c.ClientID, c.ClientSecret, true, nil
+	}
+	var sealed []byte
+	err = st.Read().QueryRowContext(ctx, `SELECT client_id, secret FROM google_clients WHERE name = ?`, name).Scan(&clientID, &sealed)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", "", false, nil
+	}
+	if err != nil {
+		return "", "", false, err
+	}
+	if len(sealed) > 0 {
+		plain, err := st.Keys.Open(store.KeySecret, googleClientSealContext(name), sealed)
+		if err != nil {
+			return "", "", false, err
+		}
+		secret = string(plain)
+	}
+	return clientID, secret, true, nil
+}
+
+// clientIDOwner names the client other than except that has clientID: the
+// default one, one of the configuration or a stored one (also one the
+// configuration hides: it applies again when the configuration drops its
+// name). "" when there is none. Run it in the transaction that writes, so
+// two writers cannot both find the ID free.
+func clientIDOwner(ctx context.Context, q Querier, st *store.Store, clientID, except string) (string, error) {
+	if clientID == "" {
+		return "", nil
+	}
+	if except != DefaultGoogleClient {
+		g, err := Get[Google](ctx, q)
+		if err != nil {
+			return "", err
+		}
+		if strings.TrimSpace(Apply(st, g).ClientID) == clientID {
+			return DefaultGoogleClient, nil
+		}
+	}
+	for _, c := range overridesOf(st).GoogleClients {
+		if c.Name != except && c.ClientID == clientID {
+			return c.Name, nil
+		}
+	}
+	var name string
+	err := q.QueryRowContext(ctx, `SELECT name FROM google_clients WHERE client_id = ? AND name != ? ORDER BY name LIMIT 1`, clientID, except).Scan(&name)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return name, err
+}
+
+// GoogleClientIDClashes describes the stored clients whose client_id is the
+// one of the default client or of a configuration client, for a warning at
+// startup: the API refuses such a pair, but the configuration can bring one.
+func GoogleClientIDClashes(ctx context.Context, st *store.Store) ([]string, error) {
+	g, err := Effective[Google](ctx, st)
+	if err != nil {
+		return nil, err
+	}
+	owners := map[string]string{}
+	if g.ClientID != "" {
+		owners[strings.TrimSpace(g.ClientID)] = DefaultGoogleClient
+	}
+	for _, c := range overridesOf(st).GoogleClients {
+		owners[c.ClientID] = c.Name
+	}
+	rows, err := st.Read().QueryContext(ctx, `SELECT name, client_id FROM google_clients ORDER BY name`)
+	pairs, err := store.Collect(rows, err, func(r *sql.Rows) ([2]string, error) {
+		var p [2]string
+		return p, r.Scan(&p[0], &p[1])
+	})
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, p := range pairs {
+		if owner, ok := owners[p[1]]; ok && owner != p[0] {
+			out = append(out, fmt.Sprintf("stored client %q has the client_id of client %q", p[0], owner))
+		}
+	}
+	return out, nil
+}
+
+// OrphanedGoogleClients counts the accounts of each client name no client
+// has any more (a client dropped from the configuration), for a warning at
+// startup. Those accounts need a new sign-in.
+func OrphanedGoogleClients(ctx context.Context, st *store.Store) (map[string]int, error) {
+	rows, err := st.Read().QueryContext(ctx, `SELECT google_client, count(*) FROM accounts WHERE google_client != '' GROUP BY google_client ORDER BY google_client`)
+	type use struct {
+		name string
+		n    int
+	}
+	uses, err := store.Collect(rows, err, func(r *sql.Rows) (use, error) {
+		var u use
+		return u, r.Scan(&u.name, &u.n)
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]int{}
+	for _, u := range uses {
+		if _, _, found, err := ResolveGoogleClient(ctx, st, u.name); err != nil {
+			return nil, err
+		} else if !found {
+			out[u.name] = u.n
+		}
+	}
+	return out, nil
+}
+
 // GuardGoogleClient refuses to change or delete a client the configuration
 // manages, or the default one (edited in Settings → Google). The error says
 // where the client is set; it never contains a value.
@@ -231,22 +359,14 @@ func PutGoogleClient(ctx context.Context, st *store.Store, in GoogleClientInput,
 	}
 	var v apperr.Validation
 	v.Check(googleClientName.MatchString(in.Name), "name", "must be lowercase letters, digits, - and _, starting with a letter or digit, at most 32 characters")
-	v.Check(len(in.Label) <= 100, "label", "at most 100 characters")
+	v.Check(utf8.RuneCountInString(in.Label) <= 100, "label", "at most 100 characters")
 	v.Check(strings.HasSuffix(in.ClientID, googleClientSuffix), "client_id", "must be an OAuth client ID ending in %s", googleClientSuffix)
 	v.Check(in.ClientSecret == "" || !in.ClearClientSecret, "clear_client_secret", "give a new secret or remove it, not both")
 	if err := v.Err(); err != nil {
 		return GoogleClientView{}, err
 	}
-	all, err := EffectiveGoogleClients(ctx, st)
-	if err != nil {
-		return GoogleClientView{}, err
-	}
-	for _, o := range all {
-		if o.Name != in.Name && o.ClientID == in.ClientID {
-			return GoogleClientView{}, apperr.New(apperr.CodeInvalid, "client_id: already used by the client %q; one Google client has one name", o.Name)
-		}
-	}
 	var sealed []byte
+	var err error
 	if in.ClientSecret != "" {
 		if sealed, err = st.Keys.Seal(store.KeySecret, googleClientSealContext(in.Name), []byte(in.ClientSecret)); err != nil {
 			return GoogleClientView{}, err
@@ -271,11 +391,20 @@ func PutGoogleClient(ctx context.Context, st *store.Store, in GoogleClientInput,
 			nv.Check(false, "client_secret", "required for a new client")
 			return nv.Err()
 		}
-		if found && cur.ClientID != in.ClientID {
+		// Checked in the write transaction: writers are serialized, so two
+		// requests cannot both find the ID free.
+		if owner, err := clientIDOwner(ctx, tx, st, in.ClientID, in.Name); err != nil {
+			return err
+		} else if owner != "" {
+			return apperr.New(apperr.CodeInvalid, "client_id: already used by the client %q; one Google client has one name", owner)
+		}
+		if found && (cur.ClientID != in.ClientID || in.ClearClientSecret && cur.HasClientSecret) {
 			if n, err := accountsUsing(ctx, tx, in.Name); err != nil {
 				return err
-			} else if n > 0 {
+			} else if n > 0 && cur.ClientID != in.ClientID {
 				return apperr.New(apperr.CodeConflict, "%d account(s) use this client; its client_id cannot change while they do (a new client ID is a new client: add one and reconnect the accounts)", n)
+			} else if n > 0 {
+				return apperr.New(apperr.CodeConflict, "%d account(s) use this client and would stop syncing without its secret; give a new secret instead, or reconnect the accounts with another client first", n)
 			}
 		}
 		now := tx.NowMillis()

@@ -20,6 +20,15 @@ generated from Conventional Commits by the release workflow.
   the database (secret sealed per client name, never returned; the client ID cannot change and the client cannot be
   deleted while accounts use it, 409) and the reserved name `default`. The configuration wins over a stored client of
   the same name. Nothing in the web app or API offers a second client yet.
+- Connecting Google accounts through a chosen OAuth client: `POST /accounts/google/start` takes an optional
+  `{"client": "<name>"}` (default: `default`), and the callback exchanges the code with the client recorded when the
+  sign-in started. `GET /accounts/google/clients` lists the clients to connect with (name, label, ready; for
+  `accounts:manage`), and `/settings/google/clients[/{name}]` lists, reads, creates, replaces (If-Match) and removes
+  stored clients. One account per Google address: signing in through another client moves the account to it and
+  revokes the old client's token. Removing a client in use, removing its secret or changing its client ID is refused
+  with 409; accounts of a client dropped from the configuration need a new sign-in, with the reason, and startup
+  warns about them and about two clients sharing a client ID. `/settings/google` refuses the client ID of another
+  client, and client label limits count characters rather than bytes.
 
 ## [0.1.1] - 2026-12-18
 

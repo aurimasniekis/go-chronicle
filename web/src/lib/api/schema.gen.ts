@@ -46,6 +46,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/accounts/google/clients": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the Google clients to connect with
+         * @description Name, label and readiness of every Google OAuth client; pass a ready one's name to start-google-connection.
+         *
+         *     Requires `accounts:manage`.
+         */
+        get: operations["list-google-connection-clients"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/accounts/google/start": {
         parameters: {
             query?: never;
@@ -57,7 +79,7 @@ export interface paths {
         put?: never;
         /**
          * Start connecting a Google account
-         * @description Returns Google's consent page URL. Google sends the browser back to /api/v1/accounts/google/callback in the same session.
+         * @description Returns Google's consent page URL. Google sends the browser back to /api/v1/accounts/google/callback in the same session. Signing in to an address already connected through another client moves the account to this one and revokes the old authorization.
          *
          *     Requires `accounts:manage`.
          */
@@ -999,6 +1021,60 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/settings/google/clients": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the Google OAuth clients
+         * @description The default client (the google section), the configuration's google.clients and the stored ones, with the number of accounts each connected.
+         *
+         *     Requires `settings:read`.
+         */
+        get: operations["list-google-clients"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/settings/google/clients/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get a Google OAuth client
+         * @description Requires `settings:read`.
+         */
+        get: operations["get-google-client"];
+        /**
+         * Create or replace a stored Google OAuth client
+         * @description The name is fixed for good. Replacing an existing client needs If-Match. Its client_id cannot change while accounts use it; a new secret can. The default client and the configuration's clients are refused (422).
+         *
+         *     Requires `settings:manage`.
+         */
+        put: operations["put-google-client"];
+        post?: never;
+        /**
+         * Remove a stored Google OAuth client
+         * @description Refused (409) while accounts use it: reconnect them with another client or remove them first.
+         *
+         *     Requires `settings:manage`.
+         */
+        delete: operations["delete-google-client"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/settings/pulse": {
         parameters: {
             query?: never;
@@ -1801,6 +1877,25 @@ export interface components {
             note?: string;
             patch: components["schemas"]["ProposalsPatch"];
         };
+        HttpapiGoogleClientBody: {
+            /** @description Refused while accounts use the client */
+            clear_client_secret?: boolean;
+            client_id: string;
+            /** @description Required for a new client; leave out to keep the stored one */
+            client_secret?: string;
+            /** @description Shown when connecting an account; default: the name */
+            label?: string;
+        };
+        HttpapiGoogleClientChoice: {
+            label: string;
+            name: string;
+            /** @description It has a client ID and a secret, so it can be used to connect */
+            ready: boolean;
+        };
+        HttpapiGoogleStartBody: {
+            /** @description Name of the Google OAuth client to connect with (see list-google-connection-clients); default: default */
+            client?: string;
+        };
         HttpapiGrantsBody: {
             /** @description Grants of whole accounts, for their calendars without a grant of their own; left out: kept as they are */
             account_grants?: components["schemas"]["ClientsAccountGrantInput"][];
@@ -1885,6 +1980,12 @@ export interface components {
         };
         ListDeliveryBody: {
             items: components["schemas"]["PublishDelivery"][] | null;
+        };
+        ListGoogleClientChoiceBody: {
+            items: components["schemas"]["HttpapiGoogleClientChoice"][] | null;
+        };
+        ListGoogleClientViewBody: {
+            items: components["schemas"]["SettingsGoogleClientView"][] | null;
         };
         ListHistoryEntryBody: {
             items: components["schemas"]["ProposalsHistoryEntry"][] | null;
@@ -2236,6 +2337,23 @@ export interface components {
             /** @description Ask Google for permission to change events (calendar.events); off: read-only access */
             write: boolean;
         };
+        SettingsGoogleClientView: {
+            /**
+             * Format: int64
+             * @description Accounts connected with this client
+             */
+            readonly accounts: number;
+            client_id: string;
+            readonly has_client_secret: boolean;
+            /** @description Shown when connecting an account */
+            label: string;
+            /** @description Set by the configuration file: it cannot be changed here */
+            readonly managed: boolean;
+            readonly managed_fields?: string[] | null;
+            name: string;
+            /** @enum {string} */
+            readonly source: "default" | "config" | "settings";
+        };
         SettingsPulse: {
             /** @description PEM certificate of Pulse's CA, when it is not publicly trusted */
             ca?: string;
@@ -2419,7 +2537,7 @@ export interface operations {
             };
         };
     };
-    "start-google-connection": {
+    "list-google-connection-clients": {
         parameters: {
             query?: never;
             header?: never;
@@ -2427,6 +2545,39 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListGoogleClientChoiceBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemError"];
+                };
+            };
+        };
+    };
+    "start-google-connection": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["HttpapiGoogleStartBody"];
+            };
+        };
         responses: {
             /** @description OK */
             200: {
@@ -4226,6 +4377,138 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["SettingsGoogle"];
                 };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemError"];
+                };
+            };
+        };
+    };
+    "list-google-clients": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListGoogleClientViewBody"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemError"];
+                };
+            };
+        };
+    };
+    "get-google-client": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The client's name: default, one of google.clients in the configuration, or a stored one */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingsGoogleClientView"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemError"];
+                };
+            };
+        };
+    };
+    "put-google-client": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Entity tag of the resource version this update is based on */
+                "If-Match"?: string;
+            };
+            path: {
+                /** @description The client's name: default, one of google.clients in the configuration, or a stored one */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HttpapiGoogleClientBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingsGoogleClientView"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemError"];
+                };
+            };
+        };
+    };
+    "delete-google-client": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The client's name: default, one of google.clients in the configuration, or a stored one */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Error */
             default: {

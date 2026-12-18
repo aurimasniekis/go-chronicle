@@ -106,6 +106,9 @@ type Options struct {
 	// OIDC adds options to the single sign-on client, after Chronicle's own;
 	// tests give the network policy of a local identity provider here.
 	OIDC []oidc.Option
+	// Connector changes the connector before any service uses it; tests
+	// point it at a fake Google here.
+	Connector func(*connector.Connector)
 }
 
 // New opens the database and wires every service. Close releases it.
@@ -136,15 +139,16 @@ func New(ctx context.Context, cfg config.Config, o Options) (*App, error) {
 		GoogleClients: googleClients,
 		Pulse:         pulseOv,
 	})
-	if shadowed, err := settings.ShadowedGoogleClients(ctx, st); err == nil && len(shadowed) > 0 {
-		o.Log.Warn("google.clients in the configuration hide clients of the same name stored in the database", "clients", shadowed)
-	}
 	for _, c := range cfg.Google.Clients {
 		o.Log.Info("google client from the configuration", "client", c.Name)
 	}
+	warnGoogleClients(ctx, st, o.Log)
 	a := &App{Store: st, cfg: cfg, log: o.Log}
 	a.Catalog = catalog.New(st)
 	a.Connector = connector.New(st, a.Catalog, cfg.PublicURL(), o.Log)
+	if o.Connector != nil {
+		o.Connector(a.Connector)
+	}
 	a.Publisher = publish.NewPublisher(st, o.Log)
 	a.Events = eventstore.New(st, a.Publisher, o.Log)
 	a.Agenda = agenda.New(st)
@@ -607,3 +611,29 @@ func (a *App) Close() error {
 
 // ErrNoTerminal is returned when a password is needed but cannot be asked for.
 var ErrNoTerminal = apperr.New(apperr.CodeInvalid, "no password given")
+
+// warnGoogleClients logs what the configuration's Google clients do to the
+// stored ones and to accounts: stored clients it hides, stored clients with
+// the client_id of another client, and accounts of clients that are gone
+// (they need a new sign-in). A failed check is logged too, never fatal.
+func warnGoogleClients(ctx context.Context, st *store.Store, log *slog.Logger) {
+	if shadowed, err := settings.ShadowedGoogleClients(ctx, st); err != nil {
+		log.Warn("checking the stored Google clients against the configuration failed", "error", err)
+	} else if len(shadowed) > 0 {
+		log.Warn("google.clients in the configuration hide clients of the same name stored in the database", "clients", shadowed)
+	}
+	if clashes, err := settings.GoogleClientIDClashes(ctx, st); err != nil {
+		log.Warn("checking the Google client IDs failed", "error", err)
+	} else {
+		for _, c := range clashes {
+			log.Warn("two Google clients have the same client_id; give each Google client one name", "clash", c)
+		}
+	}
+	if gone, err := settings.OrphanedGoogleClients(ctx, st); err != nil {
+		log.Warn("checking the accounts' Google clients failed", "error", err)
+	} else {
+		for name, n := range gone {
+			log.Warn("accounts were connected with a Google client that is not configured any more; they need a new sign-in", "client", name, "accounts", n)
+		}
+	}
+}

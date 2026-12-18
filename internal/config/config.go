@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/aurimasniekis/go-x/config"
 )
@@ -235,7 +236,7 @@ func (g Google) Validate() error {
 			errs = append(errs, fmt.Errorf("%s.name: %q is listed twice", key, c.Name))
 		}
 		names[c.Name] = true
-		if len(c.Label) > 100 {
+		if utf8.RuneCountInString(c.Label) > 100 {
 			errs = append(errs, fmt.Errorf("%s.label: at most 100 characters", key))
 		}
 		id := strings.TrimSpace(c.ClientID)

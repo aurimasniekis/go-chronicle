@@ -1152,6 +1152,51 @@ components:
       required:
         - patch
       type: object
+    HttpapiGoogleClientBody:
+      additionalProperties: false
+      properties:
+        clear_client_secret:
+          description: Refused while accounts use the client
+          type: boolean
+          writeOnly: true
+        client_id:
+          maxLength: 512
+          type: string
+        client_secret:
+          description: Required for a new client; leave out to keep the stored one
+          maxLength: 512
+          type: string
+          writeOnly: true
+        label:
+          description: "Shown when connecting an account; default: the name"
+          maxLength: 100
+          type: string
+      required:
+        - client_id
+      type: object
+    HttpapiGoogleClientChoice:
+      additionalProperties: false
+      properties:
+        label:
+          type: string
+        name:
+          type: string
+        ready:
+          description: It has a client ID and a secret, so it can be used to connect
+          type: boolean
+      required:
+        - name
+        - label
+        - ready
+      type: object
+    HttpapiGoogleStartBody:
+      additionalProperties: false
+      properties:
+        client:
+          description: "Name of the Google OAuth client to connect with (see list-google-connection-clients); default: default"
+          maxLength: 32
+          type: string
+      type: object
     HttpapiGrantsBody:
       additionalProperties: false
       properties:
@@ -1404,6 +1449,30 @@ components:
         items:
           items:
             $ref: "#/components/schemas/PublishDelivery"
+          type:
+            - array
+            - "null"
+      required:
+        - items
+      type: object
+    ListGoogleClientChoiceBody:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/HttpapiGoogleClientChoice"
+          type:
+            - array
+            - "null"
+      required:
+        - items
+      type: object
+    ListGoogleClientViewBody:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/SettingsGoogleClientView"
           type:
             - array
             - "null"
@@ -2304,6 +2373,51 @@ components:
         - write
         - push
       type: object
+    SettingsGoogleClientView:
+      additionalProperties: false
+      properties:
+        accounts:
+          description: Accounts connected with this client
+          format: int64
+          readOnly: true
+          type: integer
+        client_id:
+          type: string
+        has_client_secret:
+          readOnly: true
+          type: boolean
+        label:
+          description: Shown when connecting an account
+          type: string
+        managed:
+          description: "Set by the configuration file: it cannot be changed here"
+          readOnly: true
+          type: boolean
+        managed_fields:
+          items:
+            type: string
+          readOnly: true
+          type:
+            - array
+            - "null"
+        name:
+          type: string
+        source:
+          enum:
+            - default
+            - config
+            - settings
+          readOnly: true
+          type: string
+      required:
+        - name
+        - label
+        - client_id
+        - has_client_secret
+        - source
+        - managed
+        - accounts
+      type: object
     SettingsPulse:
       additionalProperties: false
       properties:
@@ -2588,13 +2702,46 @@ paths:
         - Accounts
       x-mcp-class: write
       x-mcp-permission: accounts:manage
+  /accounts/google/clients:
+    get:
+      description: |-
+        Name, label and readiness of every Google OAuth client; pass a ready one's name to start-google-connection.
+
+        Requires `accounts:manage`.
+      operationId: list-google-connection-clients
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListGoogleClientChoiceBody"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      security:
+        - session: []
+        - token: []
+      summary: List the Google clients to connect with
+      tags:
+        - Accounts
+      x-mcp-class: read
+      x-mcp-permission: accounts:manage
   /accounts/google/start:
     post:
       description: |-
-        Returns Google's consent page URL. Google sends the browser back to /api/v1/accounts/google/callback in the same session.
+        Returns Google's consent page URL. Google sends the browser back to /api/v1/accounts/google/callback in the same session. Signing in to an address already connected through another client moves the account to this one and revokes the old authorization.
 
         Requires `accounts:manage`.
       operationId: start-google-connection
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/HttpapiGoogleStartBody"
       responses:
         "200":
           content:
@@ -4629,6 +4776,156 @@ paths:
         - session: []
         - token: []
       summary: Change the Google OAuth client
+      tags:
+        - Settings
+      x-mcp-class: write
+      x-mcp-permission: settings:manage
+  /settings/google/clients:
+    get:
+      description: |-
+        The default client (the google section), the configuration's google.clients and the stored ones, with the number of accounts each connected.
+
+        Requires `settings:read`.
+      operationId: list-google-clients
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListGoogleClientViewBody"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      security:
+        - session: []
+        - token: []
+      summary: List the Google OAuth clients
+      tags:
+        - Settings
+      x-mcp-class: read
+      x-mcp-permission: settings:read
+  /settings/google/clients/{name}:
+    delete:
+      description: |-
+        Refused (409) while accounts use it: reconnect them with another client or remove them first.
+
+        Requires `settings:manage`.
+      operationId: delete-google-client
+      parameters:
+        - description: "The client's name: default, one of google.clients in the configuration, or a stored one"
+          in: path
+          name: name
+          required: true
+          schema:
+            description: "The client's name: default, one of google.clients in the configuration, or a stored one"
+            maxLength: 32
+            type: string
+      responses:
+        "204":
+          description: No Content
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      security:
+        - session: []
+        - token: []
+      summary: Remove a stored Google OAuth client
+      tags:
+        - Settings
+      x-mcp-class: destructive
+      x-mcp-permission: settings:manage
+    get:
+      description: Requires `settings:read`.
+      operationId: get-google-client
+      parameters:
+        - description: "The client's name: default, one of google.clients in the configuration, or a stored one"
+          in: path
+          name: name
+          required: true
+          schema:
+            description: "The client's name: default, one of google.clients in the configuration, or a stored one"
+            maxLength: 32
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SettingsGoogleClientView"
+          description: OK
+          headers:
+            ETag:
+              schema:
+                type: string
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      security:
+        - session: []
+        - token: []
+      summary: Get a Google OAuth client
+      tags:
+        - Settings
+      x-mcp-class: read
+      x-mcp-permission: settings:read
+    put:
+      description: |-
+        The name is fixed for good. Replacing an existing client needs If-Match. Its client_id cannot change while accounts use it; a new secret can. The default client and the configuration's clients are refused (422).
+
+        Requires `settings:manage`.
+      operationId: put-google-client
+      parameters:
+        - description: "The client's name: default, one of google.clients in the configuration, or a stored one"
+          in: path
+          name: name
+          required: true
+          schema:
+            description: "The client's name: default, one of google.clients in the configuration, or a stored one"
+            maxLength: 32
+            type: string
+        - description: Entity tag of the resource version this update is based on
+          in: header
+          name: If-Match
+          schema:
+            description: Entity tag of the resource version this update is based on
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/HttpapiGoogleClientBody"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SettingsGoogleClientView"
+          description: OK
+          headers:
+            ETag:
+              schema:
+                type: string
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      security:
+        - session: []
+        - token: []
+      summary: Create or replace a stored Google OAuth client
       tags:
         - Settings
       x-mcp-class: write

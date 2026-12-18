@@ -115,32 +115,33 @@ func (e unknownClientError) Error() string {
 }
 
 // oauthConfig is the OAuth configuration of the named Google client ("":
-// the default one). Only the default client, in Settings → Google, exists
-// yet. The settings returned hold the switches all clients share (write,
-// push).
+// the default one): the default client of Settings → Google, one of
+// google.clients in the configuration or a stored one. The settings
+// returned hold the switches all clients share (write, push).
 func (c *Connector) oauthConfig(ctx context.Context, client string) (*oauth2.Config, settings.Google, error) {
 	if client == "" {
 		client = settings.DefaultGoogleClient
-	}
-	if client != settings.DefaultGoogleClient {
-		return nil, settings.Google{}, apperr.Wrap(apperr.CodeConflict, unknownClientError{client}, "%s", unknownClientError{client}.Error())
 	}
 	g, err := settings.Effective[settings.Google](ctx, c.st)
 	if err != nil {
 		return nil, g, err
 	}
-	secret, err := settings.EffectiveSecret[settings.Google](ctx, c.st)
-	if err != nil {
+	clientID, secret, found, err := settings.ResolveGoogleClient(ctx, c.st, client)
+	switch {
+	case err != nil:
 		return nil, g, err
-	}
-	if g.ClientID == "" || secret == "" {
+	case !found:
+		return nil, g, apperr.Wrap(apperr.CodeConflict, unknownClientError{client}, "%s", unknownClientError{client}.Error())
+	case client == settings.DefaultGoogleClient && (clientID == "" || secret == ""):
 		return nil, g, apperr.New(apperr.CodeConflict, "set the Google OAuth client ID and secret in Settings → Google first")
+	case clientID == "" || secret == "":
+		return nil, g, apperr.New(apperr.CodeConflict, "the Google client %q has no client ID or secret; complete it in Settings → Google", client)
 	}
 	ep := google.Endpoint
 	if c.GoogleEndpoint != nil {
 		ep = *c.GoogleEndpoint
 	}
-	return &oauth2.Config{ClientID: g.ClientID, ClientSecret: secret, Endpoint: ep, RedirectURL: c.publicURL + CallbackPath,
+	return &oauth2.Config{ClientID: clientID, ClientSecret: secret, Endpoint: ep, RedirectURL: c.publicURL + CallbackPath,
 		Scopes: google.Scopes(g.Write)}, g, nil
 }
 
@@ -325,10 +326,14 @@ func stateHash(state string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// StartGoogle begins connecting a Google account: it returns the URL to
-// send the browser to. The state is bound to the person's session.
-func (c *Connector) StartGoogle(ctx context.Context, userID, sessionID string) (string, error) {
-	client := settings.DefaultGoogleClient
+// StartGoogle begins connecting a Google account with the named OAuth
+// client ("": the default one): it returns the URL to send the browser to.
+// The state is bound to the person's session and records the client, which
+// the callback uses; an unknown or incomplete client is a conflict.
+func (c *Connector) StartGoogle(ctx context.Context, userID, sessionID, client string) (string, error) {
+	if client = strings.TrimSpace(client); client == "" {
+		client = settings.DefaultGoogleClient
+	}
 	cfg, _, err := c.oauthConfig(ctx, client)
 	if err != nil {
 		return "", err
@@ -422,19 +427,36 @@ func (c *Connector) FinishGoogle(ctx context.Context, userID, sessionID, state, 
 		return catalog.Account{}, apperr.New(apperr.CodeUnavailable, "reading the Google account failed: %s", errorMessage(err))
 	}
 	stored, _ := json.Marshal(&oauth2.Token{RefreshToken: tok.RefreshToken, TokenType: tok.TokenType}) //nolint:gosec // G117: the refresh token is the credential, stored sealed
-	acc, _, err := c.cat.CreateAccount(ctx, catalog.NewAccount{
+	up, err := c.cat.UpsertAccount(ctx, catalog.NewAccount{
 		Provider: provider.Google, Name: email, Identity: email, Email: email,
 		Config:      catalog.AccountConfig{Write: write, Scopes: strings.Fields(scopes)},
 		Credentials: stored, Hint: "Google refresh token for " + email, GoogleClient: client,
 	})
+	acc := up.Account
 	if err != nil {
 		return acc, err
 	}
 	c.Invalidate(acc.ID)
+	// One account per Google address: a sign-in through another client moved
+	// the account to it, and the old client's token is revoked, best effort.
+	c.revokeSuperseded(ctx, acc.ID, up.Superseded, tok.RefreshToken)
 	if err := c.Refresh(ctx, acc.ID); err != nil {
 		c.log.Warn("listing the calendars of a new Google account failed", "account", acc.ID, "error", err)
 	}
 	return c.cat.Account(ctx, acc.ID)
+}
+
+// revokeSuperseded revokes the refresh token a reconnect through another
+// client replaced. A failure is only logged: the account already works with
+// its new token.
+func (c *Connector) revokeSuperseded(ctx context.Context, accountID string, creds []byte, current string) {
+	var tok oauth2.Token
+	if len(creds) == 0 || json.Unmarshal(creds, &tok) != nil || tok.RefreshToken == "" || tok.RefreshToken == current {
+		return
+	}
+	if err := google.Revoke(context.WithoutCancel(ctx), c.GoogleHTTP, tok.RefreshToken); err != nil {
+		c.log.Warn("revoking the Google authorization of the previous client failed", "account", accountID, "error", err)
+	}
 }
 
 // GoogleRevoker reads the account's Google refresh token now and returns

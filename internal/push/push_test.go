@@ -178,6 +178,19 @@ func TestChannels(t *testing.T) {
 // TestClientChange: a channel records the client it was opened with; when the
 // account moves to another client the channel is reopened and the old one
 // stopped; an account whose client is missing is skipped.
+// clientWatcher is the provider of an account on one Google client. It records
+// the client each channel is opened with; stopping uses the account's client.
+type clientWatcher struct {
+	*google
+	client     string
+	openedWith *[]string
+}
+
+func (c clientWatcher) Watch(ctx context.Context, calendarID, channelID, address, token string, ttl time.Duration) (string, time.Time, error) {
+	*c.openedWith = append(*c.openedWith, c.client)
+	return c.google.Watch(ctx, calendarID, channelID, address, token, ttl)
+}
+
 func TestClientChange(t *testing.T) {
 	st := storetest.Open(t)
 	cat := catalog.New(st)
@@ -194,14 +207,13 @@ func TestClientChange(t *testing.T) {
 	}
 	g := &google{}
 	missing := false
-	var used []string
+	var openedWith []string
 	s := push.New(st, cat, "https://chronicle.example.com", slog.New(slog.DiscardHandler))
 	s.Provider = func(_ context.Context, a catalog.Account) (provider.Provider, error) {
-		used = append(used, a.GoogleClient)
 		if missing {
 			return nil, &provider.Error{Kind: provider.KindAuth, Msg: "the Google client \"work\" is not configured"}
 		}
-		return g, nil
+		return clientWatcher{google: g, client: a.GoogleClient, openedWith: &openedWith}, nil
 	}
 	client := func() string {
 		t.Helper()
@@ -238,8 +250,8 @@ func TestClientChange(t *testing.T) {
 	if len(g.opened) != 2 || client() != "work" || len(g.stopped) != 1 || g.stopped[0] != g.opened[0].channel {
 		t.Fatalf("after the client changed: opened %+v, stopped %v, client %q", g.opened, g.stopped, client())
 	}
-	if used[len(used)-1] != "work" {
-		t.Fatalf("the new channel was opened with %q", used[len(used)-1])
+	if len(openedWith) != 2 || openedWith[1] != "work" {
+		t.Fatalf("channels opened with clients %v, want the new one opened with work", openedWith)
 	}
 
 	// A client that is gone: skipped without an error, the channel kept.

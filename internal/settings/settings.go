@@ -94,6 +94,11 @@ type Pulse struct {
 	Managed []string `json:"managed_fields,omitempty" readOnly:"true" doc:"Fields set by the server's configuration (enabled, url, prefix, ca, credentials): shown as effective, read-only"`
 }
 
+// DefaultGoogleClient names the Google OAuth client of the google section
+// (google.client_id in the configuration): the client of every account
+// connected before there could be several.
+const DefaultGoogleClient = "default"
+
 // Google is the OAuth client Chronicle uses to connect Google accounts.
 type Google struct {
 	ClientID          string `json:"client_id" maxLength:"512"`

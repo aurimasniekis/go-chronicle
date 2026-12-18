@@ -6,6 +6,15 @@ generated from Conventional Commits by the release workflow.
 
 ## [Unreleased]
 
+### Added
+
+- Groundwork for several Google OAuth clients (such as a personal and a work Cloud project): migration 0008 records
+  the client that authorized each Google account (`google_client` in account responses), and tokens are refreshed
+  with that client. Existing Google accounts belong to the client named `default`, the one in Settings → Google;
+  it is still the only client, so nothing changes yet. Rolling back to an earlier release after this migration
+  needs the snapshot taken before the upgrade (in the data directory's `snapshots/`) or a backup taken before
+  upgrading: v0.1.1 and earlier refuse to start on this schema.
+
 ## [0.1.1] - 2026-12-18
 
 ### Fixed

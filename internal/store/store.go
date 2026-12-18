@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 
 	_ "modernc.org/sqlite" // registers the "sqlite" driver
 
@@ -107,6 +108,11 @@ func New(ctx context.Context, db *sqlitedb.DB, kek keyring.KeyWrapper, log *slog
 }
 
 func migrate(ctx context.Context, db *sqlitedb.DB, log *slog.Logger) error {
+	return migrateTo(ctx, db, log, 0)
+}
+
+// migrateTo applies the migrations up to version upTo (0: all of them).
+func migrateTo(ctx context.Context, db *sqlitedb.DB, log *slog.Logger, upTo int64) error {
 	for _, in := range []struct {
 		what    string
 		install func() error
@@ -124,6 +130,9 @@ func migrate(ctx context.Context, db *sqlitedb.DB, log *slog.Logger) error {
 	migs, err := sqlmigrate.Load(migrations.Files)
 	if err != nil {
 		return fmt.Errorf("load migrations: %w", err)
+	}
+	if upTo > 0 {
+		migs = slices.DeleteFunc(migs, func(m sqlmigrate.Migration) bool { return m.Version > upTo })
 	}
 	m, err := sqlmigrate.New(migs, sqlmigrate.WithLogger(log),
 		sqlmigrate.WithSnapshots(filepath.Join(filepath.Dir(db.Path()), "snapshots"), snapshotsKept, db.Snapshot))

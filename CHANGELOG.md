@@ -6,6 +6,8 @@ generated from Conventional Commits by the release workflow.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-18
+
 ### Added
 
 - Several Google OAuth clients, for example one per Google Cloud project, such as a work organization's. The client
@@ -23,9 +25,9 @@ generated from Conventional Commits by the release workflow.
 - A stored client cannot be removed, lose its secret or change its client ID while accounts use it (409). A client
   from the configuration file is managed there: changing or removing it is refused (422). Accounts whose client is
   taken out of the file need a new sign-in, and startup warns about them.
-- The default Google client follows the same rules: its stored secret cannot be cleared while accounts use it (409;
-  in TerraLink, a `google` section without `secret_wo`, or destroying it), and a default client stored in the database cannot take the
-  client ID of a configuration client (422). Startup warns about such a clash.
+- The default Google client follows the same rules: its stored secret cannot be cleared while accounts use it (409; in
+  TerraLink, a `google` section without `secret_wo`, or destroying it), and a default client stored in the database
+  cannot take the client ID of a configuration client (422). Startup warns about such a clash.
 - Push notifications record the Google client of each watch channel. When an account moves to another client, its
   channel is reopened with the new client, and Chronicle attempts to stop the old one with the new client's
   credentials. Google may refuse that; the old channel then lingers until it expires (at most 7 days), and its
@@ -98,6 +100,7 @@ generated from Conventional Commits by the release workflow.
   server start (it failed with `permission denied` on `/data/chronicle.db`). CI now smoke-tests the image with a fresh
   volume, a read-only root filesystem and dropped capabilities, and checks `/readyz`.
 
-[Unreleased]: https://github.com/aurimasniekis/go-chronicle/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/aurimasniekis/go-chronicle/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/aurimasniekis/go-chronicle/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/aurimasniekis/go-chronicle/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/aurimasniekis/go-chronicle/releases/tag/v0.1.0

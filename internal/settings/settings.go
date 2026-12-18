@@ -281,6 +281,9 @@ func Put[T Section](ctx context.Context, st *store.Store, v T, check func(T) err
 		if err := defaultClientIDFree(ctx, tx, st, any(v), any(cur)); err != nil {
 			return err
 		}
+		if err := defaultSecretKept(ctx, tx, any(cur), clear); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO settings (section, value, updated_at) VALUES (?, ?, ?)
 			ON CONFLICT (section) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`, Name[T](), string(raw), tx.NowMillis()); err != nil {
 			return err
@@ -317,6 +320,21 @@ func defaultClientIDFree(ctx context.Context, q Querier, st *store.Store, next, 
 		return err
 	}
 	return apperr.New(apperr.CodeInvalid, "client_id: already used by the Google client %q; one Google client has one name", owner)
+}
+
+// defaultSecretKept refuses to clear the stored secret of the default client
+// while accounts use it, as for the stored clients: their refresh tokens work
+// only with that client. It runs in the write transaction.
+func defaultSecretKept(ctx context.Context, q Querier, cur any, clearing bool) error {
+	g, ok := cur.(Google)
+	if !ok || !clearing || !g.HasClientSecret {
+		return nil
+	}
+	n, err := accountsUsing(ctx, q, DefaultGoogleClient)
+	if err != nil || n == 0 {
+		return err
+	}
+	return apperr.New(apperr.CodeConflict, "client_secret cannot be cleared: %d account(s) use the default Google client; give a new secret instead", n)
 }
 
 // credsProblem says what is wrong with a .creds file for Pulse, or "".

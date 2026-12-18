@@ -112,6 +112,7 @@ credentials or lets someone forge tokens.
   encryption) with the `secret` or `totp` key, bound to the record they belong
   to.
 - Only Google refresh tokens are stored; access tokens stay in memory.
+  The default client's secret, like a stored client's, cannot be cleared while accounts use it (409).
   Connecting an account through another client attempts to revoke the previous
   client's refresh token at Google; if Google refuses, the failure is logged.
 - Client secrets are never returned by the API, the audit log or TerraLink

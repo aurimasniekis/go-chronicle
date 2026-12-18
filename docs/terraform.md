@@ -250,7 +250,8 @@ OAuth client secret. Changing the `pulse` section needs `publishing:manage`; the
 - **Secrets you give** (Pulse's credentials, Google's client secret) are write-only: `secret_wo` needs Terraform 1.11 or
   later. Terraform sends it and never stores it. Chronicle takes it when the resource is created and whenever
   `secret_version` changes, so raise it to send a new value. Creating a `pulse` or `google` section without
-  `secret_wo` removes the stored secret. Terraform cannot see a secret that was
+  `secret_wo` removes the stored secret. For `google` that is refused (409, "client_secret cannot be cleared")
+  while accounts use the default client: give `secret_wo` then. Terraform cannot see a secret that was
   rotated or cleared in the web app or the API: `secret_wo` is write-only, so the
   state holds nothing to compare and the plan shows no change. Raise
   `secret_version` after such a change to send the secret again.

@@ -43,7 +43,7 @@ docker run -d --name chronicle \
   -e CHRONICLE_SECRETS_MASTER_KEY_FILE=/run/secrets/chronicle_master_key \
   -e CHRONICLE_HTTP_EXTERNAL_URL=https://chronicle.example.com \
   -e CHRONICLE_BOOTSTRAP_PASSWORD='choose-a-password' \
-  docker.io/aurimasniekis/chronicle:0.1.1
+  docker.io/aurimasniekis/chronicle:0.2.0
 ```
 
 The `chronicle-data` volume is created on first use and is owned by the non-root user, so the server can write its

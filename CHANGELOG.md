@@ -29,6 +29,14 @@ generated from Conventional Commits by the release workflow.
   with 409; accounts of a client dropped from the configuration need a new sign-in, with the reason, and startup
   warns about them and about two clients sharing a client ID. `/settings/google` refuses the client ID of another
   client, and client label limits count characters rather than bytes.
+- TerraLink: the resource `tl_chronicle_google_client` (name, label, client ID, `secret_wo`; import by name; the
+  secret never reaches state; `default` and configuration clients are refused) and a computed `google_client` on
+  `tl_chronicle_account` and the `tl_chronicle_accounts` data source. The Link's contract is 1.1.0.
+
+### Fixed
+
+- `PUT /settings/google/clients/{name}` with `If-Match` on a client that does not exist answers 412 instead of
+  creating it, and the audit entry of a new client's secret says `set`.
 
 ## [0.1.1] - 2026-12-18
 

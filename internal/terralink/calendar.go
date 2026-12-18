@@ -590,16 +590,17 @@ output "accounts" {
 		Attributes: map[string]*schema.Attribute{
 			"accounts": {Type: schema.TypeNested, Nesting: schema.NestingList, Computed: true, Description: "The accounts.",
 				Attributes: map[string]*schema.Attribute{
-					"id":        {Type: schema.TypeString, Computed: true, Description: "The account's ID."},
-					"slug":      {Type: schema.TypeString, Computed: true, Description: "The account's short name."},
-					"name":      {Type: schema.TypeString, Computed: true, Description: "A name for people."},
-					"provider":  {Type: schema.TypeString, Computed: true, Description: "google or caldav."},
-					"identity":  {Type: schema.TypeString, Computed: true, Description: "The Google address or the CalDAV principal."},
-					"email":     {Type: schema.TypeString, Computed: true, Description: "The account's calendar address."},
-					"enabled":   {Type: schema.TypeBool, Computed: true, Description: "The account is synchronized."},
-					"status":    {Type: schema.TypeString, Computed: true, Description: "pending, ok, error or needs_reauth."},
-					"calendars": {Type: schema.TypeInt64, Computed: true, Description: "How many calendars the account has."},
-					"policy":    {Type: schema.TypeString, Computed: true, Description: "The MCP policy of the account's calendars that do not set their own."},
+					"id":            {Type: schema.TypeString, Computed: true, Description: "The account's ID."},
+					"slug":          {Type: schema.TypeString, Computed: true, Description: "The account's short name."},
+					"name":          {Type: schema.TypeString, Computed: true, Description: "A name for people."},
+					"provider":      {Type: schema.TypeString, Computed: true, Description: "google or caldav."},
+					"identity":      {Type: schema.TypeString, Computed: true, Description: "The Google address or the CalDAV principal."},
+					"email":         {Type: schema.TypeString, Computed: true, Description: "The account's calendar address."},
+					"enabled":       {Type: schema.TypeBool, Computed: true, Description: "The account is synchronized."},
+					"status":        {Type: schema.TypeString, Computed: true, Description: "pending, ok, error or needs_reauth."},
+					"calendars":     {Type: schema.TypeInt64, Computed: true, Description: "How many calendars the account has."},
+					"policy":        {Type: schema.TypeString, Computed: true, Description: "The MCP policy of the account's calendars that do not set their own."},
+					"google_client": {Type: schema.TypeString, Computed: true, Description: "The Google OAuth client the account was connected through; null for other providers."},
 				}},
 		},
 	}
@@ -616,6 +617,8 @@ type accountItem struct {
 	Status    string `json:"status"`
 	Calendars int64  `json:"calendars"`
 	Policy    string `json:"policy"`
+	// GoogleClient is null for an account that is not Google's.
+	GoogleClient *string `json:"google_client"`
 }
 
 type accountsSource struct{ *handlers }
@@ -631,7 +634,7 @@ func (h *accountsSource) Read(ctx context.Context, _ *link.DataSourceReadRequest
 	items := make([]accountItem, 0, len(list))
 	for _, a := range list {
 		items = append(items, accountItem{ID: a.ID, Slug: a.Slug, Name: a.Name, Provider: a.Provider, Identity: a.Identity, Email: a.Email,
-			Enabled: a.Enabled, Status: a.Status, Calendars: int64(a.Calendars), Policy: string(a.Policy)})
+			Enabled: a.Enabled, Status: a.Status, Calendars: int64(a.Calendars), Policy: string(a.Policy), GoogleClient: str(a.GoogleClient)})
 	}
 	return &link.DataSourceReadResponse{State: map[string]any{"accounts": items}}, nil
 }

@@ -12,10 +12,12 @@ import (
 	"testing"
 
 	"github.com/aurimasniekis/go-x/auth/rbac"
+	"github.com/aurimasniekis/go-x/config"
 
 	"github.com/aurimasniekis/terraform-provider-terralink/sdk/conformance"
 	"github.com/aurimasniekis/terraform-provider-terralink/sdk/link"
 	"github.com/aurimasniekis/terraform-provider-terralink/sdk/linktest"
+	"github.com/aurimasniekis/terraform-provider-terralink/sdk/protocol"
 
 	"github.com/aurimasniekis/go-chronicle/internal/app"
 	"github.com/aurimasniekis/go-chronicle/internal/apptest"
@@ -36,6 +38,13 @@ var manager = [][2]string{
 }
 
 type clientsGrant = clients.GrantInput
+
+func must2[A, B any](a A, b B, err error) (A, B) {
+	if err != nil {
+		panic(err)
+	}
+	return a, b
+}
 
 func must[T any](v T, err error) T {
 	if err != nil {
@@ -695,4 +704,108 @@ func TestSettingsManagedFieldsPlanNoDifference(t *testing.T) {
 	if got := h.Read("settings", p); got.Values["values"] != pv || !strings.Contains(got.Values["effective"].(string), `"prefix":"evt.cfg"`) {
 		t.Fatalf("pulse read differs: %v", got.Values)
 	}
+}
+
+// tryResource runs a delete or an import that may be refused, which the
+// harness treats as a failure of the test.
+func tryResource(t *testing.T, s *apptest.Server, op, typeID string, prior *linktest.State, importID string) error {
+	t.Helper()
+	svc := services(s)
+	svc.Allow = func(context.Context, rbac.Permission) error { return nil }
+	frozen, err := terralink.New(svc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := &protocol.ResourceRequest{Protocol: protocol.Version, Contract: frozen.Contract(), RequestID: "test", ImportID: importID}
+	if prior != nil {
+		if req.Prior, err = json.Marshal(prior.Values); err != nil {
+			t.Fatal(err)
+		}
+		req.Private = prior.Private
+	}
+	_, err = frozen.ServeResource(app.System(t.Context(), "terraform"), typeID, op, req)
+	return err
+}
+
+func TestGoogleClientResource(t *testing.T) {
+	s := apptest.New(t, func(c *gcfg.Config) {
+		c.Google.Clients = []gcfg.GoogleClient{{Name: "cfg", ClientID: "9999-cfg.apps.googleusercontent.com", ClientSecret: config.NewSecret("GOCSPX-cfg")}}
+	})
+	h := harness(t, s)
+	ctx := t.Context()
+	const id = "1234-abc.apps.googleusercontent.com"
+
+	// A new client needs its secret, and the secret stays out of state.
+	if _, err := h.TryCreate("google_client", map[string]any{"name": "work", "client_id": id}); err == nil || !strings.Contains(err.Error(), "secret_wo") {
+		t.Fatalf("create without a secret: %v", err)
+	}
+	st := h.Create("google_client", map[string]any{"name": "work", "label": "Work (Example Corp)", "client_id": id,
+		"secret_wo": "GOCSPX-first", "secret_version": 1})
+	raw, _ := json.Marshal(st.Values)
+	if strings.Contains(string(raw), "GOCSPX") || st.Values["label"] != "Work (Example Corp)" {
+		t.Fatalf("state: %s", raw)
+	}
+	if sec := must(settings.GoogleClientSecret(ctx, s.Store, "work")); sec != "GOCSPX-first" {
+		t.Fatalf("stored secret: %q", sec)
+	}
+	// The same version keeps the secret; a new one replaces it.
+	st = h.Update("google_client", st, map[string]any{"name": "work", "label": "Work", "client_id": id, "secret_wo": "GOCSPX-second", "secret_version": 1})
+	if sec := must(settings.GoogleClientSecret(ctx, s.Store, "work")); sec != "GOCSPX-first" {
+		t.Fatalf("replaced without a new version: %q", sec)
+	}
+	st = h.Update("google_client", st, map[string]any{"name": "work", "label": "Work", "client_id": id, "secret_wo": "GOCSPX-second", "secret_version": 2})
+	if sec := must(settings.GoogleClientSecret(ctx, s.Store, "work")); sec != "GOCSPX-second" {
+		t.Fatalf("not replaced: %q", sec)
+	}
+	if v := h.Read("google_client", st); v.Values["label"] != "Work" {
+		t.Fatalf("read: %v", v.Values)
+	}
+	// An existing name is not taken over by a create.
+	if _, err := h.TryCreate("google_client", map[string]any{"name": "work", "client_id": id, "secret_wo": "x"}); err == nil {
+		t.Fatal("create over an existing client")
+	}
+	// A change in Chronicle since the last read is not overwritten.
+	if _, err := settings.PutGoogleClient(ctx, s.Store, settings.GoogleClientInput{Name: "work", Label: "Changed", ClientID: id}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.TryUpdate("google_client", st, map[string]any{"name": "work", "label": "Mine", "client_id": id, "secret_version": 2}); err == nil {
+		t.Fatal("update over a change made elsewhere")
+	}
+
+	// Import by name; the secret is not part of it.
+	imp := h.Import("google_client", "work")
+	raw, _ = json.Marshal(imp.Values)
+	if imp.Values["client_id"] != id || strings.Contains(string(raw), "GOCSPX") {
+		t.Fatalf("import: %s", raw)
+	}
+
+	// Managed names are refused: default, configuration, and unknown ones.
+	for _, name := range []string{"default", "cfg"} {
+		if _, err := h.TryCreate("google_client", map[string]any{"name": name, "client_id": "5555-x.apps.googleusercontent.com", "secret_wo": "x"}); err == nil {
+			t.Fatalf("create of %s", name)
+		}
+		if err := tryResource(t, s, protocol.OpImport, "google_client", nil, name); err == nil {
+			t.Fatalf("import of %s", name)
+		}
+	}
+	if err := tryResource(t, s, protocol.OpImport, "google_client", nil, "nope"); !link.IsNotFound(err) {
+		t.Fatalf("import of an unknown client: %v", err)
+	}
+
+	// A client in use is not removed (409); free, it is.
+	if _, _, err := s.Catalog.CreateAccount(ctx, catalog.NewAccount{Provider: "google", Name: "G", Identity: "g@example.com", Email: "g@example.com",
+		Credentials: []byte(`{"refresh_token":"r"}`), GoogleClient: "work"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := tryResource(t, s, protocol.OpDelete, "google_client", imp, ""); err == nil {
+		t.Fatal("deleted a client in use")
+	}
+	if _, err := s.Store.Write().ExecContext(ctx, `DELETE FROM accounts WHERE google_client = 'work'`); err != nil {
+		t.Fatal(err)
+	}
+	h.Delete("google_client", imp)
+	if _, ok := must2(settings.GoogleClientByName(ctx, s.Store, "work")); ok {
+		t.Fatal("client survived the delete")
+	}
+	h.Delete("google_client", imp) // already gone: fine
 }

@@ -53,6 +53,9 @@ export const retentionSettingsVersionedQuery = queryOptions({ queryKey: ['settin
 export const syncSettingsVersionedQuery = queryOptions({ queryKey: ['settings', 'sync', 'versioned'], queryFn: ({ signal }) => api.getVersioned('/settings/sync', { signal }) })
 export const approvalSettingsVersionedQuery = queryOptions({ queryKey: ['settings', 'approvals', 'versioned'], queryFn: ({ signal }) => api.getVersioned('/settings/approvals', { signal }) })
 export const googleSettingsQuery = queryOptions({ queryKey: ['settings', 'google'], queryFn: ({ signal }) => api.get('/settings/google', { signal }) })
+export const googleClientsQuery = queryOptions({ queryKey: ['settings', 'google', 'clients'], queryFn: ({ signal }) => api.get('/settings/google/clients', { signal }) })
+/** The Google clients an account can be connected with: only name, label and whether they are ready. */
+export const googleConnectionClientsQuery = queryOptions({ queryKey: ['accounts', 'google', 'clients'], queryFn: ({ signal }) => api.get('/accounts/google/clients', { signal }) })
 export const googleSettingsVersionedQuery = queryOptions({ queryKey: ['settings', 'google', 'versioned'], queryFn: ({ signal }) => api.getVersioned('/settings/google', { signal }) })
 export const caldavSettingsVersionedQuery = queryOptions({ queryKey: ['settings', 'caldav', 'versioned'], queryFn: ({ signal }) => api.getVersioned('/settings/caldav', { signal }) })
 export const webhookSettingsVersionedQuery = queryOptions({ queryKey: ['settings', 'webhooks', 'versioned'], queryFn: ({ signal }) => api.getVersioned('/settings/webhooks', { signal }) })

@@ -8,6 +8,9 @@ generated from Conventional Commits by the release workflow.
 
 ### Added
 
+- Web: several Google clients. The connect menu offers one item per usable client (unchanged with only the default
+  one), an account card names its client when there are two or more, and Settings → Google lists the clients with
+  their source, adds, edits and removes stored ones, and disables removal while accounts use a client.
 - Push notifications with several Google clients: a watch channel records the client it was opened with; when an
   account moves to another client the channel is reopened with it and the old one stopped, and an account whose
   client is missing is skipped. Terraform's `tl_chronicle_account.google_client` keeps its prior value, and the

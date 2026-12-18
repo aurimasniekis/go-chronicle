@@ -2,6 +2,7 @@ import { createFileRoute } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { CodeBlock } from '@/components/ui/code-block'
 import { Notice } from '@/components/ui/notice'
+import { GoogleClients } from '@/features/settings/GoogleClients'
 import { SectionForm, SwitchField, TextField, useSectionForm, type Parsed } from '@/features/settings/SectionForm'
 import { SettingsPage, SettingsSection } from '@/features/settings/SettingsPage'
 import { API_PREFIX, api } from '@/lib/api/client'
@@ -43,7 +44,7 @@ function Google() {
         readOnly={!manage}
       >
         {() => (
-          <SettingsSection title="OAuth client">
+          <SettingsSection title="Default OAuth client">
             <div className="flex flex-col gap-4">
               {managed.length > 0 && (
                 <Notice tone="neutral">
@@ -77,6 +78,7 @@ function Google() {
           </SettingsSection>
         )}
       </SectionForm>
+      <GoogleClients />
     </SettingsPage>
   )
 }

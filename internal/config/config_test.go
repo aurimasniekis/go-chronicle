@@ -2,6 +2,7 @@ package config
 
 import (
 	"encoding/base64"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -57,6 +58,104 @@ func TestGoogleClientIDValidated(t *testing.T) {
 	c := Config{Google: Google{ClientID: "not-a-client"}}
 	if err := c.Validate(); err == nil {
 		t.Fatal("a client ID without the Google suffix was accepted")
+	}
+}
+
+func writeYAML(t *testing.T, body string) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "chronicle.yaml")
+	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestGoogleClientsFromYAML(t *testing.T) {
+	dir := t.TempDir()
+	sec := filepath.Join(dir, "work-secret")
+	if err := os.WriteFile(sec, []byte("GOCSPX-work\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GOOGLE_TEST_SECRET", "GOCSPX-env")
+	p := writeYAML(t, `google:
+  client_id: 1234-abc.apps.googleusercontent.com
+  clients:
+    - name: work
+      label: Work (Example Corp)
+      client_id: 5678-work.apps.googleusercontent.com
+      client_secret: file:`+sec+`
+    - name: lab
+      client_id: 9999-lab.apps.googleusercontent.com
+      client_secret: env:GOOGLE_TEST_SECRET
+`)
+	l, err := Load(p, false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cs := l.Config.Google.Clients
+	if len(cs) != 2 || cs[0].Name != "work" || cs[0].ClientSecret.Value() != "GOCSPX-work" || cs[1].ClientSecret.Value() != "GOCSPX-env" {
+		t.Fatalf("clients: %+v", cs)
+	}
+	if err := l.Config.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(fmt.Sprintf("%+v", cs), "GOCSPX") {
+		t.Fatal("a client secret prints")
+	}
+}
+
+func TestGoogleClientsInlineSecretRefused(t *testing.T) {
+	p := writeYAML(t, `google:
+  clients:
+    - name: work
+      client_id: 5678-work.apps.googleusercontent.com
+      client_secret: GOCSPX-inline
+`)
+	if _, err := Load(p, false, nil); err == nil {
+		t.Fatal("an inline secret was accepted")
+	} else if strings.Contains(err.Error(), "GOCSPX") {
+		t.Fatalf("error contains the secret: %v", err)
+	}
+}
+
+func TestGoogleClientsValidation(t *testing.T) {
+	ok := func() GoogleClient {
+		return GoogleClient{Name: "work", ClientID: "5678-work.apps.googleusercontent.com", ClientSecret: config.NewSecret("s")}
+	}
+	with := func(f func(*GoogleClient)) []GoogleClient {
+		c := ok()
+		f(&c)
+		return []GoogleClient{c}
+	}
+	cases := map[string]struct {
+		g    Google
+		want string
+	}{
+		"valid":          {Google{Clients: []GoogleClient{ok()}}, ""},
+		"reserved name":  {Google{Clients: with(func(c *GoogleClient) { c.Name = "default" })}, "default"},
+		"bad name":       {Google{Clients: with(func(c *GoogleClient) { c.Name = "Work Org" })}, "name"},
+		"empty name":     {Google{Clients: with(func(c *GoogleClient) { c.Name = "" })}, "name"},
+		"long name":      {Google{Clients: with(func(c *GoogleClient) { c.Name = strings.Repeat("a", 33) })}, "name"},
+		"bad suffix":     {Google{Clients: with(func(c *GoogleClient) { c.ClientID = "5678" })}, "client_id"},
+		"missing secret": {Google{Clients: with(func(c *GoogleClient) { c.ClientSecret = config.Secret{} })}, "client_secret"},
+		"long label":     {Google{Clients: with(func(c *GoogleClient) { c.Label = strings.Repeat("x", 101) })}, "label"},
+		"duplicate name": {Google{Clients: []GoogleClient{ok(), ok()}}, "listed twice"},
+		"same id as default": {Google{ClientID: "5678-work.apps.googleusercontent.com", Clients: []GoogleClient{ok()}},
+			"same client as google.client_id"},
+		"same id twice": {Google{Clients: []GoogleClient{ok(), {Name: "b", ClientID: ok().ClientID, ClientSecret: config.NewSecret("s")}}},
+			"same client as google.clients[0]"},
+	}
+	for name, tc := range cases {
+		err := Config{Google: tc.g}.Validate()
+		switch {
+		case tc.want == "" && err != nil:
+			t.Errorf("%s: %v", name, err)
+		case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)):
+			t.Errorf("%s: want an error with %q, got %v", name, tc.want, err)
+		}
+		if err != nil && strings.Contains(err.Error(), "GOCSPX") {
+			t.Errorf("%s: error contains a secret", name)
+		}
 	}
 }
 

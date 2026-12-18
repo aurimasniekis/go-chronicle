@@ -193,6 +193,65 @@ func decodeCreds(v string) (string, error) {
 type Google struct {
 	ClientID     string        `yaml:"client_id" desc:"Google OAuth client ID; overrides the setting in the database, which becomes read-only."`
 	ClientSecret config.Secret `yaml:"client_secret" desc:"Google OAuth client secret; overrides the setting in the database, which becomes read-only."`
+	// Clients are more OAuth clients, such as one of a work Cloud project.
+	// They are YAML only (a list has no environment form); a secret is a
+	// file:<path> or env:<NAME> reference.
+	Clients []GoogleClient `yaml:"clients" desc:"More Google OAuth clients, chosen when connecting an account; the client above is the one named default."`
+}
+
+// GoogleClient is one more Google OAuth client, fixed by the configuration:
+// it cannot be changed or deleted in the interface or the API.
+type GoogleClient struct {
+	Name         string        `yaml:"name" desc:"Short name, lowercase letters, digits, - and _ (at most 32); not default."`
+	Label        string        `yaml:"label" desc:"Name shown when connecting an account; default: the name."`
+	ClientID     string        `yaml:"client_id" desc:"Google OAuth client ID."`
+	ClientSecret config.Secret `yaml:"client_secret" desc:"Google OAuth client secret, as file:<path> or env:<NAME>."`
+}
+
+const googleClientSuffix = ".apps.googleusercontent.com"
+
+var googleClientName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
+
+// Validate checks the client list: names, client IDs and secrets. Errors name
+// the key, never a value of a secret.
+func (g Google) Validate() error {
+	var errs []error
+	if id := strings.TrimSpace(g.ClientID); id != "" && !strings.HasSuffix(id, googleClientSuffix) {
+		errs = append(errs, errors.New("google.client_id: not an OAuth client ID ending in "+googleClientSuffix))
+	}
+	names := map[string]bool{}
+	ids := map[string]string{}
+	if id := strings.TrimSpace(g.ClientID); id != "" {
+		ids[id] = "google.client_id"
+	}
+	for i, c := range g.Clients {
+		key := fmt.Sprintf("google.clients[%d]", i)
+		switch {
+		case c.Name == "default":
+			errs = append(errs, fmt.Errorf("%s.name: \"default\" is the client set by google.client_id", key))
+		case !googleClientName.MatchString(c.Name):
+			errs = append(errs, fmt.Errorf("%s.name: must be lowercase letters, digits, - and _, starting with a letter or digit, at most 32 characters", key))
+		case names[c.Name]:
+			errs = append(errs, fmt.Errorf("%s.name: %q is listed twice", key, c.Name))
+		}
+		names[c.Name] = true
+		if len(c.Label) > 100 {
+			errs = append(errs, fmt.Errorf("%s.label: at most 100 characters", key))
+		}
+		id := strings.TrimSpace(c.ClientID)
+		switch {
+		case !strings.HasSuffix(id, googleClientSuffix):
+			errs = append(errs, fmt.Errorf("%s.client_id: not an OAuth client ID ending in %s", key, googleClientSuffix))
+		case ids[id] != "":
+			errs = append(errs, fmt.Errorf("%s.client_id: the same client as %s", key, ids[id]))
+		default:
+			ids[id] = key
+		}
+		if strings.TrimSpace(c.ClientSecret.Value()) == "" {
+			errs = append(errs, fmt.Errorf("%s.client_secret: required (file:<path> or env:<NAME>)", key))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // HTTP configures the listener.
@@ -265,9 +324,7 @@ func (c Config) Validate() error {
 			errs = append(errs, fmt.Errorf("http.external_url: %q is not an http(s) origin", c.HTTP.ExternalURL))
 		}
 	}
-	if id := strings.TrimSpace(c.Google.ClientID); id != "" && !strings.HasSuffix(id, ".apps.googleusercontent.com") {
-		errs = append(errs, errors.New("google.client_id: not an OAuth client ID ending in .apps.googleusercontent.com"))
-	}
+	errs = append(errs, c.Google.Validate())
 	if (c.HTTP.TLSCert == "") != (c.HTTP.TLSKey == "") {
 		errs = append(errs, errors.New("http.tls_cert and http.tls_key must be set together"))
 	}

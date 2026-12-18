@@ -8,42 +8,47 @@ generated from Conventional Commits by the release workflow.
 
 ### Added
 
-- Web: several Google clients. The connect menu offers one item per usable client (unchanged with only the default
-  one), an account card names its client when there are two or more, and Settings → Google lists the clients with
-  their source, adds, edits and removes stored ones, and disables removal while accounts use a client.
-- Push notifications with several Google clients: a watch channel records the client it was opened with; when an
-  account moves to another client the channel is reopened with it and the old one stopped, and an account whose
-  client is missing is skipped. Terraform's `tl_chronicle_account.google_client` keeps its prior value, and the
-  Google client resource is part of the conformance run.
-- Groundwork for several Google OAuth clients (such as a personal and a work Cloud project): migration 0008 records
-  the client that authorized each Google account (`google_client` in account responses), and tokens are refreshed
-  with that client. Existing Google accounts belong to the client named `default`, the one in Settings → Google;
-  it is still the only client, so nothing changes yet. Rolling back to an earlier release after this migration
-  needs the snapshot taken before the upgrade (in the data directory's `snapshots/`) or a backup taken before
-  upgrading: v0.1.1 and earlier refuse to start on this schema.
-- More Google OAuth clients in the configuration: a `google.clients` YAML list (`name`, `label`, `client_id`,
-  `client_secret` as a `file:<path>` or `env:<NAME>` reference; YAML only). The settings layer gains the client
-  registry: clients from the configuration (managed: changing or deleting one is refused with 422), clients stored in
-  the database (secret sealed per client name, never returned; the client ID cannot change and the client cannot be
-  deleted while accounts use it, 409) and the reserved name `default`. The configuration wins over a stored client of
-  the same name. Nothing in the web app or API offers a second client yet.
-- Connecting Google accounts through a chosen OAuth client: `POST /accounts/google/start` takes an optional
-  `{"client": "<name>"}` (default: `default`), and the callback exchanges the code with the client recorded when the
-  sign-in started. `GET /accounts/google/clients` lists the clients to connect with (name, label, ready; for
-  `accounts:manage`), and `/settings/google/clients[/{name}]` lists, reads, creates, replaces (If-Match) and removes
-  stored clients. One account per Google address: signing in through another client moves the account to it and
-  revokes the old client's token. Removing a client in use, removing its secret or changing its client ID is refused
-  with 409; accounts of a client dropped from the configuration need a new sign-in, with the reason, and startup
-  warns about them and about two clients sharing a client ID. `/settings/google` refuses the client ID of another
-  client, and client label limits count characters rather than bytes.
-- TerraLink: the resource `tl_chronicle_google_client` (name, label, client ID, `secret_wo`; import by name; the
-  secret never reaches state; `default` and configuration clients are refused) and a computed `google_client` on
-  `tl_chronicle_account` and the `tl_chronicle_accounts` data source. The Link's contract is 1.1.0.
+- Several Google OAuth clients, for example one per Google Cloud project, such as a work organization's. The client
+  named `default` is the one in Settings → Google (or `google.client_id`), as before. Extra clients come from the
+  `google.clients` list in the configuration file (YAML only; each secret as a `file:` or `env:` reference, never the
+  value) or are added in Settings → Google, where the secret is stored sealed and never returned. `default` is a
+  reserved name.
+- Connecting through a chosen client: the connect menu offers one item per usable client, and an account card names
+  its client, only when there are two or more. `POST /api/v1/accounts/google/start` takes an optional
+  `{"client": "<name>"}`; `GET /api/v1/accounts/google/clients` lists the choices for `accounts:manage`;
+  `/api/v1/settings/google/clients` lists, reads, creates, replaces (with `If-Match`) and removes stored clients. Each
+  account records its client (`google_client` in account responses).
+- One account per Google address: connecting an address through another client moves the existing account to it and
+  revokes the old refresh token at Google.
+- A stored client cannot be removed, lose its secret or change its client ID while accounts use it (409). A client
+  from the configuration file is managed there: changing or removing it is refused (422). Accounts whose client is
+  taken out of the file need a new sign-in, and startup warns about them.
+- Push notifications record the Google client of each watch channel. When an account moves to another client, its
+  channel is reopened with the new client, and Chronicle attempts to stop the old one with the new client's
+  credentials. Google may refuse that; the old channel then lingers until it expires (at most 7 days), and its
+  notifications are ignored.
+- TerraLink: the `tl_chronicle_google_client` resource (write-only `secret_wo`, never in state; import by name;
+  `default` and configuration clients are refused) and a computed `google_client` on `tl_chronicle_account` and the
+  `tl_chronicle_accounts` data source. The Link's contract is 1.1.0.
 
-### Fixed
+### Changed
 
-- `PUT /settings/google/clients/{name}` with `If-Match` on a client that does not exist answers 412 instead of
-  creating it, and the audit entry of a new client's secret says `set`.
+- `PUT /api/v1/settings/google` now refuses (422) a client ID that another Google client already uses: one Google client
+  has one name.
+- Startup logs warnings when two Google clients share a client ID, and when a `google.clients` entry hides a stored
+  client of the same name (the file wins).
+- Push notifications skip an account whose Google client is no longer configured, until the account is connected again.
+
+### Upgrade and rollback
+
+- Migration 0008 runs at start. It adds the `google_clients` table and `google_client` columns; every existing Google
+  account is bound to `default`, so nothing changes until another client is added. A snapshot is written to
+  `snapshots/` before it runs, as for every migration.
+- **Rolling back is not a downgrade.** Starting an earlier build does not undo migration 0008: v0.1.1 and earlier
+  refuse to start on the migrated database. To roll back, stop the server and restore the snapshot taken before the
+  upgrade (in `snapshots/` next to the database), or a backup taken before upgrading (see
+  [backup](docs/backup.md#restoring)). Changes made after that copy are lost. Only the three most recent snapshots
+  are kept, so keep a backup of your own before upgrading.
 
 ## [0.1.1] - 2026-12-18
 

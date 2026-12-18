@@ -73,6 +73,9 @@ password or Google authorization is no longer valid shows as needing sign-in;
 reconnect it or edit its credentials on the Calendars page. Synchronization
 then catches up with the providers.
 
+Restoring a copy taken before an upgrade is also how a release that changed the
+database is rolled back; see [upgrading](installation.md#upgrading).
+
 ## Retention
 
 Chronicle deletes old proposals, webhook deliveries, published events and the

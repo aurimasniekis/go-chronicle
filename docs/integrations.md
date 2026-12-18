@@ -12,22 +12,34 @@ Chronicle uses the Google Calendar API v3 with OAuth 2.0 (authorization code
 with PKCE, offline access). Implementation: `internal/connector/connector.go`,
 `internal/provider/google`.
 
+Chronicle can hold several OAuth clients, each in its own Google Cloud project:
+the `default` client (Settings → Google) and any number of extra ones, such as a
+project for a work organization. Each Google account is connected through one
+client and keeps refreshing its tokens with it. Set up every client the same
+way.
+
 ### 1. Create an OAuth client
 
-In the Google Cloud console:
+In the Google Cloud console, for each project:
 
-1. Enable the **Google Calendar API** for the project.
-2. Configure the OAuth consent screen. While the app is in *Testing*, add
-   the Google accounts that will connect as test users.
-3. Create an **OAuth client ID** of type **Web application**.
-4. Add the authorized redirect URI:
+1. Enable the **Google Calendar API** for the project. Every project used as a
+   client needs it.
+2. Configure the OAuth consent screen. For a Google Workspace organization,
+   choose user type **Internal**: only its users can connect, and the app needs
+   no test users. Otherwise choose **External**; while the app is in *Testing*,
+   add the Google accounts that will connect as test users.
+3. Create an **OAuth client ID** of type **Web application**. Note its client ID
+   (it ends in `.apps.googleusercontent.com`) and its secret.
+4. Add the authorized redirect URI. Use the same one for every client:
 
    ```
    <external_url>/api/v1/accounts/google/callback
    ```
 
    for example `https://chronicle.example.com/api/v1/accounts/google/callback`.
-   `<external_url>` is `http.external_url` exactly as configured.
+   `<external_url>` is `http.external_url` exactly as configured. Chronicle
+   works out which client a sign-in belongs to from the sign-in state, not from
+   the URI, so one redirect URI serves all of them.
 
 Google requires an https external URL; Chronicle refuses to start the flow
 unless the external URL is `https://...` or contains `://localhost` or
@@ -35,7 +47,8 @@ unless the external URL is `https://...` or contains `://localhost` or
 
 ### 2. Configure Chronicle
 
-**Settings → Google** (`PUT /api/v1/settings/google`, `settings:manage`):
+**Settings → Google** (`PUT /api/v1/settings/google`, `settings:manage`) holds
+the default client:
 
 | Setting | Notes |
 | --- | --- |
@@ -44,13 +57,50 @@ unless the external URL is `https://...` or contains `://localhost` or
 | `write` | Default on. Off asks Google for read-only access; calendars of accounts connected that way are read-only for MCP clients. |
 | `push` | Default on. Google notifies Chronicle when a calendar changes ([push notifications](#push-notifications)); needs an `https` public URL. |
 
-`client_id` and `client_secret` can instead be fixed by the server's configuration
-(`CHRONICLE_GOOGLE_CLIENT_ID`, `CHRONICLE_GOOGLE_CLIENT_SECRET` or
-`CHRONICLE_GOOGLE_CLIENT_SECRET_FILE`; see [configuration](configuration.md#bootstrap-configuration)).
-They then override the stored values, the section lists them in `managed_fields`
-(the effective `client_id`, and `has_client_secret` true; the secret itself is never
-returned), the web interface shows them read-only, and a `PUT` that changes them is
-refused with a 422 naming the field. `write` and `push` stay settings.
+`client_id` and `client_secret` of the default client can instead be fixed by
+the server's configuration (`CHRONICLE_GOOGLE_CLIENT_ID`,
+`CHRONICLE_GOOGLE_CLIENT_SECRET` or `CHRONICLE_GOOGLE_CLIENT_SECRET_FILE`; see
+[configuration](configuration.md#bootstrap-configuration)). They then override
+the stored values, the section lists them in `managed_fields` (the effective
+`client_id`, and `has_client_secret` true; the secret itself is never returned),
+the web interface shows them read-only, and a `PUT` that changes them is refused
+with a 422 naming the field. `write` and `push` stay settings.
+
+#### Extra clients
+
+Add an extra client under Clients in **Settings → Google**, or list it in the
+configuration file:
+
+```yaml
+google:
+  clients:
+    - name: work
+      label: Work (Example Corp)
+      client_id: 1234-abc.apps.googleusercontent.com
+      client_secret: file:/run/secrets/google-work
+```
+
+- `name` is lowercase letters, digits, `-` and `_`, starting with a letter or a
+  digit, at most 32 characters. It cannot be changed. `default` is reserved for
+  the default client.
+- `label` is the name shown when connecting an account (at most 100
+  characters); it defaults to the name.
+- Extra clients cannot be set through environment variables: a list has no
+  environment form. In the file, the secret is a `file:` or `env:` reference
+  (for example `env:GOOGLE_WORK_SECRET`), never the value itself.
+- A client from the configuration file is managed there: the API and the web
+  interface show it read-only, and changing or removing it is refused (422). If
+  the file and the database both have a client of the same name, the file wins.
+  The configuration refuses to start when two of its clients share a client ID,
+  `google.client_id` included.
+- A stored client (added in the web interface or the API) keeps its secret
+  sealed and never returns it. While accounts use it, it cannot be removed
+  (409), its client ID cannot change (409), and its secret cannot be cleared
+  (409). A new secret for the same client ID is fine.
+- Terraform manages stored clients with `tl_chronicle_google_client`
+  ([Terraform](terraform.md#tl_chronicle_google_client)).
+- When a client is taken out of the configuration file, its accounts need a new
+  sign-in. Startup logs a warning with their count.
 
 ### Push notifications
 
@@ -69,18 +119,25 @@ synchronizes that calendar at once instead of at the next poll.
   A notification says only *that* something changed; what changed is read
   through the normal synchronization.
 - Channels are asked to live 7 days and are replaced a day before they end,
-  when the public URL changes or the account is reconnected through another
-  Google client (the new channel is opened with that client and the old one
-  stopped; each channel records the client it was opened with; an account
-  whose client no longer exists is skipped until it is reconnected), and closed when a calendar stops being
-  synchronized or push is turned off. A calendar Google refuses to watch
-  (some shared and holiday calendars) is retried hourly and polled meanwhile.
+  or when the public URL changes. Each channel records the Google client it was
+  opened with. When an account moves to another client (see
+  [connect an account](#3-connect-an-account)), its channel is reopened with
+  the new client, and Chronicle attempts to stop the old one with the new
+  client's credentials. Google may refuse that: the old channel then lingers
+  until it expires (at most 7 days), and its notifications are ignored. An
+  account whose client is no longer configured is skipped until it is connected
+  again. Channels of a calendar that stops being synchronized are closed, and so are
+  all of them when push is turned off. A calendar Google refuses to watch (some
+  shared and holiday calendars) is retried hourly and polled meanwhile.
 
 ### 3. Connect an account
 
-On the Calendars page choose *Connect Google*. Chronicle redirects to Google
-and back to the callback, which must reach the same browser session that
-started it.
+On the Calendars page choose *Connect Google*. With more than one client, the
+menu has an item for each usable client: pick the client the account belongs
+to. The API takes it as `{"client": "<name>"}` (default `default`); listing the
+clients needs `accounts:manage` (`GET /api/v1/accounts/google/clients`).
+Chronicle redirects to Google and back to the callback, which must reach the
+same browser session that started it.
 
 | Scope | When |
 | --- | --- |
@@ -100,6 +157,13 @@ stored read-only. Details of the flow:
 - The account is identified by the primary calendar's address. Connecting
   the same Google account again updates the existing account and resets its
   status, which is how an account in `needs_reauth` is repaired.
+- **One account per address.** Connecting an address that already has an
+  account through another client moves that account to the other client; its
+  calendars and their policies stay. The new refresh token replaces the old
+  one, and Chronicle revokes the old token at Google. If Google refuses, the
+  failure is logged.
+- "Sign in with Google again" on an account reconnects it through the account's
+  own client. If that client is gone, the usable ones are offered.
 - Removing the account revokes the refresh token at Google.
 
 ### Behaviour
@@ -458,12 +522,13 @@ suite over HTTP plus per-resource tests (`internal/terralink`).
 | Path | Purpose |
 | --- | --- |
 | `GET /.well-known/terralink` | Discovery document (no authentication). |
-| `/terralink/v1/links/chronicle/...` | The `chronicle` Link (contract version 1.0.0). Schemas are public; everything else needs a bearer token. |
+| `/terralink/v1/links/chronicle/...` | The `chronicle` Link (contract version 1.1.0). Schemas are public; everything else needs a bearer token. |
 
 | Kind | Name | Manages |
 | --- | --- | --- |
 | Resource | `calendar` | Adopts and configures a discovered calendar: the same fields as the calendar sheet. Terraform never creates or removes calendars; they come from accounts. |
 | Resource | `mcp_client` | MCP clients and their grants. |
+| Resource | `google_client` | An extra Google OAuth client. Its secret is write-only and never in state. |
 | Resource | `webhook` | Webhooks. |
 | Resource | `settings` | Settings sections. |
 | Data source | `calendars`, `accounts` | Discovered calendars and connected accounts. |

@@ -6,6 +6,14 @@ generated from Conventional Commits by the release workflow.
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-18
+
+### Fixed
+
+- `chronicle_build_info` reported `version="dev"` and `revision="unknown"` in released images: the gauge read the
+  toolchain's build information instead of the version and commit stamped into the binary. It now matches
+  `chronicle version`. CI builds the image with `VERSION`, `COMMIT` and `DATE` and asserts both.
+
 ## [0.1.0] - 2026-12-17
 
 ### Added
@@ -39,12 +47,10 @@ generated from Conventional Commits by the release workflow.
 
 ### Fixed
 
-- `chronicle_build_info` reported `version="dev"` and `revision="unknown"` in released images: the gauge read the
-  toolchain's build information instead of the version and commit stamped into the binary. It now matches
-  `chronicle version`. CI builds the image with `VERSION`, `COMMIT` and `DATE` and asserts both.
 - Container image: `/data` exists in the image and is owned by the non-root user, so a fresh named volume lets the
   server start (it failed with `permission denied` on `/data/chronicle.db`). CI now smoke-tests the image with a fresh
   volume, a read-only root filesystem and dropped capabilities, and checks `/readyz`.
 
-[Unreleased]: https://github.com/aurimasniekis/go-chronicle/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/aurimasniekis/go-chronicle/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/aurimasniekis/go-chronicle/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/aurimasniekis/go-chronicle/releases/tag/v0.1.0

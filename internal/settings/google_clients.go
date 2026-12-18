@@ -427,6 +427,9 @@ func PutGoogleClient(ctx context.Context, st *store.Store, in GoogleClientInput,
 		details := map[string]any{}
 		if sealed != nil {
 			details["secret"] = "replaced"
+			if !found {
+				details["secret"] = "set"
+			}
 		} else if in.ClearClientSecret {
 			details["secret"] = "removed"
 		}

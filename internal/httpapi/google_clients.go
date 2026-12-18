@@ -89,6 +89,11 @@ func addGoogleClients(ops *Operations, st *store.Store, changed func()) {
 				ClientSecret: b.ClientSecret, ClearClientSecret: b.ClearClientSecret},
 				func(cur *settings.GoogleClientView) error {
 					if cur == nil {
+						// A create has nothing to match; an If-Match means the caller
+						// expects a client that is not there.
+						if strings.TrimSpace(in.IfMatch) != "" {
+							return apperr.New(apperr.CodePrecondition, "Google client %q does not exist: If-Match cannot match", in.Name)
+						}
 						return nil
 					}
 					return matches[settings.GoogleClientView](in.IfMatchInput)(*cur)

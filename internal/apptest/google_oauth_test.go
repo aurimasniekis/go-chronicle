@@ -373,3 +373,17 @@ func TestGoogleClientIDUniqueUnderConcurrency(t *testing.T) {
 		t.Fatalf("%d of 8 clients with one client_id were stored: %v", ok, errs)
 	}
 }
+
+// If-Match names an existing client: on a name no client has it is refused
+// (412) and creates nothing; without it the same request creates.
+func TestGoogleClientPutIfMatchNeedsExisting(t *testing.T) {
+	s, _ := oauthServer(t)
+	admin := s.Admin()
+	body := map[string]any{"client_id": labID, "client_secret": labSecret}
+	admin.Want(412, "PUT", "/api/v1/settings/google/clients/lab", body, nil, http.Header{"If-Match": {"*"}})
+	admin.Want(412, "PUT", "/api/v1/settings/google/clients/lab", body, nil, http.Header{"If-Match": {`"abc"`}})
+	if _, ok, err := settings.GoogleClientByName(t.Context(), s.Store, "lab"); err != nil || ok {
+		t.Fatalf("a refused PUT created the client: found %v, %v", ok, err)
+	}
+	admin.Want(200, "PUT", "/api/v1/settings/google/clients/lab", body, nil)
+}

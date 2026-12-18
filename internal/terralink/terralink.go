@@ -40,7 +40,7 @@ const Discovery = protocol.WellKnownPath
 
 // Version is the contract's version. Any change to the definitions,
 // including their documentation, is a new contract: raise it then.
-const Version = "1.0.0"
+const Version = "1.1.0"
 
 // Hooks run after a change, as the API's do.
 type Hooks struct {
@@ -98,6 +98,7 @@ func New(s Services) (*link.Frozen, error) {
 		{"mcp_client", clientSchema(), &clientHandler{h}},
 		{"webhook", webhookSchema(), &webhookHandler{h}},
 		{"settings", settingsSchema(), &settingsHandler{h}},
+		{"google_client", googleClientSchema(), &googleClientHandler{h}},
 	} {
 		if err := l.Resource(r.name, r.def, r.impl); err != nil {
 			return nil, err

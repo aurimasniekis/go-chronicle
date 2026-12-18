@@ -12,12 +12,13 @@ and Settings pages manage. It goes through the same services, with the same chec
 | `tl_chronicle_account` | The MCP policy and restrictions of a connected account, which its calendars follow | Slug or ID |
 | `tl_chronicle_mcp_client` | An MCP client, its account and calendar grants and its token | ID or slug |
 | `tl_chronicle_webhook` | An outbound webhook and its signing secret | ID or slug |
+| `tl_chronicle_google_client` | An extra Google OAuth client (besides `default`) accounts can be connected through | The client's name |
 | `tl_chronicle_settings` | One settings section: `general`, `sync`, `approvals`, `retention`, `pulse`, `google`, `caldav` or `webhooks` | The section's name |
 
 | Data source | What it lists |
 |---|---|
 | `tl_chronicle_calendars` | The calendars of the connected accounts (optionally of one account): `id`, `alias`, `name`, `account`, `account_id`, `provider`, `policy`, `primary`, `sync_enabled`, `removed` |
-| `tl_chronicle_accounts` | The connected accounts: `id`, `slug`, `name`, `provider`, `identity`, `email`, `enabled`, `status`, `calendars` |
+| `tl_chronicle_accounts` | The connected accounts: `id`, `slug`, `name`, `provider`, `identity`, `email`, `enabled`, `status`, `calendars`, `google_client` |
 
 **Accounts are not managed by Terraform.** Connecting a Google account needs a person at Google's consent screen,
 and a CalDAV account a password; both are done in the web app under **Accounts**. Calendars come from those accounts:
@@ -164,7 +165,7 @@ resource "tl_chronicle_settings" "google" {
 | `account` | required, replaces | The account to adopt: its slug or ID. |
 | `policy` | required | The policy of every calendar of the account without one of its own, calendars found later included. |
 | `restrictions` | optional block | As for a calendar. Left out: kept; given: what it leaves out takes the default. |
-| `id`, `slug`, `name`, `account_provider` | computed | |
+| `id`, `slug`, `name`, `account_provider`, `google_client` | computed | `google_client` is the OAuth client the account was connected through (null for CalDAV). |
 
 Accounts are connected in the web app; the resource only adopts one. Destroying it sets the account's policy back to
 `hidden` with the `approvals` settings' `default_restrictions`; calendars with a policy of their own keep it.
@@ -218,6 +219,14 @@ from `timezone_override`, so discovery never undoes an override.
 publishes), `event_types` (names or patterns such as `event.*`; left out: all), `privacy` (default `basic`), `timeout_s`
 (default 10), `max_attempts` (default 8). Computed: `secret` (sensitive), `secret_hint`. Raise `secret_version` to
 replace the secret. A destination on a private network must first be allowed in the `webhooks` settings section.
+
+### `tl_chronicle_google_client`
+
+`name` (required, replaces: lowercase letters, digits, `-` and `_`), `client_id` (required) and `label` (optional) describe an
+extra Google OAuth client; `secret_wo` is its secret (required to create; never stored by Terraform) and raising
+`secret_version` sends it again. The client named `default` is the `google` settings section, and clients set by
+`google.clients` in the configuration file are managed there: both are refused here, also for import. A client in use
+cannot be removed or change its `client_id`; a new secret is fine.
 
 ### `tl_chronicle_settings`
 

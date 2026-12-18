@@ -277,7 +277,8 @@ func clientIDOwner(ctx context.Context, q Querier, st *store.Store, clientID, ex
 }
 
 // GoogleClientIDClashes describes the stored clients whose client_id is the
-// one of the default client or of a configuration client, for a warning at
+// one of the default client or of a configuration client, and a stored default
+// client with the client_id of a configuration client, for a warning at
 // startup: the API refuses such a pair, but the configuration can bring one.
 func GoogleClientIDClashes(ctx context.Context, st *store.Store) ([]string, error) {
 	g, err := Effective[Google](ctx, st)
@@ -291,6 +292,14 @@ func GoogleClientIDClashes(ctx context.Context, st *store.Store) ([]string, erro
 	for _, c := range overridesOf(st).GoogleClients {
 		owners[c.ClientID] = c.Name
 	}
+	var out []string
+	if g.ClientID != "" {
+		for _, c := range overridesOf(st).GoogleClients {
+			if c.ClientID == strings.TrimSpace(g.ClientID) {
+				out = append(out, fmt.Sprintf("the default client has the client_id of client %q", c.Name))
+			}
+		}
+	}
 	rows, err := st.Read().QueryContext(ctx, `SELECT name, client_id FROM google_clients ORDER BY name`)
 	pairs, err := store.Collect(rows, err, func(r *sql.Rows) ([2]string, error) {
 		var p [2]string
@@ -299,7 +308,6 @@ func GoogleClientIDClashes(ctx context.Context, st *store.Store) ([]string, erro
 	if err != nil {
 		return nil, err
 	}
-	var out []string
 	for _, p := range pairs {
 		if owner, ok := owners[p[1]]; ok && owner != p[0] {
 			out = append(out, fmt.Sprintf("stored client %q has the client_id of client %q", p[0], owner))

@@ -92,11 +92,14 @@ google:
   interface show it read-only, and changing or removing it is refused (422). If
   the file and the database both have a client of the same name, the file wins.
   The configuration refuses to start when two of its clients share a client ID,
-  `google.client_id` included.
+  `google.client_id` included. A default client stored in the database cannot take the client ID of a client from
+  the file either (422); if the file later adds such a client, startup warns about the clash.
 - A stored client (added in the web interface or the API) keeps its secret
   sealed and never returns it. While accounts use it, it cannot be removed
   (409), its client ID cannot change (409), and its secret cannot be cleared
-  (409). A new secret for the same client ID is fine.
+  (409). A new secret for the same client ID is fine. The default client's stored secret follows the same rule:
+  while accounts use `default`, clearing it (`clear_client_secret`) is refused (409). A `google.client_secret`
+  in the configuration already refuses any change (422).
 - Terraform manages stored clients with `tl_chronicle_google_client`
   ([Terraform](terraform.md#tl_chronicle_google_client)).
 - When a client is taken out of the configuration file, its accounts need a new

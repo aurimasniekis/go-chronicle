@@ -612,6 +612,21 @@ func TestSettings(t *testing.T) {
 	if sec := must(settings.Secret[settings.Google](ctx, s.Store)); sec != "GOCSPX-second" {
 		t.Fatalf("not replaced: %q", sec)
 	}
+	// Accounts on the default client keep the section from being destroyed.
+	if _, _, err := s.Catalog.CreateAccount(ctx, catalog.NewAccount{Provider: "google", Name: "a@example.com", Identity: "a@example.com",
+		Email: "a@example.com", Credentials: []byte(`{"refresh_token":"r"}`), GoogleClient: "default"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := tryResource(t, s, "delete", "settings", g, ""); err == nil || !strings.Contains(err.Error(), "client_secret cannot be cleared") ||
+		!strings.Contains(err.Error(), "default Google client") {
+		t.Fatalf("delete while in use: %v", err)
+	}
+	if sec := must(settings.Secret[settings.Google](ctx, s.Store)); sec != "GOCSPX-second" {
+		t.Fatalf("the secret did not survive the refused delete: %q", sec)
+	}
+	if _, err := s.Store.Write().ExecContext(ctx, `DELETE FROM accounts`); err != nil {
+		t.Fatal(err)
+	}
 	h.Delete("settings", g)
 	if sec := must(settings.Secret[settings.Google](ctx, s.Store)); sec != "" {
 		t.Fatal("the secret survived the delete")

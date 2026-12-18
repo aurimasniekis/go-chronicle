@@ -114,6 +114,8 @@ credentials or lets someone forge tokens.
 - Only Google refresh tokens are stored; access tokens stay in memory.
   Connecting an account through another client attempts to revoke the previous
   client's refresh token at Google; if Google refuses, the failure is logged.
+- The default client's secret, like a stored client's, cannot be cleared
+  (409) while accounts use it, nor can the `google` section be reset.
 - Client secrets are never returned by the API, the audit log or TerraLink
   state. Client IDs are not secret: the settings endpoints return them, and the
   `client_id` attribute of `tl_chronicle_google_client` holds them in Terraform

@@ -174,3 +174,79 @@ func TestChannels(t *testing.T) {
 		t.Fatalf("not retried after an hour: %d opened (%v)", len(g.opened), err)
 	}
 }
+
+// TestClientChange: a channel records the client it was opened with; when the
+// account moves to another client the channel is reopened and the old one
+// stopped; an account whose client is missing is skipped.
+func TestClientChange(t *testing.T) {
+	st := storetest.Open(t)
+	cat := catalog.New(st)
+	ctx := app.System(t.Context(), "test")
+	acc, _, err := cat.CreateAccount(ctx, catalog.NewAccount{Provider: provider.Google, Name: "Me", Identity: "google:1", Email: "me@example.com",
+		Credentials: []byte(`{"refresh_token":"r"}`), Hint: "me"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cat.Discovered(ctx, acc.ID, []provider.CalendarInfo{
+		{ProviderID: "primary", Name: "Me", AccessRole: "owner", Primary: true, Capabilities: provider.Capabilities{Read: true}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	g := &google{}
+	missing := false
+	var used []string
+	s := push.New(st, cat, "https://chronicle.example.com", slog.New(slog.DiscardHandler))
+	s.Provider = func(_ context.Context, a catalog.Account) (provider.Provider, error) {
+		used = append(used, a.GoogleClient)
+		if missing {
+			return nil, &provider.Error{Kind: provider.KindAuth, Msg: "the Google client \"work\" is not configured"}
+		}
+		return g, nil
+	}
+	client := func() string {
+		t.Helper()
+		var c string
+		if err := st.Read().QueryRowContext(t.Context(), `SELECT google_client FROM google_channels`).Scan(&c); err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	move := func(name string) {
+		t.Helper()
+		if _, err := st.Write().ExecContext(t.Context(), `UPDATE accounts SET google_client = ? WHERE id = ?`, name, acc.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reconcile := func() {
+		t.Helper()
+		if err := s.Reconcile(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	reconcile()
+	if len(g.opened) != 1 || client() != "default" {
+		t.Fatalf("opened %+v with client %q", g.opened, client())
+	}
+	reconcile()
+	if len(g.opened) != 1 {
+		t.Fatalf("an unchanged client reopened the channel: %+v", g.opened)
+	}
+
+	move("work")
+	reconcile()
+	if len(g.opened) != 2 || client() != "work" || len(g.stopped) != 1 || g.stopped[0] != g.opened[0].channel {
+		t.Fatalf("after the client changed: opened %+v, stopped %v, client %q", g.opened, g.stopped, client())
+	}
+	if used[len(used)-1] != "work" {
+		t.Fatalf("the new channel was opened with %q", used[len(used)-1])
+	}
+
+	// A client that is gone: skipped without an error, the channel kept.
+	move("gone")
+	missing = true
+	reconcile()
+	if len(g.opened) != 2 || len(g.stopped) != 1 || client() != "work" {
+		t.Fatalf("a missing client: opened %+v, stopped %v, client %q", g.opened, g.stopped, client())
+	}
+}

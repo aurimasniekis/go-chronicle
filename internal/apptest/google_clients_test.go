@@ -93,6 +93,10 @@ func TestGoogleClientStoredSealedAndNeverReturned(t *testing.T) {
 	if got, _ := settings.GoogleClientSecret(ctx, s.Store, "lab"); got != labSecret {
 		t.Fatalf("secret does not round trip: %d bytes", len(got))
 	}
+	// The audit event says a secret was set, never what it is.
+	if ev := lastAudit(t, s, "google_client.create"); ev.Details["secret"] != "set" || strings.Contains(toJSON(ev.Details), labSecret) {
+		t.Fatalf("create audit details: %v", ev.Details)
+	}
 	// The stored blob is sealed for this client name and only this one.
 	var sealed []byte
 	if err := s.Store.Read().QueryRowContext(ctx, `SELECT secret FROM google_clients WHERE name = 'lab'`).Scan(&sealed); err != nil {

@@ -144,6 +144,10 @@ func TestConformance(t *testing.T) {
 				Create: map[string]any{"name": "Hook", "url": "https://hooks.example.com/a"},
 				Update: map[string]any{"name": "Hook", "url": "https://hooks.example.com/b", "calendars": []any{"work"}, "event_types": []any{"event.*"}, "privacy": "full"},
 			},
+			"google_client": {
+				Create: map[string]any{"name": "conformance", "client_id": "1234-abc.apps.googleusercontent.com", "secret_wo": "GOCSPX-fixture", "secret_version": 1},
+				Update: map[string]any{"name": "conformance", "label": "Conformance", "client_id": "1234-abc.apps.googleusercontent.com", "secret_wo": "GOCSPX-fixture-2", "secret_version": 2},
+			},
 			"settings": {
 				Create: map[string]any{"section": "general", "values": `{"meeting_minutes":45}`},
 				Update: map[string]any{"section": "general", "values": `{"meeting_minutes": 60, "timezone": "Europe/Vilnius"}`},

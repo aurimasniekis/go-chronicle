@@ -49,7 +49,7 @@ resource "tl_chronicle_calendar" "holidays" {
 			"slug":             {Type: schema.TypeString, Computed: true, KeepPrior: &schema.KeepPrior{}, Description: "The account's short name."},
 			"name":             {Type: schema.TypeString, Computed: true, KeepPrior: &schema.KeepPrior{}, Description: "A name for people."},
 			"account_provider": {Type: schema.TypeString, Computed: true, Stable: true, Description: "The account's provider: google or caldav."},
-			"google_client":    {Type: schema.TypeString, Computed: true, Description: "The Google OAuth client the account was connected through (Google accounts only)."},
+			"google_client":    {Type: schema.TypeString, Computed: true, KeepPrior: &schema.KeepPrior{}, Description: "The Google OAuth client the account was connected through (Google accounts only)."},
 			"policy": {Type: schema.TypeString, Required: true, Validators: &schema.Validators{OneOf: levels(), OneOfDocs: policyDocs},
 				Description: "The most any MCP client may do on the account's calendars that do not set their own policy; a client's grant can only lower it."},
 			"restrictions": restrictionsAttribute("What changes clients may make beyond the policy on those calendars. " +

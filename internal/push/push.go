@@ -102,15 +102,17 @@ func (s *Service) Available() bool { return strings.HasPrefix(s.Public, "https:/
 
 type channel struct {
 	calendarID, channelID, resourceID, address string
-	expires                                    time.Time
+	// client is the Google OAuth client the channel was opened with.
+	client  string
+	expires time.Time
 }
 
 func (s *Service) channels(ctx context.Context) (map[string]channel, error) {
-	rows, err := s.st.Read().QueryContext(ctx, `SELECT calendar_id, channel_id, resource_id, address, expires_at FROM google_channels`)
+	rows, err := s.st.Read().QueryContext(ctx, `SELECT calendar_id, channel_id, resource_id, address, google_client, expires_at FROM google_channels`)
 	list, err := store.Collect(rows, err, func(r *sql.Rows) (channel, error) {
 		var c channel
 		var exp int64
-		err := r.Scan(&c.calendarID, &c.channelID, &c.resourceID, &c.address, &exp)
+		err := r.Scan(&c.calendarID, &c.channelID, &c.resourceID, &c.address, &c.client, &exp)
 		c.expires = time.UnixMilli(exp)
 		return c, err
 	})
@@ -121,8 +123,18 @@ func (s *Service) channels(ctx context.Context) (map[string]channel, error) {
 	return out, err
 }
 
+// clientOf is the name of the OAuth client an account's credentials belong to.
+func clientOf(acc catalog.Account) string {
+	if acc.GoogleClient == "" {
+		return settings.DefaultGoogleClient
+	}
+	return acc.GoogleClient
+}
+
 // Reconcile opens a channel for every synchronized Google calendar that has
-// none, renews those about to expire or pointing at an old address, and
+// none, renews those about to expire, pointing at an old address or opened
+// with another client than the account's now (the account was reconnected
+// through another client; the old channel is stopped), and
 // closes those of calendars that should no longer be watched.
 func (s *Service) Reconcile(ctx context.Context) error {
 	cfg, err := settings.Effective[settings.Google](ctx, s.st)
@@ -162,17 +174,17 @@ func (s *Service) Reconcile(ctx context.Context) error {
 	var errs []error
 	for id, cal := range want {
 		ch, ok := have[id]
-		if ok && ch.address == address && ch.expires.Sub(now) > s.RenewBefore {
+		acc := account(cal.AccountID)
+		if acc == nil || !acc.Enabled || acc.Status == "needs_reauth" {
+			continue
+		}
+		if ok && ch.address == address && ch.client == clientOf(*acc) && ch.expires.Sub(now) > s.RenewBefore {
 			continue
 		}
 		s.mu.Lock()
 		wait := s.retry[id]
 		s.mu.Unlock()
 		if now.Before(wait) {
-			continue
-		}
-		acc := account(cal.AccountID)
-		if acc == nil || !acc.Enabled || acc.Status == "needs_reauth" {
 			continue
 		}
 		if err := s.open(ctx, *acc, cal, address, ok, ch); err != nil {
@@ -223,10 +235,10 @@ func (s *Service) open(ctx context.Context, acc catalog.Account, cal catalog.Cal
 	}
 	sum := sha256.Sum256([]byte(token))
 	err = s.st.Tx(ctx, "google-push.open", func(tx *sqlitedb.Tx) error {
-		_, err := tx.ExecContext(ctx, `INSERT INTO google_channels (calendar_id, channel_id, resource_id, token_hash, address, expires_at, created_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (calendar_id) DO UPDATE SET channel_id = excluded.channel_id, resource_id = excluded.resource_id,
-			token_hash = excluded.token_hash, address = excluded.address, expires_at = excluded.expires_at, created_at = excluded.created_at, notified_at = 0`,
-			cal.ID, id, resource, sum[:], address, expires.UnixMilli(), tx.NowMillis())
+		_, err := tx.ExecContext(ctx, `INSERT INTO google_channels (calendar_id, channel_id, resource_id, token_hash, address, google_client, expires_at, created_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (calendar_id) DO UPDATE SET channel_id = excluded.channel_id, resource_id = excluded.resource_id,
+			token_hash = excluded.token_hash, address = excluded.address, google_client = excluded.google_client, expires_at = excluded.expires_at, created_at = excluded.created_at, notified_at = 0`,
+			cal.ID, id, resource, sum[:], address, clientOf(acc), expires.UnixMilli(), tx.NowMillis())
 		return err
 	})
 	if err != nil {
@@ -241,7 +253,9 @@ func (s *Service) open(ctx context.Context, acc catalog.Account, cal catalog.Cal
 	return nil
 }
 
-// stop closes a channel at Google; failures are logged only, as Google ends
+// stop closes a channel at Google with the account's client (a channel of
+// another client is tried the same way: the call fails if Google refuses it);
+// failures are logged only, as Google ends
 // it by itself at expiry and unknown channels are ignored on delivery.
 func (s *Service) stop(ctx context.Context, acc catalog.Account, ch channel) {
 	w, err := s.watcher(ctx, acc)

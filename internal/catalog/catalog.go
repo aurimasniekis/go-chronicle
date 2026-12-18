@@ -367,9 +367,29 @@ func unique(ctx context.Context, tx *sqlitedb.Tx, table, column, base, exceptID 
 // CreateAccount stores a new account, or updates the credentials of the
 // account with the same provider and identity (a reconnect).
 func (c *Catalog) CreateAccount(ctx context.Context, in NewAccount) (Account, bool, error) {
+	u, err := c.UpsertAccount(ctx, in)
+	return u.Account, u.Created, err
+}
+
+// Upserted is the outcome of UpsertAccount.
+type Upserted struct {
+	Account Account
+	Created bool
+	// Superseded are the credentials a reconnect replaced when they were
+	// issued by another Google OAuth client, for the caller to revoke once
+	// the change is stored. Nil otherwise: a token of the same client is
+	// left alone, as revoking it could end the new one's grant too.
+	Superseded []byte
+}
+
+// UpsertAccount is CreateAccount that also returns the credentials a
+// reconnect through another Google client replaced.
+func (c *Catalog) UpsertAccount(ctx context.Context, in NewAccount) (Upserted, error) {
 	var id string
+	var superseded []byte
 	created := false
 	err := c.st.Tx(ctx, "account.create", func(tx *sqlitedb.Tx) error {
+		superseded = nil
 		cfg, _ := json.Marshal(in.Config)
 		now := tx.NowMillis()
 		err := tx.QueryRowContext(ctx, `SELECT id FROM accounts WHERE provider = ? AND identity = ? AND identity != ''`, in.Provider, in.Identity).Scan(&id)
@@ -405,7 +425,8 @@ func (c *Catalog) CreateAccount(ctx context.Context, in NewAccount) (Account, bo
 			return err
 		}
 		var prevClient string
-		if err := tx.QueryRowContext(ctx, `SELECT google_client FROM accounts WHERE id = ?`, id).Scan(&prevClient); err != nil {
+		var prevCreds []byte
+		if err := tx.QueryRowContext(ctx, `SELECT google_client, credentials FROM accounts WHERE id = ?`, id).Scan(&prevClient, &prevCreds); err != nil {
 			return err
 		}
 		sealed, err := c.st.Keys.Seal(store.KeySecret, credsContext(id), in.Credentials)
@@ -422,14 +443,19 @@ func (c *Catalog) CreateAccount(ctx context.Context, in NewAccount) (Account, bo
 		details := map[string]any{"provider": in.Provider, "identity": in.Identity}
 		if next := in.googleClient(); next != prevClient {
 			details["google_client"] = map[string]any{"from": prevClient, "to": next}
+			if in.Provider == provider.Google && len(prevCreds) > 0 {
+				if superseded, err = c.st.Keys.Open(store.KeySecret, credsContext(id), prevCreds); err != nil {
+					return err
+				}
+			}
 		}
 		return c.st.Record(ctx, tx, store.Change{Kind: "account", Action: "reconnect", ID: id, Name: in.Name, Details: details})
 	})
 	if err != nil {
-		return Account{}, false, err
+		return Upserted{}, err
 	}
 	a, err := c.Account(ctx, id)
-	return a, created, err
+	return Upserted{Account: a, Created: created, Superseded: superseded}, err
 }
 
 // AccountsUsingGoogleClient counts the accounts whose credentials were

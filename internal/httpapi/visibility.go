@@ -19,6 +19,7 @@ import (
 var visibility = map[string]rbac.Permission{
 	"user":            identity.UsersManage,
 	"settings":        identity.SettingsRead,
+	"google_client":   identity.SettingsRead,
 	"account":         identity.CalendarsRead,
 	"calendar":        identity.CalendarsRead,
 	"event":           identity.CalendarsRead,

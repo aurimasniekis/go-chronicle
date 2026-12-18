@@ -139,6 +139,7 @@ func TestGoogleClientsValidation(t *testing.T) {
 		"bad suffix":     {Google{Clients: with(func(c *GoogleClient) { c.ClientID = "5678" })}, "client_id"},
 		"missing secret": {Google{Clients: with(func(c *GoogleClient) { c.ClientSecret = config.Secret{} })}, "client_secret"},
 		"long label":     {Google{Clients: with(func(c *GoogleClient) { c.Label = strings.Repeat("x", 101) })}, "label"},
+		"100 characters": {Google{Clients: with(func(c *GoogleClient) { c.Label = strings.Repeat("ž", 100) })}, ""},
 		"duplicate name": {Google{Clients: []GoogleClient{ok(), ok()}}, "listed twice"},
 		"same id as default": {Google{ClientID: "5678-work.apps.googleusercontent.com", Clients: []GoogleClient{ok()}},
 			"same client as google.client_id"},

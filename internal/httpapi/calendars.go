@@ -45,6 +45,10 @@ type createCalDAVBody struct {
 	Body connector.CalDAVInput
 }
 
+type googleStartBody struct {
+	Client string `json:"client,omitempty" maxLength:"32" doc:"Name of the Google OAuth client to connect with (see list-google-connection-clients); default: default"`
+}
+
 type googleStart struct {
 	Body struct {
 		URL string `json:"url" doc:"Send the browser here"`
@@ -75,17 +79,25 @@ func AddCalendars(ops *Operations, c Calendars) {
 			return versioned(acc, err)
 		})
 	Add(ops, huma.Operation{OperationID: "start-google-connection", Method: http.MethodPost, Path: "/accounts/google/start", Summary: "Start connecting a Google account",
-		Description: "Returns Google's consent page URL. Google sends the browser back to /api/v1/accounts/google/callback in the same session.", Tags: tags}, manageAcc,
-		func(ctx context.Context, _ *struct{}) (*googleStart, error) {
+		Description: "Returns Google's consent page URL. Google sends the browser back to /api/v1/accounts/google/callback in the same session. " +
+			"Signing in to an address already connected through another client moves the account to this one and revokes the old authorization.", Tags: tags}, manageAcc,
+		func(ctx context.Context, in *struct {
+			Body *googleStartBody
+		}) (*googleStart, error) {
 			uid, sid := sessionOf(ctx)
 			if sid == "" {
 				return nil, apperr.New(apperr.CodeForbidden, "connect Google accounts from a browser session")
 			}
-			u, err := c.Connector.StartGoogle(ctx, uid, sid)
+			client := ""
+			if in.Body != nil {
+				client = in.Body.Client
+			}
+			u, err := c.Connector.StartGoogle(ctx, uid, sid, client)
 			out := &googleStart{}
 			out.Body.URL = u
 			return out, err
 		})
+	addGoogleClientChoices(ops, c.Store)
 	Add(ops, huma.Operation{OperationID: "update-account", Method: http.MethodPut, Path: "/accounts/{id}", Summary: "Change an account", Tags: tags}, manageAcc,
 		func(ctx context.Context, in *struct {
 			ByID
@@ -494,6 +506,7 @@ func AddSettings(ops *Operations, st *store.Store, h SettingsHooks) {
 	addSection[settings.Retention](ops, st, "retention", "retention settings", nil)
 	addSection[settings.Pulse](ops, st, "pulse", "the Pulse connection", h.Pulse)
 	addSection[settings.Google](ops, st, "google", "the Google OAuth client", h.Providers)
+	addGoogleClients(ops, st, h.Providers)
 	addSection[settings.CalDAV](ops, st, "caldav", "CalDAV network rules", h.Providers)
 	addSection[settings.Webhooks](ops, st, "webhooks", "webhook network rules", nil)
 	Add(ops, huma.Operation{OperationID: "get-preferences", Method: http.MethodGet, Path: "/preferences", Summary: "Display preferences",

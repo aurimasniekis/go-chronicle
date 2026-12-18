@@ -120,6 +120,16 @@ type Client struct {
 	token string
 }
 
+// Reconfigure changes the configuration and restarts the server with it, as
+// an operator editing the configuration file would.
+func (s *Server) Reconfigure(configure ...func(*config.Config)) {
+	s.tb.Helper()
+	for _, c := range configure {
+		c(&s.cfg)
+	}
+	s.Restart()
+}
+
 // Anonymous returns a caller that is not signed in.
 func (s *Server) Anonymous() *Client {
 	jar, err := cookiejar.New(nil)

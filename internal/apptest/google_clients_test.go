@@ -162,10 +162,15 @@ func TestGoogleClientValidation(t *testing.T) {
 		"both":            {Name: "lab", ClientID: labID, ClientSecret: "s", ClearClientSecret: true},
 		"same id as cfg":  {Name: "lab", ClientID: workID, ClientSecret: "s"},
 		"same as default": {Name: "lab", ClientID: "1234-abc.apps.googleusercontent.com", ClientSecret: "s"},
+		"long label":      {Name: "lab", Label: strings.Repeat("x", 101), ClientID: labID, ClientSecret: "s"},
 	} {
 		if _, err := settings.PutGoogleClient(ctx, s.Store, in, nil); apperr.CodeOf(err) != apperr.CodeInvalid {
 			t.Errorf("%s: got %v", name, err)
 		}
+	}
+	// The label limit counts characters, not bytes.
+	if _, err := settings.PutGoogleClient(ctx, s.Store, settings.GoogleClientInput{Name: "lab", Label: strings.Repeat("ž", 100), ClientID: labID, ClientSecret: "s"}, nil); err != nil {
+		t.Errorf("a label of 100 two-byte characters: %v", err)
 	}
 }
 

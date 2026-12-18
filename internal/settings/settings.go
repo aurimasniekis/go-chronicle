@@ -278,6 +278,9 @@ func Put[T Section](ctx context.Context, st *store.Store, v T, check func(T) err
 				return err
 			}
 		}
+		if err := defaultClientIDFree(ctx, tx, st, any(v), any(cur)); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO settings (section, value, updated_at) VALUES (?, ?, ?)
 			ON CONFLICT (section) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`, Name[T](), string(raw), tx.NowMillis()); err != nil {
 			return err
@@ -299,6 +302,21 @@ func Put[T Section](ctx context.Context, st *store.Store, v T, check func(T) err
 		return v, err
 	}
 	return Get[T](ctx, st.Read())
+}
+
+// defaultClientIDFree refuses a new client_id for the default client that
+// another Google client already has: one Google client has one name. It
+// runs in the write transaction.
+func defaultClientIDFree(ctx context.Context, q Querier, st *store.Store, next, cur any) error {
+	g, ok := next.(Google)
+	if !ok || g.ClientID == "" || g.ClientID == cur.(Google).ClientID {
+		return nil
+	}
+	owner, err := clientIDOwner(ctx, q, st, g.ClientID, DefaultGoogleClient)
+	if err != nil || owner == "" {
+		return err
+	}
+	return apperr.New(apperr.CodeInvalid, "client_id: already used by the Google client %q; one Google client has one name", owner)
 }
 
 // credsProblem says what is wrong with a .creds file for Pulse, or "".

@@ -79,7 +79,7 @@ func TestGoogleAccountsUseTheirClient(t *testing.T) {
 
 	// Connecting: the sign-in records the default client, and the code is
 	// exchanged with it.
-	raw, err := c.StartGoogle(ctx, "usr_1", "ses_1")
+	raw, err := c.StartGoogle(ctx, "usr_1", "ses_1", "")
 	if err != nil {
 		t.Fatal(err)
 	}

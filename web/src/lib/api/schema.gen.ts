@@ -1471,6 +1471,8 @@ export interface components {
             enabled: boolean;
             /** @description Entity tag of this version: send it as If-Match when updating */
             etag?: string;
+            /** @description Name of the Google OAuth client that authorized the account (Google accounts only) */
+            google_client?: string;
             id: string;
             /** @description The provider's name for the account: the Google address or the CalDAV principal */
             identity: string;

@@ -107,30 +107,65 @@ func (c *Connector) Provider(ctx context.Context, acc catalog.Account) (provider
 	return p, nil
 }
 
-func (c *Connector) oauthConfig(ctx context.Context) (*oauth2.Config, settings.Google, error) {
+// unknownClientError is a Google OAuth client name that names no client.
+type unknownClientError struct{ name string }
+
+func (e unknownClientError) Error() string {
+	return fmt.Sprintf("the Google client %q is not configured", e.name)
+}
+
+// googleClient returns the ID and secret of the named Google OAuth client.
+// Only the default client, in Settings → Google, exists yet.
+func (c *Connector) googleClient(ctx context.Context, name string) (id, secret string, err error) {
+	if name != settings.DefaultGoogleClient {
+		return "", "", apperr.Wrap(apperr.CodeConflict, unknownClientError{name}, "%s", unknownClientError{name}.Error())
+	}
+	g, err := settings.Effective[settings.Google](ctx, c.st)
+	if err != nil {
+		return "", "", err
+	}
+	if secret, err = settings.EffectiveSecret[settings.Google](ctx, c.st); err != nil {
+		return "", "", err
+	}
+	return g.ClientID, secret, nil
+}
+
+// oauthConfig is the OAuth configuration of the named Google client ("":
+// the default one). The settings returned hold the switches all clients
+// share (write, push).
+func (c *Connector) oauthConfig(ctx context.Context, client string) (*oauth2.Config, settings.Google, error) {
+	if client == "" {
+		client = settings.DefaultGoogleClient
+	}
 	g, err := settings.Effective[settings.Google](ctx, c.st)
 	if err != nil {
 		return nil, g, err
 	}
-	secret, err := settings.EffectiveSecret[settings.Google](ctx, c.st)
+	id, secret, err := c.googleClient(ctx, client)
 	if err != nil {
 		return nil, g, err
 	}
-	if g.ClientID == "" || secret == "" {
+	if id == "" || secret == "" {
 		return nil, g, apperr.New(apperr.CodeConflict, "set the Google OAuth client ID and secret in Settings → Google first")
 	}
 	ep := google.Endpoint
 	if c.GoogleEndpoint != nil {
 		ep = *c.GoogleEndpoint
 	}
-	return &oauth2.Config{ClientID: g.ClientID, ClientSecret: secret, Endpoint: ep, RedirectURL: c.publicURL + CallbackPath,
+	return &oauth2.Config{ClientID: id, ClientSecret: secret, Endpoint: ep, RedirectURL: c.publicURL + CallbackPath,
 		Scopes: google.Scopes(g.Write)}, g, nil
 }
 
+// google builds the client of a Google account with the OAuth client that
+// issued its refresh token: a token used with another client fails.
 func (c *Connector) google(ctx context.Context, acc catalog.Account, creds []byte) (provider.Provider, error) {
-	cfg, _, err := c.oauthConfig(ctx)
+	cfg, _, err := c.oauthConfig(ctx, acc.GoogleClient)
 	if err != nil {
-		return nil, &provider.Error{Kind: provider.KindAuth, Msg: err.Error()}
+		msg := err.Error()
+		if unknown := (unknownClientError{}); errors.As(err, &unknown) {
+			msg = unknown.Error() + "; reconnect the account with another client"
+		}
+		return nil, &provider.Error{Kind: provider.KindAuth, Msg: msg}
 	}
 	var tok oauth2.Token
 	if err := json.Unmarshal(creds, &tok); err != nil {
@@ -305,7 +340,8 @@ func stateHash(state string) string {
 // StartGoogle begins connecting a Google account: it returns the URL to
 // send the browser to. The state is bound to the person's session.
 func (c *Connector) StartGoogle(ctx context.Context, userID, sessionID string) (string, error) {
-	cfg, _, err := c.oauthConfig(ctx)
+	client := settings.DefaultGoogleClient
+	cfg, _, err := c.oauthConfig(ctx, client)
 	if err != nil {
 		return "", err
 	}
@@ -326,8 +362,9 @@ func (c *Connector) StartGoogle(ctx context.Context, userID, sessionID string) (
 		if _, err := tx.ExecContext(ctx, `DELETE FROM oauth_states WHERE expires_at < ?`, tx.NowMillis()); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO oauth_states (state_hash, user_id, session_id, verifier, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
-			stateHash(state), userID, sessionID, sealed, tx.NowMillis()+(10*time.Minute).Milliseconds(), tx.NowMillis())
+		_, err := tx.ExecContext(ctx, `INSERT INTO oauth_states (state_hash, user_id, session_id, verifier, google_client, expires_at, created_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?)`,
+			stateHash(state), userID, sessionID, sealed, client, tx.NowMillis()+(10*time.Minute).Milliseconds(), tx.NowMillis())
 		return err
 	})
 	if err != nil {
@@ -338,12 +375,12 @@ func (c *Connector) StartGoogle(ctx context.Context, userID, sessionID string) (
 
 // FinishGoogle completes the connection with the code Google returned.
 func (c *Connector) FinishGoogle(ctx context.Context, userID, sessionID, state, code string) (catalog.Account, error) {
-	var owner, session string
+	var owner, session, client string
 	var sealed []byte
 	var expires int64
 	err := c.st.Tx(ctx, "oauth.finish", func(tx *sqlitedb.Tx) error {
-		err := tx.QueryRowContext(ctx, `SELECT user_id, session_id, verifier, expires_at FROM oauth_states WHERE state_hash = ?`, stateHash(state)).
-			Scan(&owner, &session, &sealed, &expires)
+		err := tx.QueryRowContext(ctx, `SELECT user_id, session_id, verifier, google_client, expires_at FROM oauth_states WHERE state_hash = ?`,
+			stateHash(state)).Scan(&owner, &session, &sealed, &client, &expires)
 		if err != nil {
 			return apperr.New(apperr.CodeInvalid, "the sign-in with Google is unknown or was already used; start again")
 		}
@@ -363,7 +400,11 @@ func (c *Connector) FinishGoogle(ctx context.Context, userID, sessionID, state, 
 	if err != nil {
 		return catalog.Account{}, err
 	}
-	cfg, g, err := c.oauthConfig(ctx)
+	// The code is exchanged with the client the sign-in was started with.
+	cfg, g, err := c.oauthConfig(ctx, client)
+	if errors.As(err, new(unknownClientError)) {
+		return catalog.Account{}, apperr.New(apperr.CodeConflict, "the Google client was removed while you were signing in; start again")
+	}
 	if err != nil {
 		return catalog.Account{}, err
 	}
@@ -396,7 +437,7 @@ func (c *Connector) FinishGoogle(ctx context.Context, userID, sessionID, state, 
 	acc, _, err := c.cat.CreateAccount(ctx, catalog.NewAccount{
 		Provider: provider.Google, Name: email, Identity: email, Email: email,
 		Config:      catalog.AccountConfig{Write: write, Scopes: strings.Fields(scopes)},
-		Credentials: stored, Hint: "Google refresh token for " + email,
+		Credentials: stored, Hint: "Google refresh token for " + email, GoogleClient: client,
 	})
 	if err != nil {
 		return acc, err

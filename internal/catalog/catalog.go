@@ -53,9 +53,12 @@ type Account struct {
 	// does not override them, those discovered later included.
 	Policy       policy.Access       `json:"policy" enum:"hidden,availability_only,read_only,approval_required,auto_approve" doc:"MCP policy of the account's calendars that do not override it"`
 	Restrictions policy.Restrictions `json:"restrictions"`
-	CreatedAt    time.Time           `json:"created_at"`
-	UpdatedAt    time.Time           `json:"updated_at"`
-	Version      int64               `json:"version"`
+	// GoogleClient names the OAuth client that issued a Google account's
+	// refresh token; the token works only with that client.
+	GoogleClient string    `json:"google_client,omitempty" doc:"Name of the Google OAuth client that authorized the account (Google accounts only)"`
+	CreatedAt    time.Time `json:"created_at"`
+	UpdatedAt    time.Time `json:"updated_at"`
+	Version      int64     `json:"version"`
 	// ETag is the tag to send as If-Match when changing this version.
 	humakit.ETagField
 }
@@ -225,14 +228,14 @@ func (c *Catalog) changed(tx *sqlitedb.Tx, accountID string) {
 
 const accountCols = `a.id, a.slug, a.provider, a.name, a.identity, a.email, a.config, a.credentials_hint, a.enabled, a.status,
 	a.last_error, a.last_sync_at, a.created_at, a.updated_at, a.version,
-	(SELECT COUNT(*) FROM calendars c WHERE c.account_id = a.id AND c.removed = 0), a.policy, a.restrictions`
+	(SELECT COUNT(*) FROM calendars c WHERE c.account_id = a.id AND c.removed = 0), a.policy, a.restrictions, a.google_client`
 
 func scanAccount(r interface{ Scan(...any) error }) (Account, error) {
 	var a Account
 	var cfg, pol, restr string
 	var lastSync, created, updated int64
 	err := r.Scan(&a.ID, &a.Slug, &a.Provider, &a.Name, &a.Identity, &a.Email, &cfg, &a.CredentialsHint, &a.Enabled, &a.Status,
-		&a.LastError, &lastSync, &created, &updated, &a.Version, &a.Calendars, &pol, &restr)
+		&a.LastError, &lastSync, &created, &updated, &a.Version, &a.Calendars, &pol, &restr, &a.GoogleClient)
 	if err != nil {
 		return a, err
 	}
@@ -288,6 +291,21 @@ type NewAccount struct {
 	Config      AccountConfig
 	Credentials []byte
 	Hint        string
+	// GoogleClient names the OAuth client that issued a Google account's
+	// credentials (default: settings.DefaultGoogleClient); ignored for
+	// other providers.
+	GoogleClient string
+}
+
+// googleClient is the client name stored for a new or reconnected account.
+func (in NewAccount) googleClient() string {
+	switch {
+	case in.Provider != provider.Google:
+		return ""
+	case in.GoogleClient == "":
+		return settings.DefaultGoogleClient
+	}
+	return in.GoogleClient
 }
 
 var slugRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`)
@@ -368,8 +386,8 @@ func (c *Catalog) CreateAccount(ctx context.Context, in NewAccount) (Account, bo
 			}
 			restr, _ := json.Marshal(defaults.DefaultRestrictions)
 			if _, err := tx.ExecContext(ctx, `INSERT INTO accounts (id, slug, provider, name, identity, email, config, credentials, credentials_hint,
-				status, policy, restrictions, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 'hidden', ?, ?, ?)`,
-				id, slug, in.Provider, in.Name, in.Identity, in.Email, string(cfg), sealed, in.Hint, string(restr), now, now); err != nil {
+				status, policy, restrictions, google_client, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 'hidden', ?, ?, ?, ?)`,
+				id, slug, in.Provider, in.Name, in.Identity, in.Email, string(cfg), sealed, in.Hint, string(restr), in.googleClient(), now, now); err != nil {
 				return err
 			}
 			return c.st.Record(ctx, tx, store.Change{Kind: "account", Action: "create", ID: id, Name: in.Name, Version: 1,
@@ -377,24 +395,40 @@ func (c *Catalog) CreateAccount(ctx context.Context, in NewAccount) (Account, bo
 		case err != nil:
 			return err
 		}
+		var prevClient string
+		if err := tx.QueryRowContext(ctx, `SELECT google_client FROM accounts WHERE id = ?`, id).Scan(&prevClient); err != nil {
+			return err
+		}
 		sealed, err := c.st.Keys.Seal(store.KeySecret, credsContext(id), in.Credentials)
 		if err != nil {
 			return err
 		}
+		// The new credentials come from the client they were issued by.
 		if _, err := tx.ExecContext(ctx, `UPDATE accounts SET credentials = ?, credentials_hint = ?, config = ?, email = CASE WHEN ? != '' THEN ? ELSE email END,
-			status = 'pending', last_error = '', updated_at = ?, version = version + 1 WHERE id = ?`,
-			sealed, in.Hint, string(cfg), in.Email, in.Email, now, id); err != nil {
+			google_client = ?, status = 'pending', last_error = '', updated_at = ?, version = version + 1 WHERE id = ?`,
+			sealed, in.Hint, string(cfg), in.Email, in.Email, in.googleClient(), now, id); err != nil {
 			return err
 		}
 		c.changed(tx, id)
-		return c.st.Record(ctx, tx, store.Change{Kind: "account", Action: "reconnect", ID: id, Name: in.Name,
-			Details: map[string]any{"provider": in.Provider, "identity": in.Identity}})
+		details := map[string]any{"provider": in.Provider, "identity": in.Identity}
+		if next := in.googleClient(); next != prevClient {
+			details["google_client"] = map[string]any{"from": prevClient, "to": next}
+		}
+		return c.st.Record(ctx, tx, store.Change{Kind: "account", Action: "reconnect", ID: id, Name: in.Name, Details: details})
 	})
 	if err != nil {
 		return Account{}, false, err
 	}
 	a, err := c.Account(ctx, id)
 	return a, created, err
+}
+
+// AccountsUsingGoogleClient counts the accounts whose credentials were
+// issued by the named Google OAuth client.
+func (c *Catalog) AccountsUsingGoogleClient(ctx context.Context, name string) (int, error) {
+	var n int
+	err := c.st.Read().QueryRowContext(ctx, `SELECT COUNT(*) FROM accounts WHERE google_client = ? AND google_client != ''`, name).Scan(&n)
+	return n, err
 }
 
 // AccountUpdate changes an account.

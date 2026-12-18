@@ -36,5 +36,9 @@ func TestManagementListener(t *testing.T) {
 		if tt.path == "/metrics" && !strings.Contains(rec.Body.String(), "chronicle_pulse_outbox_pending") {
 			t.Error("the pulse outbox gauge is not exported")
 		}
+		// The gauge carries the version and commit the binary was built with, not the toolchain's blanks.
+		if tt.path == "/metrics" && !strings.Contains(rec.Body.String(), `revision="0123abc",version="test"`) {
+			t.Error("chronicle_build_info does not carry the version and commit passed to the app")
+		}
 	}
 }

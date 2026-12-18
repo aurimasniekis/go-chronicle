@@ -39,6 +39,9 @@ generated from Conventional Commits by the release workflow.
 
 ### Fixed
 
+- `chronicle_build_info` reported `version="dev"` and `revision="unknown"` in released images: the gauge read the
+  toolchain's build information instead of the version and commit stamped into the binary. It now matches
+  `chronicle version`. CI builds the image with `VERSION`, `COMMIT` and `DATE` and asserts both.
 - Container image: `/data` exists in the image and is owned by the non-root user, so a fresh named volume lets the
   server start (it failed with `permission denied` on `/data/chronicle.db`). CI now smoke-tests the image with a fresh
   volume, a read-only root filesystem and dropped capabilities, and checks `/readyz`.

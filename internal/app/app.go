@@ -254,7 +254,10 @@ func (a *App) wire(ctx context.Context, o Options) error {
 			return nil
 		}},
 	)
-	a.metrics, err = metrics.New("chronicle", metrics.WithLogger(a.log))
+	a.metrics, err = metrics.New("chronicle", metrics.WithLogger(a.log),
+		// Without this the gauge reads the toolchain's build info, which has no -ldflags version and, in a
+		// container build without .git, no revision: version="dev", revision="unknown".
+		metrics.WithBuildInfo(metrics.BuildInfo{Version: o.Info.Version, Revision: o.Info.Commit}))
 	if err != nil {
 		return err
 	}

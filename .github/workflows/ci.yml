@@ -114,8 +114,23 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: docker build --build-arg VERSION=ci -t chronicle:ci .
-      - run: docker run --rm chronicle:ci version
+      - name: Build with the version stamp
+        run: |
+          docker build --build-arg VERSION=0.0.0-ci --build-arg COMMIT="$GITHUB_SHA" \
+            --build-arg DATE=2026-01-02T03:04:05Z -t chronicle:ci .
+      - name: The image reports the stamp (version command and build_info metric)
+        run: |
+          out=$(docker run --rm chronicle:ci version)
+          echo "$out"
+          grep -q "chronicle 0.0.0-ci (commit ${GITHUB_SHA:0:12}, 2026-01-02T03:04:05Z," <<<"$out"
+          docker run -d --name stamp -e CHRONICLE_HTTP_MANAGEMENT_LISTEN=0.0.0.0:8091 -p 8091:8091 chronicle:ci >/dev/null
+          for i in $(seq 1 30); do curl -sf -o /dev/null http://127.0.0.1:8091/readyz && break; sleep 1; done
+          docker logs stamp 2>&1 | tail -n 5
+          m=$(curl -sf http://127.0.0.1:8091/metrics || true)
+          echo "$m" | grep '^chronicle_build_info'
+          grep -q "chronicle_build_info{[^}]*revision=\"$GITHUB_SHA\"" <<<"$m"
+          grep -q "chronicle_build_info{[^}]*version=\"0.0.0-ci\"" <<<"$m"
+          docker rm -f stamp >/dev/null
       - name: LICENSE and NOTICE ship in the image
         run: |
           docker create --name notice chronicle:ci >/dev/null

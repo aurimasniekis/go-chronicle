@@ -84,7 +84,7 @@ func NewWith(tb testing.TB, options func(*app.Options), configure ...func(*confi
 
 func (s *Server) open() error {
 	cheap := password.OWASPMinimumParams()
-	o := app.Options{Info: buildinfo.Info{Version: "test"}, Log: slog.New(slog.DiscardHandler), PasswordParams: &cheap}
+	o := app.Options{Info: buildinfo.Info{Version: "test", Commit: "0123abc"}, Log: slog.New(slog.DiscardHandler), PasswordParams: &cheap}
 	if s.options != nil {
 		s.options(&o)
 	}

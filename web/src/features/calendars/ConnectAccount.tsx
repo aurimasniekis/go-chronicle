@@ -49,7 +49,7 @@ export function ConnectAccount({ variant = 'primary', label = 'Connect account' 
                 <GoogleMark />
                 <span className="flex flex-col">
                   <span className="text-primary">Google — {c.label || c.name}</span>
-                  <span className="text-meta font-normal text-muted">{c.ready ? 'Sign in with Google to allow access.' : 'Not set up: add its client ID and secret in Settings → Google.'}</span>
+                  <span className="text-meta font-normal text-muted">{c.ready ? 'Sign in with Google to allow access.' : settingsReadable ? 'Not set up: add its client ID and secret in Settings → Google.' : 'Not set up. Ask an administrator.'}</span>
                 </span>
               </DropdownMenuItem>
             ))
@@ -75,12 +75,16 @@ export function ConnectAccount({ variant = 'primary', label = 'Connect account' 
       {open === 'google-setup' && (
         <Dialog open onOpenChange={(o) => !o && setOpen(undefined)}>
           <DialogContent title="Google is not set up yet" description="Chronicle needs an OAuth client of its own before Google accounts can be connected." size="sm">
-            <Notice tone="warning">Add the client ID and secret of a Google Cloud OAuth client in Settings → Google, then connect again.</Notice>
+            <Notice tone="warning">
+              {settingsReadable ? 'Add the client ID and secret of a Google Cloud OAuth client in Settings → Google, then connect again.' : 'Ask an administrator to add a Google OAuth client, then connect again.'}
+            </Notice>
             <DialogFooter>
               <Button onClick={() => setOpen(undefined)}>Close</Button>
-              <Button asChild variant="primary">
-                <Link to="/settings/google">Open Google settings</Link>
-              </Button>
+              {settingsReadable && (
+                <Button asChild variant="primary">
+                  <Link to="/settings/google">Open Google settings</Link>
+                </Button>
+              )}
             </DialogFooter>
           </DialogContent>
         </Dialog>

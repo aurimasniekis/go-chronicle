@@ -64,7 +64,7 @@ export const settingsPages: SettingsEntry[] = [
     group: 'Calendars',
     perm: 'settings:read',
     description: 'OAuth client for connecting Google accounts',
-    keywords: ['google', 'oauth', 'client id', 'client secret', 'gmail', 'workspace'],
+    keywords: ['google', 'oauth', 'client id', 'client secret', 'gmail', 'workspace', 'clients', 'work', 'personal'],
   },
   {
     id: 'caldav',

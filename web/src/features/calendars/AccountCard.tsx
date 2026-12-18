@@ -18,6 +18,7 @@ import { useAppMutation } from '@/lib/mutation'
 import { useCan } from '@/lib/session'
 import { cn } from '@/lib/utils'
 import { AccountDialog } from './AccountDialog'
+import { startGoogle, useGoogleClients } from './googleClients'
 import { AccountPolicySheet } from './AccountPolicySheet'
 import { CalendarDot } from './CalendarDot'
 import { PRIVACY_LEVELS } from './policy'
@@ -44,8 +45,9 @@ export function AccountCard({ account: a, calendars, selectedId, onOpen }: { acc
   })
   // Google asks to sign in again: the same consent flow updates this account
   // (Chronicle matches it by the Google identity).
+  const googleClients = useGoogleClients()
   const reconnect = useAppMutation({
-    mutationFn: () => api.post('/accounts/google/start'),
+    mutationFn: (client?: string) => startGoogle(client),
     onSuccess: ({ url }) => window.location.assign(url),
   })
   const sync = useAppMutation({
@@ -144,6 +146,14 @@ export function AccountCard({ account: a, calendars, selectedId, onOpen }: { acc
           </div>
           <p className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-meta font-normal text-muted">
             <span>{PROVIDER_LABEL[a.provider]}</span>
+            {a.provider === 'google' && a.google_client && googleClients.multiple && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="truncate" title="The Google OAuth client this account is connected through">
+                  {googleClients.labelOf(a.google_client)}
+                </span>
+              </>
+            )}
             {a.identity && (
               <>
                 <span aria-hidden="true">·</span>
@@ -214,9 +224,7 @@ export function AccountCard({ account: a, calendars, selectedId, onOpen }: { acc
           <Notice tone={a.status === 'needs_reauth' ? 'warning' : 'danger'} className="flex flex-wrap items-center justify-between gap-2">
             <span>{problem}</span>
             {a.status === 'needs_reauth' && a.provider === 'google' && manageAccounts && (
-              <Button size="sm" onClick={() => reconnect.mutate()} disabled={reconnect.isPending}>
-                Sign in with Google again
-              </Button>
+              <ReconnectGoogle account={a} clients={googleClients} pending={reconnect.isPending} onPick={(c) => reconnect.mutate(c)} />
             )}
           </Notice>
         </div>
@@ -243,6 +251,35 @@ export function AccountCard({ account: a, calendars, selectedId, onOpen }: { acc
         onConfirm={() => remove.mutateAsync()}
       />
     </Card>
+  )
+}
+
+/** ReconnectGoogle signs in again through the account's own client; where that client is gone or not set up, it offers the usable ones. */
+function ReconnectGoogle({ account: a, clients, pending, onPick }: { account: Account; clients: ReturnType<typeof useGoogleClients>; pending: boolean; onPick: (client?: string) => void }) {
+  const own = a.google_client || 'default'
+  const ownReady = !clients.clients || clients.ready.some((c) => c.name === own)
+  if (ownReady || clients.ready.length === 0) {
+    return (
+      <Button size="sm" onClick={() => onPick(own)} disabled={pending}>
+        Sign in with Google again
+      </Button>
+    )
+  }
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button size="sm" disabled={pending}>
+          Sign in with Google again
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        {clients.ready.map((c) => (
+          <DropdownMenuItem key={c.name} onSelect={() => onPick(c.name)}>
+            {c.label || c.name}
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
 }
 

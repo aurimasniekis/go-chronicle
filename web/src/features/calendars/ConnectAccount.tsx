@@ -1,7 +1,6 @@
 import * as React from 'react'
 import { Link } from '@tanstack/react-router'
 import { useForm } from '@tanstack/react-form'
-import { useQuery } from '@tanstack/react-query'
 import { ChevronDown, Plus, Server } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogFooter } from '@/components/ui/dialog'
@@ -11,11 +10,11 @@ import { Input } from '@/components/ui/input'
 import { Notice } from '@/components/ui/notice'
 import { announce } from '@/lib/announce'
 import { api } from '@/lib/api/client'
-import { googleSettingsQuery } from '@/lib/api/queries'
 import type { CalDAVInput } from '@/lib/api/types'
 import { firstError, submitTo } from '@/lib/form'
 import { useAppMutation } from '@/lib/mutation'
 import { useCan } from '@/lib/session'
+import { startGoogle, useGoogleClients } from './googleClients'
 
 type Open = 'caldav' | 'google-setup' | undefined
 
@@ -23,11 +22,13 @@ type Open = 'caldav' | 'google-setup' | undefined
 export function ConnectAccount({ variant = 'primary', label = 'Connect account' }: { variant?: 'primary' | 'secondary'; label?: string }) {
   const [open, setOpen] = React.useState<Open>()
   const settingsReadable = useCan('settings:read')
-  // Only someone who may read settings can know whether Google is set up; for the rest the server answers.
-  const google = useQuery({ ...googleSettingsQuery, enabled: settingsReadable })
-  const googleReady = !settingsReadable || !google.data || (!!google.data.client_id && google.data.has_client_secret)
+  // Until the clients are known the server answers if Google is not set up.
+  const { clients, ready } = useGoogleClients()
+  const googleReady = !clients || ready.length > 0
+  // With one usable client the menu is the same as ever; with several, each gets an item. Whoever may read settings also sees the unusable ones, disabled.
+  const several = ready.length >= 2 || (settingsReadable && ready.length > 0 && (clients?.length ?? 0) >= 2)
   const start = useAppMutation({
-    mutationFn: () => api.post('/accounts/google/start'),
+    mutationFn: (client?: string) => startGoogle(client),
     onSuccess: ({ url }) => window.location.assign(url),
   })
 
@@ -42,15 +43,25 @@ export function ConnectAccount({ variant = 'primary', label = 'Connect account' 
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-72">
-          <DropdownMenuItem className="h-auto items-start py-2" onSelect={() => (googleReady ? start.mutate() : setOpen('google-setup'))}>
-            <span aria-hidden="true" className="mt-0.5 flex size-4 items-center justify-center text-[13px] font-bold">
-              G
-            </span>
-            <span className="flex flex-col">
-              <span className="text-primary">Google</span>
-              <span className="text-meta font-normal text-muted">Sign in with Google to allow access.</span>
-            </span>
-          </DropdownMenuItem>
+          {several && clients ? (
+            clients.map((c) => (
+              <DropdownMenuItem key={c.name} className="h-auto items-start py-2" disabled={!c.ready} onSelect={() => start.mutate(c.name)}>
+                <GoogleMark />
+                <span className="flex flex-col">
+                  <span className="text-primary">Google — {c.label || c.name}</span>
+                  <span className="text-meta font-normal text-muted">{c.ready ? 'Sign in with Google to allow access.' : 'Not set up: add its client ID and secret in Settings → Google.'}</span>
+                </span>
+              </DropdownMenuItem>
+            ))
+          ) : (
+            <DropdownMenuItem className="h-auto items-start py-2" onSelect={() => (googleReady ? start.mutate(ready[0]?.name) : setOpen('google-setup'))}>
+              <GoogleMark />
+              <span className="flex flex-col">
+                <span className="text-primary">Google</span>
+                <span className="text-meta font-normal text-muted">Sign in with Google to allow access.</span>
+              </span>
+            </DropdownMenuItem>
+          )}
           <DropdownMenuItem className="h-auto items-start py-2" onSelect={() => setOpen('caldav')}>
             <Server className="mt-0.5" aria-hidden="true" />
             <span className="flex flex-col">
@@ -75,6 +86,14 @@ export function ConnectAccount({ variant = 'primary', label = 'Connect account' 
         </Dialog>
       )}
     </>
+  )
+}
+
+function GoogleMark() {
+  return (
+    <span aria-hidden="true" className="mt-0.5 flex size-4 items-center justify-center text-[13px] font-bold">
+      G
+    </span>
   )
 }
 

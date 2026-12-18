@@ -171,7 +171,11 @@ type JSONOf<C> = C extends { content: { 'application/json': infer T } } ? T : un
 type OkStatus = 200 | 201 | 202 | 204
 type Responses<O> = O extends { responses: infer R } ? R : never
 export type ResponseOf<P extends keyof paths, M extends Method = 'get'> = JSONOf<Responses<Op<P, M>>[OkStatus & keyof Responses<Op<P, M>>]>
-export type BodyOf<P extends keyof paths, M extends Method> = Op<P, M> extends { requestBody?: infer R } ? (NonNullable<R> extends { content: { 'application/json': infer B } } ? B : never) : never
+export type BodyOf<P extends keyof paths, M extends Method> = Op<P, M> extends { requestBody?: infer R }
+  ? [NonNullable<R>] extends [never]
+    ? never
+    : NonNullable<R> extends { content: { 'application/json': infer B } } ? B : never
+  : never
 /** BodyRequired is false where the document declares the request body optional. */
 type BodyRequired<P extends keyof paths, M extends Method> = Op<P, M> extends { requestBody: unknown } ? true : false
 export type QueryOf<P extends keyof paths, M extends Method = 'get'> = Op<P, M> extends { parameters: { query?: infer Q } } ? Exclude<Q, undefined> : never

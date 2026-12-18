@@ -1,5 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { api, ApiError, apiURL, errorMessage, expand, request, setCSRFToken } from './client'
+import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest'
+import { api, ApiError, apiURL, errorMessage, expand, request, setCSRFToken, type BodyOf } from './client'
 
 const json = (status: number, body: unknown, headers: Record<string, string> = {}) => new Response(status === 204 ? null : JSON.stringify(body), { status, headers })
 
@@ -90,3 +90,27 @@ describe('requests while the session cookie may change', () => {
     vi.unstubAllGlobals()
   })
 })
+
+/**
+ * Compile-time checks of request bodies. tsc type-checks this function; it is
+ * never called, so none of these calls is sent.
+ */
+function requestBodyTypes(): void {
+  // A GET has no request body, so no body may be passed.
+  expectTypeOf<BodyOf<'/settings/google/clients', 'get'>>().toBeNever()
+  // @ts-expect-error a GET takes no body
+  void api.get('/settings/google/clients', { body: { name: 'work' } })
+  // @ts-expect-error a DELETE takes no body
+  void api.delete('/accounts/{id}', { path: { id: 'a1' }, body: {} })
+
+  // A required body must be given.
+  // @ts-expect-error the body of a PUT is required
+  void api.put('/users/{id}', { path: { id: 'u1' } })
+
+  // The body of the start request is optional: omit it, or pass the client.
+  void api.post('/accounts/google/start')
+  void api.post('/accounts/google/start', { body: { client: 'work' } })
+  // @ts-expect-error the field is called client
+  void api.post('/accounts/google/start', { body: { clinet: 'work' } })
+}
+void requestBodyTypes

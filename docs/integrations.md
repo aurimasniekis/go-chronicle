@@ -69,7 +69,10 @@ synchronizes that calendar at once instead of at the next poll.
   A notification says only *that* something changed; what changed is read
   through the normal synchronization.
 - Channels are asked to live 7 days and are replaced a day before they end,
-  when the public URL changes, and closed when a calendar stops being
+  when the public URL changes or the account is reconnected through another
+  Google client (the new channel is opened with that client and the old one
+  stopped; each channel records the client it was opened with; an account
+  whose client no longer exists is skipped until it is reconnected), and closed when a calendar stops being
   synchronized or push is turned off. A calendar Google refuses to watch
   (some shared and holiday calendars) is retried hourly and polled meanwhile.
 

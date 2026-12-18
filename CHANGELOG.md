@@ -8,6 +8,10 @@ generated from Conventional Commits by the release workflow.
 
 ### Added
 
+- Push notifications with several Google clients: a watch channel records the client it was opened with; when an
+  account moves to another client the channel is reopened with it and the old one stopped, and an account whose
+  client is missing is skipped. Terraform's `tl_chronicle_account.google_client` keeps its prior value, and the
+  Google client resource is part of the conformance run.
 - Groundwork for several Google OAuth clients (such as a personal and a work Cloud project): migration 0008 records
   the client that authorized each Google account (`google_client` in account responses), and tokens are refreshed
   with that client. Existing Google accounts belong to the client named `default`, the one in Settings → Google;

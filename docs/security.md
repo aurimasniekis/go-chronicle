@@ -9,9 +9,9 @@ mitigated, and where the mitigation lives. To report a vulnerability see
 
 | Asset | Where |
 | --- | --- |
-| Google refresh tokens, CalDAV passwords | `accounts.credentials`, sealed |
+| Google refresh tokens, CalDAV passwords | `accounts.credentials`, sealed; a Google refresh token works only with the client that issued it (`accounts.google_client`) |
 | Calendar content | `calendar_objects`, `calendar_events`, `calendar_occurrences` |
-| Pulse credentials, Google client secret, webhook secrets | `settings.secret`, `webhooks.secret`, sealed |
+| Pulse credentials, Google client secrets, webhook secrets | `settings.secret` (the default Google client), `google_clients.secret` (extra clients), `webhooks.secret`, sealed |
 | People's sessions, API tokens, MCP client tokens | go-x `auth_*`, `mcp_auth_*` tables, digests only |
 | The master key | `secrets.master_key` or `<data dir>/master.key` |
 
@@ -106,11 +106,12 @@ credentials or lets someone forge tokens.
   `recovery`, `totp`, `audit`, `secret`, `mcp-token`. The keys are stored in
   the database wrapped by the **master key** (KEK), which is not in the
   database.
-- Account credentials, the Google client secret, Pulse credentials, webhook
+- Account credentials, the Google client secrets (the default client's and each extra client's), Pulse credentials, webhook
   secrets, the PKCE verifier of a pending Google connection and TOTP secrets
   are sealed (authenticated encryption) with the `secret` or `totp` key, bound
   to the record they belong to.
-- Only Google refresh tokens are stored; access tokens stay in memory.
+- Only Google refresh tokens are stored; access tokens stay in memory. Connecting an account through another client revokes the previous client's refresh token at Google, so no grant is left behind.
+- Client IDs and secrets are never returned by the API, the audit log or TerraLink state; the audit log records that a client's secret was set or removed, not its value.
 - Secrets are write-only in the API: responses carry `has_...` flags and
   hints, never the value.
 - Supply the master key from outside the data directory
@@ -169,7 +170,9 @@ Authentication is go-x `auth/webapi` (`internal/app/app.go`):
   `X-CSRF-Token` header; requests authenticated with a bearer token carry no
   cookie and need neither (go-x `webapi.Browser`).
 - The Google OAuth `state` is bound to the user and session that started
-  the flow and is single-use (`internal/connector/connector.go`).
+  the flow and is single-use (`internal/connector/connector.go`). The code is
+  exchanged with the client recorded in that state, never with a client named
+  in the callback URL.
 - Security headers on every response (`httpmw.SecurityHeaders`); the web
   interface sends a nonce-based Content-Security-Policy without
   `unsafe-eval` (`internal/webui/webui.go`).

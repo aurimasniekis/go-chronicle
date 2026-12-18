@@ -37,6 +37,7 @@ Every non-secret key is also a flag named by its dotted key, e.g.
 | `bootstrap.password` | `CHRONICLE_BOOTSTRAP_PASSWORD`, `CHRONICLE_BOOTSTRAP_PASSWORD_FILE` | none | Password of the first administrator, used only while no user exists. Without it and without users, the server logs that `chronicle create-admin` is needed. |
 | `google.client_id` | `CHRONICLE_GOOGLE_CLIENT_ID` | none | Google OAuth client ID (ends in `.apps.googleusercontent.com`). When set it overrides the Google setting in the database, which becomes read-only. |
 | `google.client_secret` | `CHRONICLE_GOOGLE_CLIENT_SECRET`, `CHRONICLE_GOOGLE_CLIENT_SECRET_FILE` | none | Google OAuth client secret, overriding the stored one the same way. `write` and `push` remain settings. |
+| `google.clients` | none (YAML only) | none | Extra Google OAuth clients chosen when connecting an account: `name`, `label`, `client_id` and a `client_secret` reference. See [extra clients](integrations.md#extra-clients). |
 | `pulse.url` | `CHRONICLE_PULSE_URL` | none | NATS URL of Pulse, such as `tls://pulse.example.com:4222`. When set it turns publishing on and overrides the `enabled` and `url` settings, which become read-only. |
 | `pulse.credentials` | `CHRONICLE_PULSE_CREDENTIALS`, `CHRONICLE_PULSE_CREDENTIALS_FILE` | none | The NATS `.creds` file Pulse issued for Chronicle, as it is or in base64 (the file form suits a secret mount). Overrides the stored credentials. |
 | `pulse.ca_file` | `CHRONICLE_PULSE_CA_FILE` | none | File with the PEM certificate of Pulse's CA, when it is not publicly trusted. Overrides the `ca` setting. |
@@ -57,7 +58,8 @@ Every non-secret key is also a flag named by its dotted key, e.g.
 Secrets (`secrets.master_key`, `bootstrap.password`, `google.client_secret`, `pulse.credentials`,
 `auth.oidc.client_secret`) may be given as the
 variable, as `<NAME>_FILE` (the file's content), or as a reference
-`file:/path` or `env:NAME`. In the YAML file only references are accepted.
+`file:/path` or `env:NAME`. In the YAML file only references are accepted. The secret of each
+`google.clients` entry is a reference too, since a list has no variable form.
 
 Generate a master key:
 
@@ -143,6 +145,7 @@ Secret fields are write-only and stored sealed.
 | Retention | `/api/v1/settings/retention` | `settings:read` / `settings:manage` |
 | Pulse | `/api/v1/settings/pulse` | `publishing:read` / `publishing:manage` |
 | Google | `/api/v1/settings/google` | `settings:read` / `settings:manage` |
+| Google clients | `/api/v1/settings/google/clients` | `settings:read` / `settings:manage` |
 | CalDAV | `/api/v1/settings/caldav` | `settings:read` / `settings:manage` |
 | Webhooks | `/api/v1/settings/webhooks` | `settings:read` / `settings:manage` |
 

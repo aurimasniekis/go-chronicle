@@ -19,6 +19,7 @@ import { useCan } from '@/lib/session'
 import { cn } from '@/lib/utils'
 import { AccountDialog } from './AccountDialog'
 import { startGoogle, useGoogleClients } from './googleClients'
+import { ReconnectGoogle } from './ReconnectGoogle'
 import { AccountPolicySheet } from './AccountPolicySheet'
 import { CalendarDot } from './CalendarDot'
 import { PRIVACY_LEVELS } from './policy'
@@ -251,35 +252,6 @@ export function AccountCard({ account: a, calendars, selectedId, onOpen }: { acc
         onConfirm={() => remove.mutateAsync()}
       />
     </Card>
-  )
-}
-
-/** ReconnectGoogle signs in again through the account's own client; where that client is gone or not set up, it offers the usable ones. */
-function ReconnectGoogle({ account: a, clients, pending, onPick }: { account: Account; clients: ReturnType<typeof useGoogleClients>; pending: boolean; onPick: (client?: string) => void }) {
-  const own = a.google_client || 'default'
-  const ownReady = !clients.clients || clients.ready.some((c) => c.name === own)
-  if (ownReady || clients.ready.length === 0) {
-    return (
-      <Button size="sm" onClick={() => onPick(own)} disabled={pending}>
-        Sign in with Google again
-      </Button>
-    )
-  }
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button size="sm" disabled={pending}>
-          Sign in with Google again
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end">
-        {clients.ready.map((c) => (
-          <DropdownMenuItem key={c.name} onSelect={() => onPick(c.name)}>
-            {c.label || c.name}
-          </DropdownMenuItem>
-        ))}
-      </DropdownMenuContent>
-    </DropdownMenu>
   )
 }
 

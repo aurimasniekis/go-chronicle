@@ -20,6 +20,7 @@ import type { GoogleClient, GoogleClientInput } from '@/lib/api/types'
 import { firstError, submitTo } from '@/lib/form'
 import { useAppMutation } from '@/lib/mutation'
 import { useCan } from '@/lib/session'
+import { clientError, IN_USE, CHANGED } from '@/features/calendars/googleClients'
 import { SettingsList, SettingsRow, SettingsSection } from './SettingsPage'
 
 const SOURCE: Record<GoogleClient['source'], string> = { default: 'Default', config: 'Configuration', settings: 'Settings' }
@@ -33,7 +34,7 @@ export function GoogleClients() {
   const [open, setOpen] = React.useState<Open>()
   const close = () => setOpen(undefined)
   const remove = useAppMutation({
-    mutationFn: (c: GoogleClient) => api.delete('/settings/google/clients/{name}', { path: { name: c.name } }),
+    mutationFn: (c: GoogleClient) => api.delete('/settings/google/clients/{name}', { path: { name: c.name } }).catch((e: unknown) => Promise.reject(clientError(e, 'remove'))),
     invalidate: [['settings', 'google'], ['accounts']],
     success: (_, c) => `${c.label || c.name} was removed.`,
   })
@@ -87,12 +88,16 @@ export function GoogleClients() {
                     <DropdownMenuItem onSelect={() => void edit(c)}>
                       <Pencil aria-hidden="true" /> Edit
                     </DropdownMenuItem>
-                    <Tooltip content={c.accounts > 0 ? 'Accounts still use this client. Reconnect them with another client or remove them first.' : undefined} side="left">
-                      <span>
-                        <DropdownMenuItem destructive disabled={c.accounts > 0} onSelect={() => setOpen({ kind: 'delete', client: c })}>
-                          <Trash2 aria-hidden="true" /> Remove
-                        </DropdownMenuItem>
-                      </span>
+                    {/* aria-disabled, not disabled, keeps the item focusable so the reason is reachable from the keyboard. */}
+                    <Tooltip content={c.accounts > 0 ? IN_USE : undefined} side="left">
+                      <DropdownMenuItem
+                        destructive
+                        aria-disabled={c.accounts > 0 || undefined}
+                        data-disabled={c.accounts > 0 ? '' : undefined}
+                        onSelect={(e) => (c.accounts > 0 ? e.preventDefault() : setOpen({ kind: 'delete', client: c }))}
+                      >
+                        <Trash2 aria-hidden="true" /> Remove
+                      </DropdownMenuItem>
                     </Tooltip>
                   </DropdownMenuContent>
                 </DropdownMenu>
@@ -140,10 +145,11 @@ function ClientDialog({ client, onClose }: { client?: Versioned<GoogleClient>; o
         client_secret: v.client_secret.trim() || undefined,
         clear_client_secret: !v.client_secret.trim() && v.clear_client_secret ? true : undefined,
       }
-      return api.put('/settings/google/clients/{name}', { path: { name: v.name.trim() }, body, ifMatch: client?.etag })
+      return api.put('/settings/google/clients/{name}', { path: { name: v.name.trim() }, body, ifMatch: client?.etag }).catch((e: unknown) => Promise.reject(clientError(e, editing ? 'edit' : 'create')))
     },
     invalidate: [['settings', 'google'], ['accounts']],
     silentErrors: true,
+    forget: true, // the mutation's variables hold the client secret
     success: (r) => `${r.label || r.name} was saved.`,
     onSuccess: onClose,
   })
@@ -168,7 +174,7 @@ function ClientDialog({ client, onClose }: { client?: Versioned<GoogleClient>; o
           }}
         >
           {conflict ? (
-            <Notice tone="danger">Someone else changed this client after you opened it. Close the dialog and open it again to see their version.</Notice>
+            <Notice tone="danger">{CHANGED}</Notice>
           ) : (
             <form.Subscribe selector={(s) => firstError(s.errors)}>{(error) => error && <Notice tone="danger">{error}</Notice>}</form.Subscribe>
           )}

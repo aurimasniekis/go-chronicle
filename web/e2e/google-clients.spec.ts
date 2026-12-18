@@ -5,37 +5,43 @@ import { expect, expectGoodPage, signIn, test } from './fixtures'
 // each usable one. Fixtures are invented; nothing reaches Google.
 test('Google clients are listed, chosen when connecting, and removed', async ({ page, baseURL }) => {
   const api = await admin(baseURL!)
+  // A retry starts over: whatever an earlier attempt left behind goes first.
+  await api.call('DELETE', '/settings/google/clients/work')
   await api.update('/settings/google', (cur: object) => ({ ...cur, client_id: '1234-abc.apps.googleusercontent.com', client_secret: 'secret-one' }))
   const put = await api.call('PUT', '/settings/google/clients/work', { label: 'Work (Example Corp)', client_id: '5678-def.apps.googleusercontent.com', client_secret: 'secret-two' })
   expect(put.status).toBe(200)
 
-  await signIn(page)
-  await page.goto('/settings/google')
-  await expect(page.getByRole('heading', { level: 1, name: 'Google' })).toBeVisible()
-  const list = page.getByRole('list', { name: 'Google clients' })
-  await expect(list.getByRole('listitem')).toHaveCount(2)
-  await expect(list).toContainText('Work (Example Corp)')
-  await expect(list).toContainText('Settings')
-  await expect(list).toContainText('0 accounts')
-  await expectGoodPage(page)
+  try {
+    await signIn(page)
+    await page.goto('/settings/google')
+    await expect(page.getByRole('heading', { level: 1, name: 'Google' })).toBeVisible()
+    const list = page.getByRole('list', { name: 'Google clients' })
+    await expect(list.getByRole('listitem')).toHaveCount(2)
+    await expect(list).toContainText('Work (Example Corp)')
+    await expect(list).toContainText('Settings')
+    await expect(list).toContainText('0 accounts')
+    await expectGoodPage(page)
 
-  // With two usable clients the connect menu has an item for each.
-  await page.goto('/calendars')
-  let started: unknown
-  await page.route('**/api/v1/accounts/google/start', async (route) => {
-    started = route.request().postDataJSON()
-    await route.fulfill({ json: { url: new URL('/calendars?connected=1', baseURL!).toString() } })
-  })
-  await page.getByRole('button', { name: 'Connect account' }).first().click()
-  await expect(page.getByRole('menuitem', { name: /^Google — / })).toHaveCount(2)
-  await page.getByRole('menuitem', { name: /Work \(Example Corp\)/ }).click()
-  await expect.poll(() => started).toEqual({ client: 'work' })
-  await page.waitForURL(/connected=1/)
+    // With two usable clients the connect menu has an item for each.
+    await page.goto('/calendars')
+    let started: unknown
+    await page.route('**/api/v1/accounts/google/start', async (route) => {
+      started = route.request().postDataJSON()
+      await route.fulfill({ json: { url: new URL('/calendars?connected=1', baseURL!).toString() } })
+    })
+    await page.getByRole('button', { name: 'Connect account' }).first().click()
+    await expect(page.getByRole('menuitem', { name: /^Google — / })).toHaveCount(2)
+    await page.getByRole('menuitem', { name: /Work \(Example Corp\)/ }).click()
+    await expect.poll(() => started).toEqual({ client: 'work' })
+    await page.waitForURL(/connected=1/)
 
-  // A client nobody uses can be removed; then the menu is as it was.
-  await page.goto('/settings/google')
-  await page.getByRole('button', { name: 'Actions for Work (Example Corp)' }).click()
-  await page.getByRole('menuitem', { name: 'Remove' }).click()
-  await page.getByRole('button', { name: 'Remove client' }).click()
-  await expect(list.getByRole('listitem')).toHaveCount(1)
+    // A client nobody uses can be removed; then the menu is as it was.
+    await page.goto('/settings/google')
+    await page.getByRole('button', { name: 'Actions for Work (Example Corp)' }).click()
+    await page.getByRole('menuitem', { name: 'Remove' }).click()
+    await page.getByRole('button', { name: 'Remove client' }).click()
+    await expect(list.getByRole('listitem')).toHaveCount(1)
+  } finally {
+    await api.call('DELETE', '/settings/google/clients/work')
+  }
 })

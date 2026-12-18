@@ -41,12 +41,21 @@ func TestDefaultGoogleSecretKeptWhileInUse(t *testing.T) {
 		t.Fatal("the secret was lost")
 	}
 
+	if err := settings.GoogleResetAllowed(t.Context(), s.Store.Read()); err == nil {
+		t.Fatal("reset allowed while accounts use the default client")
+	} else {
+		wantCode(t, err, apperr.CodeConflict, "default Google client")
+	}
+
 	if _, err := s.Store.Write().ExecContext(t.Context(), `DELETE FROM accounts WHERE google_client = 'default'`); err != nil {
 		t.Fatal(err)
 	}
 	putGoogle(t, admin, 200, map[string]any{"client_id": defID, "clear_client_secret": true, "write": true, "push": true}, &g)
 	if g.HasClientSecret {
 		t.Fatal("the secret was not cleared")
+	}
+	if err := settings.GoogleResetAllowed(t.Context(), s.Store.Read()); err != nil {
+		t.Fatal(err)
 	}
 }
 

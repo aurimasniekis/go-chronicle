@@ -52,9 +52,15 @@ func sectionOf[T settings.Section](secret string, hook func(Hooks) func()) secti
 		return n > 0, err
 	}
 	// reset removes the section's row, its secret with it: the section has
-	// its defaults again, as on a new installation.
+	// its defaults again, as on a new installation. The google section is
+	// refused (409) while accounts use the default client.
 	s.reset = func(ctx context.Context, st *store.Store) error {
 		return st.Tx(ctx, "settings.reset", func(tx *sqlitedb.Tx) error {
+			if name == settings.Name[settings.Google]() {
+				if err := settings.GoogleResetAllowed(ctx, tx); err != nil {
+					return err
+				}
+			}
 			res, err := tx.ExecContext(ctx, `DELETE FROM settings WHERE section = ?`, name)
 			if err != nil {
 				return err

@@ -337,6 +337,17 @@ func defaultSecretKept(ctx context.Context, q Querier, cur any, clearing bool) e
 	return apperr.New(apperr.CodeConflict, "client_secret cannot be cleared: %d account(s) use the default Google client; give a new secret instead", n)
 }
 
+// GoogleResetAllowed refuses to reset the google section (which removes the
+// default client's stored secret and client_id) while accounts use the
+// default client. It runs in the write transaction of the reset.
+func GoogleResetAllowed(ctx context.Context, q Querier) error {
+	cur, err := Get[Google](ctx, q)
+	if err != nil {
+		return err
+	}
+	return defaultSecretKept(ctx, q, cur, true)
+}
+
 // credsProblem says what is wrong with a .creds file for Pulse, or "".
 func credsProblem(creds string) string {
 	if _, err := jwt.ParseDecoratedJWT([]byte(creds)); err != nil || !strings.Contains(creds, "-----BEGIN NATS USER JWT-----") {

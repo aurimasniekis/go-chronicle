@@ -308,6 +308,15 @@ func (in NewAccount) googleClient() string {
 	return in.GoogleClient
 }
 
+// details are the audit details of a new account.
+func (in NewAccount) details() map[string]any {
+	d := map[string]any{"provider": in.Provider, "identity": in.Identity}
+	if gc := in.googleClient(); gc != "" {
+		d["google_client"] = gc
+	}
+	return d
+}
+
 var slugRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`)
 
 // ValidSlug reports whether s may be a slug or alias: lowercase letters,
@@ -391,7 +400,7 @@ func (c *Catalog) CreateAccount(ctx context.Context, in NewAccount) (Account, bo
 				return err
 			}
 			return c.st.Record(ctx, tx, store.Change{Kind: "account", Action: "create", ID: id, Name: in.Name, Version: 1,
-				Details: map[string]any{"provider": in.Provider, "identity": in.Identity}})
+				Details: in.details()})
 		case err != nil:
 			return err
 		}

@@ -114,45 +114,33 @@ func (e unknownClientError) Error() string {
 	return fmt.Sprintf("the Google client %q is not configured", e.name)
 }
 
-// googleClient returns the ID and secret of the named Google OAuth client.
-// Only the default client, in Settings → Google, exists yet.
-func (c *Connector) googleClient(ctx context.Context, name string) (id, secret string, err error) {
-	if name != settings.DefaultGoogleClient {
-		return "", "", apperr.Wrap(apperr.CodeConflict, unknownClientError{name}, "%s", unknownClientError{name}.Error())
-	}
-	g, err := settings.Effective[settings.Google](ctx, c.st)
-	if err != nil {
-		return "", "", err
-	}
-	if secret, err = settings.EffectiveSecret[settings.Google](ctx, c.st); err != nil {
-		return "", "", err
-	}
-	return g.ClientID, secret, nil
-}
-
 // oauthConfig is the OAuth configuration of the named Google client ("":
-// the default one). The settings returned hold the switches all clients
-// share (write, push).
+// the default one). Only the default client, in Settings → Google, exists
+// yet. The settings returned hold the switches all clients share (write,
+// push).
 func (c *Connector) oauthConfig(ctx context.Context, client string) (*oauth2.Config, settings.Google, error) {
 	if client == "" {
 		client = settings.DefaultGoogleClient
 	}
+	if client != settings.DefaultGoogleClient {
+		return nil, settings.Google{}, apperr.Wrap(apperr.CodeConflict, unknownClientError{client}, "%s", unknownClientError{client}.Error())
+	}
 	g, err := settings.Effective[settings.Google](ctx, c.st)
 	if err != nil {
 		return nil, g, err
 	}
-	id, secret, err := c.googleClient(ctx, client)
+	secret, err := settings.EffectiveSecret[settings.Google](ctx, c.st)
 	if err != nil {
 		return nil, g, err
 	}
-	if id == "" || secret == "" {
+	if g.ClientID == "" || secret == "" {
 		return nil, g, apperr.New(apperr.CodeConflict, "set the Google OAuth client ID and secret in Settings → Google first")
 	}
 	ep := google.Endpoint
 	if c.GoogleEndpoint != nil {
 		ep = *c.GoogleEndpoint
 	}
-	return &oauth2.Config{ClientID: id, ClientSecret: secret, Endpoint: ep, RedirectURL: c.publicURL + CallbackPath,
+	return &oauth2.Config{ClientID: g.ClientID, ClientSecret: secret, Endpoint: ep, RedirectURL: c.publicURL + CallbackPath,
 		Scopes: google.Scopes(g.Write)}, g, nil
 }
 

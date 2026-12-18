@@ -17,7 +17,11 @@ import (
 	"github.com/aurimasniekis/go-chronicle/internal/connector"
 	"github.com/aurimasniekis/go-chronicle/internal/provider"
 	"github.com/aurimasniekis/go-chronicle/internal/settings"
+	"github.com/aurimasniekis/go-chronicle/internal/store"
 	"github.com/aurimasniekis/go-chronicle/internal/storetest"
+
+	"github.com/aurimasniekis/go-x/audit"
+	"github.com/aurimasniekis/go-x/auditchain"
 )
 
 // fakeGoogle is Google's token endpoint and the calendar list, recording
@@ -151,7 +155,7 @@ func TestReconnectRecordsTheClient(t *testing.T) {
 	connect := func(client string) catalog.Account {
 		t.Helper()
 		acc, _, err := cat.CreateAccount(ctx, catalog.NewAccount{Provider: provider.Google, Name: "me@example.com", Identity: "me@example.com",
-			Credentials: []byte(`{"refresh_token":"r"}`), Hint: "me", GoogleClient: client})
+			Credentials: []byte(`{"refresh_token":"sekrit-token-7f"}`), Hint: "me", GoogleClient: client})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -167,9 +171,72 @@ func TestReconnectRecordsTheClient(t *testing.T) {
 	if err != nil || len(accs) != 1 {
 		t.Fatalf("accounts: %d (%v)", len(accs), err)
 	}
+	// The create and the reconnects are audited with their client. A reconnect
+	// records the change only when it moves the account, and no audit event
+	// carries the credentials.
+	connect("work")
+	created := auditEvents(t, st, "account.create")
+	if len(created) != 1 || created[0].Details["google_client"] != settings.DefaultGoogleClient {
+		t.Fatalf("account.create audit: %+v", created)
+	}
+	reconnects := auditEvents(t, st, "account.reconnect")
+	if len(reconnects) != 2 {
+		t.Fatalf("%d account.reconnect events, want 2", len(reconnects))
+	}
+	if got := clientChangeOf(t, reconnects[0]); got == nil || got.From != settings.DefaultGoogleClient || got.To != "work" {
+		t.Fatalf("reconnect through work: google_client %+v", got)
+	}
+	if got := clientChangeOf(t, reconnects[1]); got != nil {
+		t.Fatalf("reconnect through the same client: google_client %+v", got)
+	}
+	for _, ev := range append(created, reconnects...) {
+		raw, err := json.Marshal(ev)
+		if err != nil || strings.Contains(string(raw), "sekrit-token-7f") {
+			t.Fatalf("audit event %s carries a credential or does not marshal (%v)", ev.Action, err)
+		}
+	}
+
 	dav, _, err := cat.CreateAccount(ctx, catalog.NewAccount{Provider: provider.CalDAV, Name: "dav", Identity: "me@dav.example.com/home/",
 		Credentials: []byte("pw"), Hint: "pw", GoogleClient: "work"})
 	if err != nil || dav.GoogleClient != "" {
 		t.Fatalf("CalDAV account client %q (%v)", dav.GoogleClient, err)
 	}
+}
+
+// auditEvents returns the audit events of an action, oldest first.
+func auditEvents(t *testing.T, st *store.Store, action string) []audit.Event {
+	t.Helper()
+	recs, err := st.Chain.Query(t.Context(), auditchain.Filter{Action: action})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := make([]audit.Event, 0, len(recs))
+	for _, r := range recs {
+		out = append(out, r.Event)
+	}
+	return out
+}
+
+// clientChange is the google_client detail of a change: the client an
+// account moved from and to.
+type clientChange struct {
+	From string `json:"from"`
+	To   string `json:"to"`
+}
+
+// clientChangeOf returns the google_client detail of an audit event, nil
+// when the change kept the client.
+func clientChangeOf(t *testing.T, ev audit.Event) *clientChange {
+	t.Helper()
+	raw, err := json.Marshal(ev.Details)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var d struct {
+		GoogleClient *clientChange `json:"google_client"`
+	}
+	if err := json.Unmarshal(raw, &d); err != nil {
+		t.Fatal(err)
+	}
+	return d.GoogleClient
 }

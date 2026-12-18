@@ -14,6 +14,12 @@ generated from Conventional Commits by the release workflow.
   it is still the only client, so nothing changes yet. Rolling back to an earlier release after this migration
   needs the snapshot taken before the upgrade (in the data directory's `snapshots/`) or a backup taken before
   upgrading: v0.1.1 and earlier refuse to start on this schema.
+- More Google OAuth clients in the configuration: a `google.clients` YAML list (`name`, `label`, `client_id`,
+  `client_secret` as a `file:<path>` or `env:<NAME>` reference; YAML only). The settings layer gains the client
+  registry: clients from the configuration (managed: changing or deleting one is refused with 422), clients stored in
+  the database (secret sealed per client name, never returned; the client ID cannot change and the client cannot be
+  deleted while accounts use it, 409) and the reserved name `default`. The configuration wins over a stored client of
+  the same name. Nothing in the web app or API offers a second client yet.
 
 ## [0.1.1] - 2026-12-18
 

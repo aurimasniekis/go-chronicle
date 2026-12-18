@@ -20,7 +20,10 @@ import (
 // EffectiveSecret.
 type Overrides struct {
 	Google GoogleOverrides
-	Pulse  PulseOverrides
+	// GoogleClients are the clients of google.clients: whole clients that
+	// are managed, never stored. Names are unique, "default" excluded.
+	GoogleClients []GoogleClientOverride
+	Pulse         PulseOverrides
 }
 
 // GoogleOverrides are the Google OAuth client fields set by configuration;

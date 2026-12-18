@@ -126,10 +126,22 @@ func New(ctx context.Context, cfg config.Config, o Options) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
+	googleClients := make([]settings.GoogleClientOverride, 0, len(cfg.Google.Clients))
+	for _, c := range cfg.Google.Clients {
+		googleClients = append(googleClients, settings.GoogleClientOverride{Name: c.Name, Label: strings.TrimSpace(c.Label),
+			ClientID: strings.TrimSpace(c.ClientID), ClientSecret: strings.TrimSpace(c.ClientSecret.Value())})
+	}
 	settings.SetOverrides(st, settings.Overrides{
-		Google: settings.GoogleOverrides{ClientID: strings.TrimSpace(cfg.Google.ClientID), ClientSecret: strings.TrimSpace(cfg.Google.ClientSecret.Value())},
-		Pulse:  pulseOv,
+		Google:        settings.GoogleOverrides{ClientID: strings.TrimSpace(cfg.Google.ClientID), ClientSecret: strings.TrimSpace(cfg.Google.ClientSecret.Value())},
+		GoogleClients: googleClients,
+		Pulse:         pulseOv,
 	})
+	if shadowed, err := settings.ShadowedGoogleClients(ctx, st); err == nil && len(shadowed) > 0 {
+		o.Log.Warn("google.clients in the configuration hide clients of the same name stored in the database", "clients", shadowed)
+	}
+	for _, c := range cfg.Google.Clients {
+		o.Log.Info("google client from the configuration", "client", c.Name)
+	}
 	a := &App{Store: st, cfg: cfg, log: o.Log}
 	a.Catalog = catalog.New(st)
 	a.Connector = connector.New(st, a.Catalog, cfg.PublicURL(), o.Log)

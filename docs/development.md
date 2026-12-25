@@ -132,6 +132,9 @@ in the browser, the event reaches CalDAV) runs only with
 CHRONICLE_TEST_CALDAV_URL=http://127.0.0.1:5232/ make e2e
 ```
 
+On a host that needs extra Chromium flags, set `E2E_CHROMIUM_ARGS` to them,
+separated by spaces (for example `--no-sandbox`); they go to every project.
+
 ## Generated files
 
 After changing admin API operations or their types:

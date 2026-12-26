@@ -24,21 +24,21 @@ export function Sidebar({ collapsed, canToggle }: { collapsed: boolean; canToggl
         collapsed ? 'w-[var(--rail-width)]' : 'w-[var(--sidebar-width)]',
       )}
     >
-      <div className={cn('flex h-13 shrink-0 items-center', collapsed ? 'justify-center' : 'justify-between pr-2 pl-4')}>
+      <div className={cn('flex h-14 shrink-0 items-center', collapsed ? 'justify-center' : 'justify-between pr-2.5 pl-5')}>
         <Link to="/" aria-label="Chronicle, go to Home" className="rounded-md">
-          <Logo variant={collapsed ? 'mark' : 'full'} size={22} title="" />
+          <Logo variant={collapsed ? 'mark' : 'full'} size={collapsed ? 24 : 22} title="" />
         </Link>
         {canToggle && !collapsed && <IconButton label="Collapse sidebar" shortcut="[" icon={<PanelLeftClose />} size="icon-sm" onClick={toggleSidebar} tooltipSide="right" />}
       </div>
 
-      <div className={cn('shrink-0 pb-3', collapsed ? 'flex justify-center' : 'px-2.5')}>
+      <div className={cn('shrink-0 pb-3', collapsed ? 'flex justify-center' : 'px-3')}>
         {collapsed ? (
           <IconButton label="Search" shortcut="mod+k" icon={<Search />} variant="secondary" onClick={openPalette} tooltipSide="right" className="size-10" />
         ) : (
           <button
             type="button"
             onClick={openPalette}
-            className="flex h-8 w-full items-center gap-2 rounded-md border border-default bg-surface pr-1.5 pl-2.5 text-[13px] text-muted transition-colors duration-150 ease-standard hover:border-strong hover:text-secondary"
+            className="flex h-9 w-full items-center gap-2.5 rounded-md border border-default bg-surface pr-1.5 pl-2.5 text-[13px] text-muted transition-colors duration-150 ease-standard hover:border-strong hover:text-secondary"
           >
             <Search className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
             <span className="flex-1 text-left">Search</span>
@@ -47,7 +47,7 @@ export function Sidebar({ collapsed, canToggle }: { collapsed: boolean; canToggl
         )}
       </div>
 
-      <nav aria-label="Primary" className="min-h-0 flex-1 overflow-y-auto px-2.5">
+      <nav aria-label="Primary" className={cn('min-h-0 flex-1 overflow-y-auto', collapsed ? 'px-2.5' : 'px-3 pb-4')}>
         <ul className="flex flex-col gap-px">
           {visible(mainNav, me).map((n) => (
             <li key={n.id}>
@@ -57,7 +57,7 @@ export function Sidebar({ collapsed, canToggle }: { collapsed: boolean; canToggl
         </ul>
       </nav>
 
-      <div className={cn('shrink-0 border-t border-subtle', collapsed ? 'flex flex-col items-center gap-1 py-2.5' : 'px-2.5 pt-2 pb-2.5')}>
+      <div className={cn('shrink-0 border-t border-subtle', collapsed ? 'flex flex-col items-center gap-1 py-2.5' : 'px-3 pt-2.5 pb-3')}>
         {collapsed ? (
           <>
             {canToggle && <IconButton label="Expand sidebar" shortcut="[" icon={<PanelLeftOpen />} onClick={toggleSidebar} tooltipSide="right" />}
@@ -70,7 +70,7 @@ export function Sidebar({ collapsed, canToggle }: { collapsed: boolean; canToggl
           </>
         ) : (
           <>
-            <div role="status" className="mb-1 flex h-6 items-center gap-2 px-2 text-meta font-normal text-muted">
+            <div role="status" className="mb-1.5 flex h-7 items-center gap-2 px-2 text-meta font-normal text-muted">
               <ConnectionDot state={conn.state} />
               {conn.label}
             </div>
@@ -89,7 +89,7 @@ function NavLink({ item, collapsed }: { item: NavItem; collapsed: boolean }) {
       activeOptions={{ exact: item.to === '/' }}
       aria-label={collapsed ? item.label : undefined}
       className={cn(
-        'group flex items-center rounded-md text-[13.5px] font-medium text-secondary transition-colors duration-150 ease-standard',
+        'group flex items-center rounded-md text-[14px] font-medium text-secondary transition-colors duration-150 ease-standard',
         'hover:bg-surface-hover hover:text-primary data-[status=active]:bg-surface-hover data-[status=active]:text-primary',
         collapsed ? 'size-10 justify-center' : 'h-8 gap-2.5 px-2.5',
       )}

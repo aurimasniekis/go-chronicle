@@ -58,7 +58,7 @@ function Integrations() {
   const shows = (t: Tab) => tabs.some((x) => x.value === t)
   return (
     <PageContainer wide>
-      <PageHeader title="MCP & Events" description="Who uses your calendars over MCP, and where calendar events go: Pulse and webhooks." />
+      <PageHeader title="MCP & Events" icon={Radio} description="Who uses your calendars over MCP, and where calendar events go: Pulse and webhooks." />
       <Tabs value={tab} onValueChange={(t) => void navigate({ search: { tab: t === first ? undefined : (t as Tab) }, replace: true })}>
         <TabsList>
           {tabs.map((t) => (

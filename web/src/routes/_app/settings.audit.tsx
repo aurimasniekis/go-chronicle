@@ -70,18 +70,24 @@ function Audit() {
 
   const columns = React.useMemo<Column<AuditEvent>[]>(
     () => [
-      { id: 'time', header: 'Time', width: '11rem', className: 'tabular sm:whitespace-nowrap', cell: (e) => formatDateTime(e.time) },
+      { id: 'time', header: 'Time', width: '11rem', className: 'tabular xl:whitespace-nowrap', cell: (e) => formatDateTime(e.time) },
       {
         id: 'action',
         header: 'Action',
         cell: (e) => (
-          <button type="button" onClick={() => setSelected(e)} className="rounded-xs text-left font-mono text-[12.5px] break-all text-primary hover:underline sm:break-normal sm:whitespace-nowrap">
-            {e.action}
+          <button type="button" onClick={() => setSelected(e)} className="rounded-xs text-left font-mono text-[12.5px] break-all text-primary hover:underline sm:break-normal xl:whitespace-nowrap">
+            {/* Where the column is narrow, a name breaks after a dot, not in the middle of a word. */}
+            {e.action.split(/(?<=\.)/).map((part, i) => (
+              <React.Fragment key={i}>
+                {i > 0 && <wbr />}
+                {part}
+              </React.Fragment>
+            ))}
           </button>
         ),
       },
       { id: 'actor', header: 'Actor', from: 'sm', cell: (e) => e.actor?.name || e.actor?.id || '–' },
-      { id: 'target', header: 'Target', from: 'lg', cell: (e) => (e.target?.kind ? `${e.target.kind} ${e.target.name || e.target.id || ''}` : '–') },
+      { id: 'target', header: 'Target', from: 'xl', cell: (e) => (e.target?.kind ? `${e.target.kind} ${e.target.name || e.target.id || ''}` : '–') },
       { id: 'ip', header: 'Address', width: '9rem', from: 'xl', cell: (e) => <span className="font-mono text-[12.5px]">{e.meta?.ip ?? '–'}</span> },
       { id: 'outcome', header: 'Outcome', width: '6rem', cell: (e) => <OutcomeBadge outcome={e.outcome} /> },
     ],

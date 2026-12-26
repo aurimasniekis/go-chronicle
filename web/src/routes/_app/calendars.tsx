@@ -69,6 +69,7 @@ function CalendarsPage() {
     <PageContainer wide>
       <PageHeader
         title="Calendars"
+        icon={CalendarCog}
         description="Connected accounts, their calendars, and what MCP clients may do with each."
         actions={
           <>

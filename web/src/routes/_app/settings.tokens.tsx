@@ -50,19 +50,38 @@ function Tokens() {
     {
       id: 'name',
       header: 'Name',
+      className: 'md:w-full md:max-w-0',
       cell: (t) => (
         <span className="flex min-w-0 flex-col py-0.5">
-          <span className="truncate font-medium text-primary">{t.name}</span>
-          <span className="font-mono text-micro font-normal text-muted">…{t.hint}</span>
+          {/* A button, so a cut-off name can be read in full from the keyboard too. */}
+          <Tooltip content={<span className="min-w-0 break-words">{t.name}</span>}>
+            <button type="button" className="max-w-full cursor-default self-start truncate rounded-xs text-left font-medium text-primary">
+              {t.name}
+            </button>
+          </Tooltip>
+          <span className="font-mono text-micro font-normal text-muted">
+            …{t.hint}
+            {/* "Last used" has its own column from xl; phones show neither. */}
+            <span className="font-sans max-md:hidden xl:hidden">
+              {' · '}
+              {t.last_used_at ? (
+                <>
+                  used <RelativeTime value={t.last_used_at} />
+                </>
+              ) : (
+                'never used'
+              )}
+            </span>
+          </span>
         </span>
       ),
     },
-    { id: 'scope', header: 'May do', width: '13rem', from: 'sm', cell: (t) => <Scope token={t} /> },
-    { id: 'used', header: 'Last used', width: '8rem', from: 'md', className: 'whitespace-nowrap', cell: (t) => (t.last_used_at ? <RelativeTime value={t.last_used_at} /> : 'Never') },
+    { id: 'scope', header: 'May do', width: '9rem', from: 'sm', cell: (t) => <Scope token={t} /> },
+    { id: 'used', header: 'Last used', width: '8rem', from: 'xl', className: 'whitespace-nowrap', cell: (t) => (t.last_used_at ? <RelativeTime value={t.last_used_at} /> : 'Never') },
     {
       id: 'expires',
       header: 'Expires',
-      width: '8rem',
+      width: '7rem',
       className: 'whitespace-nowrap',
       cell: (t) => (t.expires_at && Date.parse(t.expires_at) < Date.now() ? <Badge tone="danger">Expired</Badge> : t.expires_at ? <RelativeTime value={t.expires_at} /> : 'Never'),
     },

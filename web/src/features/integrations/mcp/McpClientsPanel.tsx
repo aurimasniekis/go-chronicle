@@ -54,12 +54,14 @@ export function McpClientsPanel({ selected, onSelect }: { selected: Selection; o
     {
       id: 'name',
       header: 'Client',
+      // Takes the space the others leave, so a long name is cut off instead of pushing columns out of view.
+      className: 'md:w-full md:max-w-0',
       cell: (c) => (
         <div className="min-w-0 py-1">
-          <button type="button" onClick={() => show(c)} className="block max-w-full truncate text-left text-[13px] font-medium text-mcp-fg hover:underline">
+          <button type="button" title={c.name} onClick={() => show(c)} className="block max-w-full truncate text-left text-[13px] font-medium text-mcp-fg hover:underline">
             {c.name}
           </button>
-          <span className="block truncate text-micro font-normal text-muted">{c.description || c.slug}</span>
+          <span title={c.description || c.slug} className="block truncate text-micro font-normal text-muted">{c.description || c.slug}</span>
         </div>
       ),
     },

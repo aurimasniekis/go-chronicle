@@ -3,12 +3,14 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogFooter } from '@/components/ui/dialog'
 import { Field } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
+import { KVList } from '@/components/ui/kv-list'
 import { Notice } from '@/components/ui/notice'
 import { Switch } from '@/components/ui/switch'
 import type { Versioned } from '@/lib/api/client'
 import { api } from '@/lib/api/client'
 import type { User } from '@/lib/api/types'
 import { firstError, submitTo } from '@/lib/form'
+import { formatDate } from '@/lib/format'
 import { useAppMutation } from '@/lib/mutation'
 import { ROLES, strongestRole, type Role } from '@/lib/roles'
 import { cn } from '@/lib/utils'
@@ -52,6 +54,15 @@ function UserForm({ user, self, onClose }: { user?: Versioned<User>; self?: bool
       className="flex flex-col gap-4"
     >
       <form.Subscribe selector={(s) => firstError(s.errors)}>{(error) => error && <Notice tone="danger">{error}</Notice>}</form.Subscribe>
+      {u && (
+        <KVList
+          items={[
+            { label: 'Sign-in', value: u.has_password ? 'Password' : 'Single sign-on only' },
+            { label: 'Two-factor', value: u.two_factor_enabled ? 'On' : 'Off' },
+            { label: 'Created', value: formatDate(u.created_at) },
+          ]}
+        />
+      )}
       <div className="grid gap-4 sm:grid-cols-2">
         <form.Field name="username" validators={{ onSubmit: ({ value }) => (value.trim() ? undefined : 'Enter a username') }}>
           {(f) => (

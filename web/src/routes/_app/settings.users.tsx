@@ -66,13 +66,13 @@ function Users() {
       cell: (u) => (
         <div className="flex min-w-0 flex-col py-0.5">
           <span className="flex min-w-0 flex-wrap items-center gap-2">
-            <button type="button" onClick={() => void edit(u)} className="max-w-full truncate rounded-xs font-medium text-primary hover:underline">
+            <button type="button" title={u.username} onClick={() => void edit(u)} className="max-w-full truncate rounded-xs font-medium text-primary hover:underline">
               {u.username}
             </button>
             {u.id === me?.user?.id && <Badge tone="accent">You</Badge>}
             {u.disabled && <Badge tone="danger">Disabled</Badge>}
           </span>
-          {u.display_name && <span className="truncate text-meta font-normal text-muted">{u.display_name}</span>}
+          {u.display_name && <span title={u.display_name} className="truncate text-meta font-normal text-muted">{u.display_name}</span>}
         </div>
       ),
     },

@@ -53,8 +53,26 @@ function Tokens() {
       className: 'md:w-full md:max-w-0',
       cell: (t) => (
         <span className="flex min-w-0 flex-col py-0.5">
-          <span className="truncate font-medium text-primary">{t.name}</span>
-          <span className="font-mono text-micro font-normal text-muted">…{t.hint}</span>
+          {/* A button, so a cut-off name can be read in full from the keyboard too. */}
+          <Tooltip content={<span className="min-w-0 break-words">{t.name}</span>}>
+            <button type="button" className="max-w-full cursor-default self-start truncate rounded-xs text-left font-medium text-primary">
+              {t.name}
+            </button>
+          </Tooltip>
+          <span className="font-mono text-micro font-normal text-muted">
+            …{t.hint}
+            {/* "Last used" has its own column from xl; phones show neither. */}
+            <span className="font-sans max-md:hidden xl:hidden">
+              {' · '}
+              {t.last_used_at ? (
+                <>
+                  used <RelativeTime value={t.last_used_at} />
+                </>
+              ) : (
+                'never used'
+              )}
+            </span>
+          </span>
         </span>
       ),
     },

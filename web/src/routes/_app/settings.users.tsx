@@ -62,22 +62,23 @@ function Users() {
     {
       id: 'user',
       header: 'User',
+      className: 'md:w-full md:max-w-0',
       cell: (u) => (
         <div className="flex min-w-0 flex-col py-0.5">
-          <span className="flex flex-wrap items-center gap-2">
-            <button type="button" onClick={() => void edit(u)} className="truncate rounded-xs font-medium text-primary hover:underline">
+          <span className="flex min-w-0 flex-wrap items-center gap-2">
+            <button type="button" title={u.username} onClick={() => void edit(u)} className="max-w-full truncate rounded-xs font-medium text-primary hover:underline">
               {u.username}
             </button>
             {u.id === me?.user?.id && <Badge tone="accent">You</Badge>}
             {u.disabled && <Badge tone="danger">Disabled</Badge>}
           </span>
-          {u.display_name && <span className="truncate text-meta font-normal text-muted">{u.display_name}</span>}
+          {u.display_name && <span title={u.display_name} className="truncate text-meta font-normal text-muted">{u.display_name}</span>}
         </div>
       ),
     },
     { id: 'role', header: 'Role', width: '8rem', cell: (u) => roleLabel(strongestRole(u.roles)) },
-    { id: 'signin', header: 'Sign-in', width: '15rem', from: 'md', cell: (u) => [u.has_password ? 'Password' : 'Single sign-on only', u.two_factor_enabled && 'two-factor'].filter(Boolean).join(', ') },
-    { id: 'created', header: 'Created', width: '8rem', from: 'lg', className: 'whitespace-nowrap', cell: (u) => formatDate(u.created_at) },
+    { id: 'signin', header: 'Sign-in', width: '15rem', from: 'xl', cell: (u) => [u.has_password ? 'Password' : 'Single sign-on only', u.two_factor_enabled && 'two-factor'].filter(Boolean).join(', ') },
+    { id: 'created', header: 'Created', width: '8rem', from: 'xl', className: 'whitespace-nowrap', cell: (u) => formatDate(u.created_at) },
     { id: 'menu', header: '', width: '3rem', align: 'right', cell: (u) => <RowMenu user={u} self={u.id === me?.user?.id} onEdit={() => void edit(u)} onOpen={(kind) => setOpen({ kind, user: u })} onEnable={() => setDisabled.mutate({ user: u, disabled: false })} /> },
   ]
 

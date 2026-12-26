@@ -93,7 +93,7 @@
   --motion-sheet: 220ms;
 
   /* Shell metrics */
-  --sidebar-width: 220px;
+  --sidebar-width: 240px;
   --rail-width: 60px;
   --tabbar-height: 56px;
   /* Phones: the compact title bar that replaces the large title on scroll (PageHeader). */

@@ -18,8 +18,8 @@ function SettingsLayout() {
   const pages = visible(settingsPages, me)
   return (
     <PageContainer wide={!mobile}>
-      <div className="flex justify-center gap-8 md:pt-6 lg:gap-10">
-        <nav aria-label="Settings" hidden={mobile} className="sticky top-6 max-h-[calc(100dvh-3rem)] w-44 shrink-0 self-start overflow-y-auto">
+      <div className="flex justify-center gap-8 md:pt-9 lg:gap-10">
+        <nav aria-label="Settings" hidden={mobile} className="sticky top-9 max-h-[calc(100dvh-4.5rem)] w-44 shrink-0 self-start overflow-y-auto">
           {SETTINGS_GROUPS.map((g) => {
             const items = pages.filter((p) => p.group === g)
             if (items.length === 0) return null
@@ -31,7 +31,7 @@ function SettingsLayout() {
                     <li key={n.id}>
                       <Link
                         to={n.to}
-                        className="group flex h-8 items-center gap-2.5 rounded-md px-2.5 text-[13.5px] font-medium text-secondary transition-colors duration-150 ease-standard hover:bg-surface-hover hover:text-primary data-[status=active]:bg-surface-hover data-[status=active]:text-primary"
+                        className="group flex h-8 items-center gap-2.5 rounded-md px-2.5 text-[14px] font-medium text-secondary transition-colors duration-150 ease-standard hover:bg-surface-hover hover:text-primary data-[status=active]:bg-surface-hover data-[status=active]:text-primary"
                       >
                         <n.icon className="size-4 shrink-0 text-muted group-data-[status=active]:text-accent-fg" strokeWidth={1.75} aria-hidden="true" />
                         <span className="truncate">{n.label}</span>

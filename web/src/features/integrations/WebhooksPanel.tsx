@@ -68,6 +68,8 @@ export function WebhooksPanel({ selected, onSelect }: { selected?: string; onSel
       {
         id: 'name',
         header: 'Webhook',
+        // Takes the space the others leave, so a long URL is cut off instead of pushing columns out of view.
+        className: 'md:w-full md:max-w-0',
         cell: (w) => (
           <div className="min-w-0 py-1">
             <button type="button" onClick={() => onSelect(w.id)} className="block max-w-full truncate text-left text-[13px] font-medium text-primary hover:underline">
@@ -88,10 +90,10 @@ export function WebhooksPanel({ selected, onSelect }: { selected?: string; onSel
         id: 'events',
         header: 'Events',
         width: '12rem',
-        from: 'lg',
+        from: 'xl',
         cell: (w) => ((w.event_types ?? []).length ? <span className="block truncate font-mono text-[12px]">{(w.event_types ?? []).join(', ')}</span> : <span className="text-muted">All</span>),
       },
-      { id: 'privacy', header: 'Privacy', width: '6.5rem', from: 'lg', cell: (w) => privacyLabel(w.privacy) },
+      { id: 'privacy', header: 'Privacy', width: '6.5rem', from: 'xl', cell: (w) => privacyLabel(w.privacy) },
       {
         id: 'last',
         header: 'Last delivery',

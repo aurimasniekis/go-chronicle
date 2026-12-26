@@ -6,6 +6,12 @@ generated from Conventional Commits by the release workflow.
 
 ## [Unreleased]
 
+### Changed
+
+- On desktop the sidebar and page headers are roomier, and the Calendars and MCP & Events pages show their section's
+  icon beside the title. Where space is short, long names and addresses in tables are cut off, and the Users, API
+  Tokens, Audit Logs and Webhooks tables show their less important columns only in wider windows.
+
 ## [0.2.0] - 2026-12-18
 
 ### Added

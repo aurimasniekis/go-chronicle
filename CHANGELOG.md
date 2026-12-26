@@ -6,6 +6,8 @@ generated from Conventional Commits by the release workflow.
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-26
+
 ### Changed
 
 - On desktop the sidebar and page headers are roomier, and the Calendars and MCP & Events pages show their section's
@@ -109,7 +111,8 @@ generated from Conventional Commits by the release workflow.
   server start (it failed with `permission denied` on `/data/chronicle.db`). CI now smoke-tests the image with a fresh
   volume, a read-only root filesystem and dropped capabilities, and checks `/readyz`.
 
-[Unreleased]: https://github.com/aurimasniekis/go-chronicle/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/aurimasniekis/go-chronicle/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/aurimasniekis/go-chronicle/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/aurimasniekis/go-chronicle/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/aurimasniekis/go-chronicle/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/aurimasniekis/go-chronicle/releases/tag/v0.1.0

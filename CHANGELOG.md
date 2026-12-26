@@ -12,8 +12,8 @@ generated from Conventional Commits by the release workflow.
   icon beside the title. Where space is short, long names and addresses in tables are cut off, and the Users, API
   Tokens, Audit Logs and Webhooks tables show their less important columns only in wider windows.
 - The user dialog shows the sign-in method, two-factor state and creation date. Where API Tokens has no room for the
-  "Last used" column, the value stands beside the token hint (not on phones), and a cut-off token name can be read
-  from the keyboard. From tablet width up, a conflicting event's title on Approvals wraps.
+  "Last used" column, the value stands beside the token hint (not on phones), and from tablet width up a long token
+  name wraps instead of being cut off. From tablet width up, a conflicting event's title on Approvals wraps.
 
 ## [0.2.0] - 2026-12-18
 

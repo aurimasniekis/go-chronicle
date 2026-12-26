@@ -120,11 +120,12 @@ export function ProposalDetail({ proposal: p, calendars, prefs, canReview, busy,
               const cc = calendars.get(c.calendar_id)
               const s = Date.parse(c.start_at)
               return (
-                <li key={c.ref} className="flex items-center gap-2.5 bg-danger-soft px-3 py-2 text-[13px]">
+                <li key={c.ref} className="flex items-center gap-2.5 bg-danger-soft px-3 py-2 text-[13px] md:flex-wrap">
                   <TriangleAlert className="size-3.5 shrink-0 text-danger-fg" aria-hidden="true" />
                   <CalendarDot color={cc?.color} />
-                  <span className="min-w-0 flex-1 truncate text-primary">{c.private ? 'Busy' : c.title}</span>
-                  <span className="shrink-0 text-meta text-secondary tabular">
+                  {/* From md the title wraps, and the time moves to its own line before the title gets narrow. */}
+                  <span className="min-w-0 flex-1 truncate text-primary md:min-w-40 md:break-words md:whitespace-normal">{c.private ? 'Busy' : c.title}</span>
+                  <span className="shrink-0 text-meta text-secondary tabular md:ml-auto">
                     {shortDate(keyAt(s, prefs.timeZone))} · {clockRange(s, Date.parse(c.end_at), prefs)}
                   </span>
                 </li>

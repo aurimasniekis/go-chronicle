@@ -9,7 +9,7 @@ import { openPalette } from './palette'
 
 /** PageContainer is the content column: 1100 px, or 1600 px with `wide` for tables. */
 export function PageContainer({ className, wide, ...props }: React.ComponentProps<'div'> & { wide?: boolean }) {
-  return <div className={cn('mx-auto w-full px-4 sm:px-6 lg:px-8', wide ? 'max-w-[1600px]' : 'max-w-[1100px]', className)} {...props} />
+  return <div className={cn('mx-auto w-full px-4 sm:px-6 lg:px-10', wide ? 'max-w-[1600px]' : 'max-w-[1100px]', className)} {...props} />
 }
 
 interface PageHeaderProps {
@@ -38,7 +38,7 @@ export function PageHeader({ title, icon: Icon, description, eyebrow, actions, b
     document.title = `${title} · Chronicle`
   }, [title])
   return (
-    <header className={cn('pt-4 pb-4 md:pt-6 md:pb-5', className)}>
+    <header className={cn('pt-4 pb-4 md:pt-9 md:pb-6', className)}>
       {mobile && <CompactTitle title={title} target={titleRef} />}
       {back && (
         <Link to={back.to} className="-ml-1.5 mb-1 inline-flex h-9 items-center gap-0.5 rounded-md pr-2 text-[15px] text-accent-fg md:hidden">

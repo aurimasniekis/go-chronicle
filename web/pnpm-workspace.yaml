@@ -2,7 +2,7 @@ allowBuilds:
   esbuild: true
 
 # Dependabot alerts GHSA-g3hv-75wg-m249 and GHSA-c859-jr93-m5j4 (minimatch 7.0.0 up to 11.0.7).
-# glob 11.1.0 (via workbox-build, dev only) still uses minimatch 10, and no newer glob 11 uses minimatch 11,
-# so the override moves only the affected range to the 11.0.13 already in the lockfile.
+# glob 11 (via workbox-build, dev only) uses minimatch 10, and breaks with minimatch 11: its wildcards match nothing
+# and the service worker loses its precache. glob 14.0.9 depends on a fixed minimatch.
 overrides:
-  "minimatch@>=7.0.0 <11.0.8": 11.0.13
+  "workbox-build>glob": 14.0.9

@@ -6,7 +6,7 @@
   "packageManager": "pnpm@11.23.0",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && vite build && node -e \"require('fs').writeFileSync('../internal/webui/dist/.gitkeep','')\"",
+    "build": "tsc -b && vite build && node -e \"require('fs').writeFileSync('../internal/webui/dist/.gitkeep','')\" && node scripts/check-precache.mjs",
     "typecheck": "tsc -b --noEmit",
     "lint": "eslint .",
     "test": "vitest run",

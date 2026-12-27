@@ -12,6 +12,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"io"
@@ -405,6 +406,82 @@ func (c *Client) Find(ctx context.Context, calendarID, newID string) (*provider.
 	return obj, err
 }
 
+// NewRef is the path a create writes to.
+func (c *Client) NewRef(calendarID, newID string) string { return objectPath(calendarID, newID) }
+
+// Locate reads one object, nil when the server lists the calendar without it.
+func (c *Client) Locate(ctx context.Context, calendarID, ref string) (*provider.Object, error) {
+	obj, err := c.Get(ctx, calendarID, ref)
+	if provider.KindOf(err) != provider.KindNotFound {
+		return obj, err
+	}
+	listed, err := c.lists(ctx, calendarID, ref)
+	if err != nil {
+		return nil, err
+	}
+	if listed {
+		return nil, provider.Errorf(provider.KindTransient, "the server lists the event but does not return it")
+	}
+	return nil, nil
+}
+
+// lists tells whether the server's listing of a calendar has the object ref. A
+// listing counts only when it is complete and names the calendar itself.
+func (c *Client) lists(ctx context.Context, calendarID, ref string) (bool, error) {
+	req, err := http.NewRequestWithContext(ctx, "PROPFIND", c.resolve(calendarID), strings.NewReader(
+		`<?xml version="1.0" encoding="utf-8"?><propfind xmlns="DAV:"><prop><getetag/></prop></propfind>`))
+	if err != nil {
+		return false, err
+	}
+	req.Header.Set("Depth", "1")
+	req.Header.Set("Content-Type", "application/xml; charset=utf-8")
+	resp, err := c.hc.Do(req)
+	if err != nil {
+		return false, classify(err, false)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode/100 != 2 {
+		return false, provider.FromStatus(resp.StatusCode, "reading the calendar failed", resp.Header)
+	}
+	unreadable := provider.Errorf(provider.KindTransient, "the server returned no complete list of the calendar")
+	if resp.StatusCode != http.StatusMultiStatus {
+		return false, unreadable
+	}
+	var ms struct {
+		XMLName   xml.Name `xml:"DAV: multistatus"`
+		Responses []struct {
+			Hrefs  []string `xml:"DAV: href"`
+			Status string   `xml:"DAV: status"`
+		} `xml:"DAV: response"`
+	}
+	if err := xml.NewDecoder(io.LimitReader(resp.Body, 64<<20)).Decode(&ms); err != nil {
+		return false, unreadable
+	}
+	self, listed := false, false
+	for _, r := range ms.Responses {
+		for _, h := range r.Hrefs {
+			u, err := url.Parse(strings.TrimSpace(h))
+			if err != nil {
+				return false, unreadable
+			}
+			switch path.Base(u.Path) {
+			case path.Base(calendarID):
+				// Such as 507 when the server cuts the list off.
+				if f := strings.Fields(r.Status); len(f) > 1 && f[1][0] != '2' {
+					return false, unreadable
+				}
+				self = true
+			case path.Base(ref):
+				listed = true
+			}
+		}
+	}
+	if !self {
+		return false, unreadable
+	}
+	return listed, nil
+}
+
 func (c *Client) resolve(ref string) string {
 	if strings.HasPrefix(ref, "/") {
 		return c.origin.String() + ref
@@ -475,23 +552,27 @@ func (c *Client) put(ctx context.Context, ref, etag string, cal *ical.Calendar) 
 	return c.objectOf(ref, newTag, raw)
 }
 
-func (c *Client) remove(ctx context.Context, ref, etag string) error {
+// remove deletes an object. missing: the server does not find it.
+func (c *Client) remove(ctx context.Context, ref, etag string) (missing bool, err error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, c.resolve(ref), nil)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if etag != "" {
 		req.Header.Set("If-Match", etag)
 	}
 	resp, err := c.hc.Do(req)
 	if err != nil {
-		return classify(err, true)
+		return false, classify(err, true)
 	}
 	_ = resp.Body.Close()
-	if resp.StatusCode/100 != 2 && resp.StatusCode != http.StatusNotFound {
-		return provider.FromStatus(resp.StatusCode, "the server refused to delete the event", resp.Header)
+	if resp.StatusCode == http.StatusNotFound {
+		return true, nil
 	}
-	return nil
+	if resp.StatusCode/100 != 2 {
+		return false, provider.FromStatus(resp.StatusCode, "the server refused to delete the event", resp.Header)
+	}
+	return false, nil
 }
 
 // Apply makes a change.
@@ -547,10 +628,11 @@ func (c *Client) change(ctx context.Context, m provider.Mutation, w *timeWriter,
 		scope = calendar.ScopeEntireSeries
 	}
 	if scope == calendar.ScopeEntireSeries && m.Op == "delete" {
-		if err := c.remove(ctx, m.Target.Ref, m.Target.ETag); err != nil {
+		missing, err := c.remove(ctx, m.Target.Ref, m.Target.ETag)
+		if err != nil {
 			return provider.Result{}, err
 		}
-		return provider.Result{Deleted: []string{m.Target.Ref}, UID: m.UID}, nil
+		return provider.Result{Deleted: []string{m.Target.Ref}, Missing: missing, UID: m.UID}, nil
 	}
 	switch scope {
 	case calendar.ScopeEntireSeries:

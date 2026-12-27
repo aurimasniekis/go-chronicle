@@ -164,16 +164,16 @@ func New(ctx context.Context, cfg config.Config, o Options) (*App, error) {
 	a.Push = push.New(st, a.Catalog, cfg.PublicURL(), o.Log)
 	a.Push.Provider, a.Push.Synced = a.Connector.Provider, a.Syncer.Wake
 	a.Catalog.Changed = func(accountID string) { a.Connector.Invalidate(accountID); a.Syncer.Wake(); a.Push.Wake() }
-	a.Proposals = proposals.New(st, a.Catalog, a.Connector, a.Events, a.Agenda, a.Publisher, o.Log)
+	if a.Clients, err = clients.New(st, a.Catalog); err != nil {
+		return nil, errors.Join(err, st.Close())
+	}
+	a.Proposals = proposals.New(st, a.Catalog, a.Clients, a.Connector, a.Events, a.Agenda, a.Publisher, o.Log)
 	a.Proposals.Window = func() eventstore.Window {
 		cfg, _ := settings.Get[settings.Sync](context.Background(), st.Read())
 		return syncer.Window(cfg, time.Now())
 	}
 	public := strings.TrimSuffix(cfg.PublicURL(), "/")
 	a.Proposals.URL = func(id string) string { return public + "/?proposal=" + id }
-	if a.Clients, err = clients.New(st, a.Catalog); err != nil {
-		return nil, errors.Join(err, st.Close())
-	}
 	if err := a.wire(ctx, o); err != nil {
 		return nil, errors.Join(err, st.Close())
 	}

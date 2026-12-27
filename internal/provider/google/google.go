@@ -208,6 +208,32 @@ func (c *Client) Find(ctx context.Context, calendarID, newID string) (*provider.
 	return obj, err
 }
 
+// NewRef is the ID a create asks for.
+func (c *Client) NewRef(_, newID string) string { return newID }
+
+// Locate reads one event, nil when it is deleted: Google keeps it as cancelled
+// or does not find it in a calendar whose events the account can read.
+func (c *Client) Locate(ctx context.Context, calendarID, ref string) (*provider.Object, error) {
+	obj, err := c.Get(ctx, calendarID, ref)
+	if provider.KindOf(err) == provider.KindNotFound {
+		list, lerr := c.svc.Events.List(calendarID).MaxResults(1).Fields("accessRole").Context(ctx).Do()
+		if lerr != nil {
+			return nil, classify(lerr, false)
+		}
+		if list.AccessRole == "none" || list.AccessRole == "freeBusyReader" {
+			return nil, provider.Errorf(provider.KindForbidden, "the account cannot read the events of the calendar")
+		}
+		// Again, as the calendar may have been out of reach before.
+		if obj, err = c.Get(ctx, calendarID, ref); provider.KindOf(err) == provider.KindNotFound {
+			return nil, nil
+		}
+	}
+	if err != nil || obj.Events[0].Status == calendar.StatusCancelled {
+		return nil, err
+	}
+	return obj, nil
+}
+
 func sendUpdates(s string) string {
 	switch s {
 	case "all":
@@ -254,8 +280,10 @@ func (c *Client) create(ctx context.Context, m provider.Mutation) (provider.Resu
 		// The ID is taken: an earlier attempt made the event.
 		var ge *googleapi.Error
 		if errors.As(err, &ge) && ge.Code == http.StatusConflict && g.Id != "" {
+			// A cancelled event is one deleted since: the create did not
+			// succeed, so a move keeps its original.
 			obj, gerr := c.Get(ctx, m.CalendarID, g.Id)
-			if gerr == nil {
+			if gerr == nil && obj.Events[0].Status != calendar.StatusCancelled {
 				return provider.Result{Objects: []provider.Object{*obj}, UID: obj.Events[0].UID}, nil
 			}
 		}
@@ -380,7 +408,7 @@ func (c *Client) delete(ctx context.Context, m provider.Mutation) (provider.Resu
 		}
 		if err := call.Do(); err != nil {
 			if provider.KindOf(classify(err, false)) == provider.KindNotFound {
-				return provider.Result{Deleted: []string{seriesID}}, nil
+				return provider.Result{Deleted: []string{seriesID}, Missing: true}, nil
 			}
 			return provider.Result{}, classify(err, true)
 		}

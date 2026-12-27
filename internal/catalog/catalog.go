@@ -661,7 +661,7 @@ func (c *Catalog) Calendars(ctx context.Context, f CalendarFilter) ([]Calendar, 
 	if err != nil {
 		return nil, err
 	}
-	stale, err := c.staleAfter(ctx)
+	stale, err := staleAfter(ctx, c.st.Read())
 	if err != nil {
 		return nil, err
 	}
@@ -671,8 +671,8 @@ func (c *Catalog) Calendars(ctx context.Context, f CalendarFilter) ([]Calendar, 
 	return list, nil
 }
 
-func (c *Catalog) staleAfter(ctx context.Context) (time.Duration, error) {
-	s, err := settings.Get[settings.Sync](ctx, c.st.Read())
+func staleAfter(ctx context.Context, q settings.Querier) (time.Duration, error) {
+	s, err := settings.Get[settings.Sync](ctx, q)
 	return time.Duration(s.StaleMinutes) * time.Minute, err
 }
 
@@ -685,14 +685,23 @@ func isStale(c Calendar, after time.Duration) bool {
 
 // Calendar reads a calendar by ID or alias.
 func (c *Catalog) Calendar(ctx context.Context, ref string) (Calendar, error) {
-	cal, err := scanCalendar(c.st.Read().QueryRowContext(ctx, `SELECT `+calendarCols+calendarFrom+` WHERE c.id = ? OR c.alias = ?`, ref, ref))
+	return c.calendar(ctx, c.st.Read(), ref, `c.id = ?1 OR c.alias = ?1`)
+}
+
+// CalendarTx reads a calendar by ID, as stored in tx.
+func (c *Catalog) CalendarTx(ctx context.Context, tx *sqlitedb.Tx, id string) (Calendar, error) {
+	return c.calendar(ctx, tx, id, `c.id = ?1`)
+}
+
+func (c *Catalog) calendar(ctx context.Context, q settings.Querier, ref, where string) (Calendar, error) {
+	cal, err := scanCalendar(q.QueryRowContext(ctx, `SELECT `+calendarCols+calendarFrom+` WHERE `+where, ref))
 	if errors.Is(err, sql.ErrNoRows) {
 		return cal, apperr.New(apperr.CodeNotFound, "calendar %q not found", ref)
 	}
 	if err != nil {
 		return cal, err
 	}
-	stale, err := c.staleAfter(ctx)
+	stale, err := staleAfter(ctx, q)
 	cal.Sync.Stale = isStale(cal, stale)
 	return cal, err
 }

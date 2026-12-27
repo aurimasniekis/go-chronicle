@@ -14,13 +14,18 @@
 //	pending ──approve──▶ approved ──▶ applying ──▶ applied
 //	   │                                  │  └─────▶ failed ──retry──▶ approved
 //	   ├──reject──▶ rejected               └────────▶ stale
-//	   ├──withdraw▶ withdrawn
+//	   ├──withdraw▶ withdrawn ◀──stop── approved (by the policy alone)
 //	   ├──expire──▶ expired
 //	   └──(event changed)──▶ stale
 //
 // applying survives a crash or a timeout of the provider: the execution row
 // then is "uncertain", and the reconciler asks the provider what happened
 // before anything is tried again.
+//
+// Right before the provider is called, a change that only the policy approved
+// is decided again: when the client or its token does not work, or the policy
+// would not approve the change, it is stopped and becomes withdrawn. What a
+// person approved is written.
 package proposals
 
 import (
@@ -40,6 +45,7 @@ import (
 	"github.com/aurimasniekis/go-chronicle/internal/agenda"
 	"github.com/aurimasniekis/go-chronicle/internal/calendar"
 	"github.com/aurimasniekis/go-chronicle/internal/catalog"
+	"github.com/aurimasniekis/go-chronicle/internal/clients"
 	"github.com/aurimasniekis/go-chronicle/internal/connector"
 	"github.com/aurimasniekis/go-chronicle/internal/eventstore"
 	"github.com/aurimasniekis/go-chronicle/internal/publish"
@@ -82,6 +88,10 @@ const (
 	OpMove    = "move"
 	OpRespond = "respond"
 )
+
+// toolFor is the MCP tool that asks for an operation.
+var toolFor = map[string]string{OpCreate: "create_event", OpUpdate: "update_event", OpDelete: "delete_event",
+	OpMove: "move_event", OpRespond: "respond_to_event"}
 
 // Actor is who did something to a proposal.
 type Actor struct {
@@ -175,6 +185,17 @@ type Proposal struct {
 	baseHash string
 	baseETag string
 	idemKey  string
+	// tokenID is the client token the change was asked for with.
+	tokenID string
+}
+
+// policyApproval is DecidedBy of a change the calendar's policy approved.
+const policyApproval = "policy:auto_approve"
+
+// requester is the JSON of the requester column.
+type requester struct {
+	Actor
+	TokenID string `json:"token_id,omitempty"`
 }
 
 // VersionOf is the ETag source.
@@ -192,6 +213,7 @@ type HistoryEntry struct {
 type Service struct {
 	st        *store.Store
 	cat       *catalog.Catalog
+	clients   *clients.Service
 	conn      *connector.Connector
 	events    *eventstore.Store
 	agenda    *agenda.Agenda
@@ -207,9 +229,9 @@ type Service struct {
 }
 
 // New returns the service.
-func New(st *store.Store, cat *catalog.Catalog, conn *connector.Connector, events *eventstore.Store, ag *agenda.Agenda, pub *publish.Publisher,
-	log *slog.Logger) *Service {
-	return &Service{st: st, cat: cat, conn: conn, events: events, agenda: ag, publisher: pub, log: log, Now: time.Now, wake: make(chan struct{}, 1),
+func New(st *store.Store, cat *catalog.Catalog, cls *clients.Service, conn *connector.Connector, events *eventstore.Store, ag *agenda.Agenda,
+	pub *publish.Publisher, log *slog.Logger) *Service {
+	return &Service{st: st, cat: cat, clients: cls, conn: conn, events: events, agenda: ag, publisher: pub, log: log, Now: time.Now, wake: make(chan struct{}, 1),
 		URL: func(string) string { return "" }, Window: func() eventstore.Window { return eventstore.Window{} }}
 }
 
@@ -230,18 +252,20 @@ type stored struct {
 
 func scan(r interface{ Scan(...any) error }) (Proposal, error) {
 	var p Proposal
-	var requester, request, changes, conflicts string
+	var by requester
+	var asked, request, changes, conflicts string
 	var original, proposed sql.NullString
 	var rid string
 	var start, end, decided, expires, created, updated int64
 	err := r.Scan(&p.ID, &p.Number, &p.Operation, &p.CalendarID, &p.Calendar, &p.TargetID, &p.Target, &p.EventID, &rid, &p.Scope, &p.ClientID,
-		&requester, &p.Status, &p.Title, &start, &end, &original, &proposed, &request, &changes, &conflicts, &p.baseETag, &p.baseHash,
+		&asked, &p.Status, &p.Title, &start, &end, &original, &proposed, &request, &changes, &conflicts, &p.baseETag, &p.baseHash,
 		&p.EffectiveAccess, &p.SendUpdates, &p.Justification, &p.CorrelationID, &p.idemKey, &p.Edited, &p.DecidedBy, &decided, &p.DecisionReason,
 		&p.ResultEventID, &p.LastError, &expires, &created, &updated, &p.Version)
 	if err != nil {
 		return p, err
 	}
-	_ = json.Unmarshal([]byte(requester), &p.Requester)
+	_ = json.Unmarshal([]byte(asked), &by)
+	p.Requester, p.tokenID = by.Actor, by.TokenID
 	_ = json.Unmarshal([]byte(request), &p.Request)
 	_ = json.Unmarshal([]byte(changes), &p.Changes)
 	_ = json.Unmarshal([]byte(conflicts), &p.Conflicts)

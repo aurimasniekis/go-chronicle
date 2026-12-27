@@ -331,7 +331,7 @@ other than `a-z 0-9 _ -` replaced by `_`. Example:
 | `chronicle.proposal.failed.v1` | `proposal.failed` | Applying failed. |
 | `chronicle.proposal.stale.v1` | `proposal.stale` | The event changed after the proposal was made. |
 | `chronicle.proposal.expired.v1` | `proposal.expired` | Not decided in time. |
-| `chronicle.proposal.withdrawn.v1` | `proposal.withdrawn` | The client withdrew it. |
+| `chronicle.proposal.withdrawn.v1` | `proposal.withdrawn` | The client withdrew it, or it was approved by the policy and stopped before it was written. |
 | `chronicle.calendar.sync_failed.v1` | `calendar.sync_failed` | Synchronizing a calendar started failing (first failure only). |
 | `chronicle.calendar.sync_recovered.v1` | `calendar.sync_recovered` | A failing calendar synchronized again. |
 | `chronicle.calendar.policy_changed.v1` | `calendar.policy_changed` | A calendar's MCP policy level changed, its own or its account's. |

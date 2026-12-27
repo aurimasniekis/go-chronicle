@@ -36,9 +36,14 @@ type writableGoogle struct {
 	failing atomic.Bool
 	// during runs once, while a code is exchanged.
 	during func()
+	// events, when set, answers for calendars and events.
+	events *googleEvents
 }
 
 func (g *writableGoogle) RoundTrip(r *http.Request) (*http.Response, error) {
+	if g.events != nil && (r.URL.Path == "/users/me/calendarList" || strings.HasPrefix(r.URL.Path, "/calendars/")) {
+		return g.events.RoundTrip(r)
+	}
 	answer := func(status int, v any) (*http.Response, error) {
 		rec := httptest.NewRecorder()
 		rec.Header().Set("Content-Type", "application/json")

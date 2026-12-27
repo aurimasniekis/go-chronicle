@@ -82,6 +82,9 @@ func (a *api) result(ctx context.Context, c clients.Client, p proposals.Proposal
 		out.Body.Outcome, out.Body.Message = "expired", "Nobody decided in time, so the change expired; nothing changed."
 	case proposals.Withdrawn:
 		out.Body.Outcome, out.Body.Message = "withdrawn", "The proposal was withdrawn; nothing changed."
+		if !p.DecidedAt.IsZero() {
+			out.Body.Message = "The change was approved but not applied: " + p.LastError + "."
+		}
 	default:
 		out.Body.Outcome, out.Body.Message = "failed", cmp.Or(p.LastError, "The change could not be applied; see get_proposal.")
 	}
@@ -91,7 +94,7 @@ func (a *api) result(ctx context.Context, c clients.Client, p proposals.Proposal
 // submit runs a change for a client.
 func (a *api) submit(ctx context.Context, c clients.Client, req proposals.Request, common Common) (*ChangeResult, error) {
 	req.SendUpdates = common.SendUpdates
-	sub := proposals.Submission{Request: req, Requester: proposals.Actor{Kind: "client", ID: c.ID, Name: c.Name}, ClientID: c.ID,
+	sub := proposals.Submission{Request: req, Requester: proposals.Actor{Kind: "client", ID: c.ID, Name: c.Name}, ClientID: c.ID, TokenID: c.TokenID(),
 		Justification: common.Justification, CorrelationID: common.CorrelationID, IdempotencyKey: strings.TrimSpace(common.IdempotencyKey)}
 	acc, err := a.Clients.AccessTo(ctx, c, req.Calendar)
 	if err != nil {

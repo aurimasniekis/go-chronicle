@@ -105,7 +105,8 @@ type api struct {
 }
 
 // add registers an operation: the tool of the same name. The handler gets
-// the client; every call is logged.
+// the client; every call is logged. What the handler writes is confirmed as the
+// client's in its transaction.
 func add[I, O any](a *api, op huma.Operation, class mcpserver.Class, h func(ctx context.Context, c clients.Client, in *I) (*O, error)) {
 	if op.Extensions == nil {
 		op.Extensions = map[string]any{}
@@ -121,12 +122,12 @@ func add[I, O any](a *api, op huma.Operation, class mcpserver.Class, h func(ctx 
 			if !ok {
 				return nil, humakit.Problem(apperr.New(apperr.CodeUnauthenticated, "send an MCP client token"))
 			}
-			if len(c.Tools) > 0 && !slices.Contains(c.Tools, op.OperationID) {
+			if err := c.MayUse(op.OperationID); err != nil {
 				svc.Log(ctx, c.ID, op.OperationID, "forbidden", http.StatusForbidden, 0, "")
-				return nil, humakit.Problem(apperr.New(apperr.CodeForbidden, "this client may not use %s", op.OperationID))
+				return nil, humakit.Problem(err)
 			}
 			start := time.Now()
-			out, err := h(ctx, c, in)
+			out, err := h(svc.ForCaller(ctx, c, op.OperationID), c, in)
 			status, outcome := http.StatusOK, "ok"
 			if err != nil {
 				status, outcome = apperr.HTTPStatus(apperr.CodeOf(err)), string(apperr.CodeOf(err))

@@ -236,7 +236,7 @@ A change returns `ChangeResult`:
 | `stale` | `stale` | The event changed after it was read; read it again and make a new request. |
 | `rejected` | `rejected` | A person rejected it (a replayed idempotency key returns the earlier proposal); `message` has their reason. |
 | `expired` | `expired` | Nobody decided before the approval deadline. |
-| `withdrawn` | `withdrawn` | The client, or the client's removal, withdrew it. |
+| `withdrawn` | `withdrawn` | The client, or the client's removal, withdrew it, or Chronicle stopped it before writing (see [below](#approval-and-writing)); `message` says why. |
 | `failed` | `failed` | The provider refused or the change could not be applied; `message` has the error. |
 
 The proposal life cycle:
@@ -245,7 +245,7 @@ The proposal life cycle:
 pending ──approve──▶ approved ──▶ applying ──▶ applied
    │                                  │  └─────▶ failed ──retry──▶ approved
    ├──reject──▶ rejected               └────────▶ stale
-   ├──withdraw▶ withdrawn
+   ├──withdraw▶ withdrawn ◀──stop── approved (by the policy alone)
    ├──expire──▶ expired
    └──(event changed)──▶ stale
 ```
@@ -257,11 +257,13 @@ pending ──approve──▶ approved ──▶ applying ──▶ applied
   conflict or a missing event also ends `stale`. Pending proposals are
   checked every 30 s and become stale when their event changes or
   disappears.
+- **Stopped changes.** See [Approval and writing](#approval-and-writing).
 - **Uncertain results.** A change execution row is written before the
   provider is called. If the answer is lost, the proposal stays `applying`
   and the reconciler asks the provider: creates are looked up by their
-  stable new ID; other changes compare the provider's current ETag with the
-  stored one and either retry, mark the proposal applied, or mark it stale.
+  stable new ID; a move is looked up there and at the original; other changes
+  compare the provider's current ETag with the stored one and either retry,
+  mark the proposal applied, or mark it stale.
 - **Expiry.** Pending proposals expire after **Settings → Approvals → Expire
   hours** (default 72; 0 = never), and, with *Expire past* (default on), once
   the start time stored with the proposal has passed.
@@ -269,6 +271,61 @@ pending ──approve──▶ approved ──▶ applying ──▶ applied
   client's version is kept beside the reviewer's), reject with a reason, or
   retry failed proposals. Clients cannot decide proposals: there is no tool
   for it and client tokens are refused by the admin API.
+
+### Approval and writing
+
+A client's change is confirmed twice from what is stored at that moment, in
+the same transaction as the step it allows.
+
+1. **When the proposal is stored** (or withdrawn by the client): the client is
+   on and not expired, its token works, and it may use the tool. Its access to
+   the calendar, for a move to both, decides whether the change is refused,
+   waits for approval or is approved. A refusal answers `401`, `403` or `404`,
+   stores nothing and is logged as `change.refused`. A repeated idempotency key
+   returns the first proposal.
+2. **Right before the provider is asked to write**, by who approved it:
+   - *A person approved it*, or retried it after it failed: it is written,
+     whatever happened to the client.
+   - *Only the policy approved it*: it is written while the client and its token
+     work, it may use the tool, and the policy would still approve it for this
+     client. Otherwise it ends `withdrawn`, with the reason in the proposal,
+     its history and the audit entry `proposal.withdrawn`.
+
+When the provider's answer was lost, Chronicle first finds out what happened
+there. A change that arrived is `applied`, a move too once its original is
+gone. Writing again counts as a new write, so the second check applies. A move
+stopped with the copy made and the original in place leaves the event in both
+calendars; the reason names them, so that a person can delete the extra copy.
+Where Chronicle has not asked the providers, the reason says that the event may
+be in both calendars. A move whose copy was deleted at Google ends `stale`, or
+`withdrawn` with the client off, with the original in place.
+
+A provider can carry out a step of a move and still answer with an error, so
+after an error answer Chronicle asks what both calendars hold. The original and
+the copy are each there, gone or unknown. An event is gone when Google has it as
+cancelled, or when it is not found while its calendar can be read; a calendar
+that is out of reach leaves it unknown.
+
+| Original | Copy | The move ends |
+| --- | --- | --- |
+| gone | there | `applied` |
+| there | there | `failed` or `stale`; the reason names both calendars and the extra copy |
+| there | gone | `failed` or `stale`; the event is still in its calendar |
+| gone | gone | `stale`; the event is in neither calendar |
+| either unknown | | `failed`; the event may be in both calendars: check them |
+
+- After a server error (5xx) to the delete of the original, the delete can still
+  finish, so an original that is there counts as "may be in both calendars".
+- Before you delete an extra copy, check that the original is still there.
+- When the answer was lost and a calendar cannot be read, the move stays
+  `applying` and Chronicle asks again. An hour after the last attempt it ends
+  `failed` and can be retried.
+- A half-done move whose original changed, or whose calendar Chronicle cannot
+  write to, names both calendars and the extra copy too.
+- When Chronicle finds an unfinished move with both events gone, it writes
+  nothing. A person's retry of a failed move writes the event to the target
+  calendar unless the copy is there or was deleted at Google. It makes no second
+  copy.
 
 <!-- #endregion outcomes -->
 

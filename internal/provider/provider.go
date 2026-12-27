@@ -127,6 +127,9 @@ type Result struct {
 	Objects []Object
 	// Deleted are refs of removed objects.
 	Deleted []string
+	// Missing: the provider answered a delete that it does not find the
+	// object, which Deleted then names.
+	Missing bool
 	// UID and RecurrenceID name the component the change produced.
 	UID          string
 	RecurrenceID string
@@ -143,6 +146,13 @@ type Provider interface {
 	// Find reads the object a create with this NewID made, if any: how an
 	// uncertain create is reconciled. It returns nil, nil when none exists.
 	Find(ctx context.Context, calendarID, newID string) (*Object, error)
+	// NewRef is the ref of the object a create with this NewID makes.
+	NewRef(calendarID, newID string) string
+	// Locate reads one object, and returns nil, nil only when it is known not
+	// to exist: the calendar can be read at that moment and does not hold it.
+	// Any error means that the provider cannot tell. Not finding the object
+	// alone proves nothing, as a calendar that is out of reach answers the same.
+	Locate(ctx context.Context, calendarID, ref string) (*Object, error)
 	// Apply makes the change, conditionally on the target's ETag.
 	Apply(ctx context.Context, m Mutation) (Result, error)
 }

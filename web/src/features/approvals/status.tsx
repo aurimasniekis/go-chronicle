@@ -28,7 +28,7 @@ export const STATUSES: Record<ProposalStatus, { label: string; tone: Tone; descr
   applying: { label: 'Applying', tone: 'accent', description: 'Being written to the calendar.' },
   applied: { label: 'Applied', tone: 'success', description: 'The change is in the calendar.' },
   rejected: { label: 'Rejected', tone: 'neutral', description: 'Turned down.' },
-  withdrawn: { label: 'Withdrawn', tone: 'neutral', description: 'The client took it back.' },
+  withdrawn: { label: 'Withdrawn', tone: 'neutral', description: 'The client took it back, or it was stopped before it was written.' },
   expired: { label: 'Expired', tone: 'neutral', description: 'Nobody decided in time.' },
   stale: { label: 'Stale', tone: 'warning', description: 'The event changed after the proposal was made, so it was not applied.' },
   failed: { label: 'Failed', tone: 'danger', description: 'The provider refused the change.' },

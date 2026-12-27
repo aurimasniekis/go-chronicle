@@ -32,6 +32,18 @@ generated from Conventional Commits by the release workflow.
   the moment of saving, the session or token works, the account is enabled and the permission is held. Otherwise the
   request is refused with 401 or 403, nothing is stored or sent out, and the audit log records `change.refused`.
   Creating and revoking your own API tokens needs a live session and an enabled account in the same way.
+- A change of an MCP client is stored only if, at the moment of saving, the client is on and not expired, its token
+  works, it may use the tool, and its access to every calendar involved allows the change. When that access asks for
+  approval, the change waits for it. Otherwise the request is refused, nothing is stored or written to a calendar, and
+  the audit log records `change.refused`.
+- A change that only the calendar's policy approved is checked again right before it is written: the client and its
+  token have to work, and the policy has to approve the change for this client. Otherwise it ends as `withdrawn` with
+  the reason, and the audit log records `proposal.withdrawn`. A change that a person approved, or retried after it
+  failed, is written.
+- A change whose outcome at the provider is unknown is written again when the provider has no trace of it, while other
+  work on that calendar goes on.
+- Deleting an MCP client revokes every token it has at that moment, and a token is issued only for a client that exists
+  when the token is stored.
 - When reading the roles fails after an account changed, Chronicle tries again until the permissions in use follow the
   stored roles.
 - Issuing, renaming, expiring or revoking an MCP client token, and deleting a client, takes effect only together with

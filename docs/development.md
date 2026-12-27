@@ -112,6 +112,8 @@ Both suites skip unless `CHRONICLE_TEST_CALDAV_URL` is set.
   a stale proposal is not applied; a rejected delete keeps the event;
   auto-approve; hidden and availability-only calendars; the MCP endpoint
   (401 without or with a bad token, `tools/list`, `tools/call`).
+  `client_caller_test.go` changes a client's access right before a write, for
+  every operation; its Google half runs without a CalDAV server.
 
 ### Web
 

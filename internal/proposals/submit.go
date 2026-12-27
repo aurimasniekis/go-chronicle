@@ -1,6 +1,7 @@
 package proposals
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -18,6 +19,7 @@ import (
 	"github.com/aurimasniekis/go-chronicle/internal/agenda"
 	"github.com/aurimasniekis/go-chronicle/internal/calendar"
 	"github.com/aurimasniekis/go-chronicle/internal/catalog"
+	"github.com/aurimasniekis/go-chronicle/internal/clients"
 	"github.com/aurimasniekis/go-chronicle/internal/policy"
 	"github.com/aurimasniekis/go-chronicle/internal/provider"
 	"github.com/aurimasniekis/go-chronicle/internal/settings"
@@ -117,11 +119,12 @@ func keepDuration(ev *calendar.Event, start calendar.EventTime, loc *time.Locati
 type Submission struct {
 	Request   Request
 	Requester Actor
-	// ClientID is set for MCP clients.
-	ClientID string
+	// ClientID and TokenID, the token of the request, are set for MCP clients.
+	ClientID, TokenID string
 	// Access is the requester's effective access to the calendar (and
 	// TargetAccess to the destination of a move). People use the policy
-	// they configured: auto-approve, unless the reviewer asks otherwise.
+	// they configured: auto-approve, unless the reviewer asks otherwise. A
+	// client's access is read again when the proposal is stored.
 	Access, TargetAccess policy.Access
 	Justification        string
 	CorrelationID        string
@@ -481,6 +484,48 @@ func changeOf(req Request, pl *plan, clientID string, conflicts bool) policy.Cha
 	return ch
 }
 
+// decide asks the policy about a change, with the requester's access to the
+// calendars of pl (target: of a move).
+func decide(req Request, pl *plan, clientID string, conflicts bool, access, target policy.Access) policy.Decision {
+	ch := changeOf(req, pl, clientID, conflicts)
+	if req.Operation != OpMove {
+		return policy.Decide(access, pl.cal.Restrictions, ch)
+	}
+	out, in := ch, ch
+	out.Op, in.Op = policy.OpMoveOut, policy.OpMoveIn
+	return policy.Combine(policy.Decide(access, pl.cal.Restrictions, out), policy.Decide(target, pl.target.Restrictions, in))
+}
+
+// decideTx is decide for an MCP client, with its access and the calendars as
+// stored in tx. It returns the access to the calendar changed too.
+func (s *Service) decideTx(ctx context.Context, tx *sqlitedb.Tx, req Request, pl *plan, clientID string, conflicts bool) (policy.Decision, policy.Access, error) {
+	from, err := s.clients.AccessTx(ctx, tx, clientID, pl.cal.ID)
+	if err != nil {
+		return policy.Decision{}, "", err
+	}
+	stored := *pl
+	stored.cal = from.Calendar
+	var to clients.Access
+	if req.Operation == OpMove {
+		if to, err = s.clients.AccessTx(ctx, tx, clientID, pl.target.ID); err != nil {
+			return policy.Decision{}, "", err
+		}
+		stored.target = to.Calendar
+	}
+	return decide(req, &stored, clientID, conflicts, from.Effective, to.Effective), from.Effective, nil
+}
+
+// refusal is the answer to a change the policy refuses, else nil.
+func refusal(d policy.Decision) *apperr.Error {
+	switch {
+	case d.NotFound:
+		return apperr.New(apperr.CodeNotFound, "calendar not found")
+	case d.Outcome == policy.Refused:
+		return apperr.New(apperr.CodeForbidden, "%s", d.Reason)
+	}
+	return nil
+}
+
 // requestHash identifies a request for idempotency.
 func requestHash(sub Submission) string {
 	b, _ := json.Marshal(struct {
@@ -532,20 +577,9 @@ func (s *Service) Submit(ctx context.Context, sub Submission) (Proposal, error) 
 	if err != nil {
 		return Proposal{}, err
 	}
-	ch := changeOf(req, pl, sub.ClientID, len(conflicts) > 0)
-	var d policy.Decision
-	if req.Operation == OpMove {
-		out, in := ch, ch
-		out.Op, in.Op = policy.OpMoveOut, policy.OpMoveIn
-		d = policy.Combine(policy.Decide(sub.Access, pl.cal.Restrictions, out), policy.Decide(sub.TargetAccess, pl.target.Restrictions, in))
-	} else {
-		d = policy.Decide(sub.Access, pl.cal.Restrictions, ch)
-	}
-	switch {
-	case d.NotFound:
-		return Proposal{}, apperr.New(apperr.CodeNotFound, "calendar not found")
-	case d.Outcome == policy.Refused:
-		return Proposal{}, apperr.New(apperr.CodeForbidden, "%s", d.Reason)
+	d := decide(req, pl, sub.ClientID, len(conflicts) > 0, sub.Access, sub.TargetAccess)
+	if no := refusal(d); no != nil {
+		return Proposal{}, no
 	}
 	cfg, err := settings.Get[settings.Approvals](ctx, s.st.Read())
 	if err != nil {
@@ -554,15 +588,6 @@ func (s *Service) Submit(ctx context.Context, sub Submission) (Proposal, error) 
 	id, err := ulid.NewPrefixed("prp")
 	if err != nil {
 		return Proposal{}, err
-	}
-	status := Pending
-	if d.Outcome == policy.Apply {
-		status = Approved
-	}
-	now := s.Now()
-	var expires int64
-	if status == Pending && cfg.ExpireHours > 0 {
-		expires = now.Add(time.Duration(cfg.ExpireHours) * time.Hour).UnixMilli()
 	}
 	baseHash, baseETag := "", ""
 	if pl.before != nil {
@@ -584,7 +609,7 @@ func (s *Service) Submit(ctx context.Context, sub Submission) (Proposal, error) 
 	} else if pl.shown != nil {
 		title = pl.shown.Title
 	}
-	requester, _ := json.Marshal(sub.Requester)
+	asked, _ := json.Marshal(requester{sub.Requester, sub.TokenID})
 	reqJSON, _ := json.Marshal(req)
 	changesJSON, _ := json.Marshal(changes)
 	conflictsJSON, _ := json.Marshal(conflicts)
@@ -601,16 +626,30 @@ func (s *Service) Submit(ctx context.Context, sub Submission) (Proposal, error) 
 	if sub.ClientID != "" {
 		clientID = sub.ClientID
 	}
-	decidedBy, reason := "", d.Reason
-	if status == Approved {
-		decidedBy = "policy:auto_approve"
-		reason = "the calendar applies this client's changes without approval"
-		if sub.Requester.Kind == "user" {
-			decidedBy = "user:" + sub.Requester.Name
-			reason = "made by a person"
-		}
-	}
+	status := Pending
 	err = s.st.Tx(ctx, "proposal.create", func(tx *sqlitedb.Tx) error {
+		if sub.ClientID != "" {
+			if used, err := keyUsed(ctx, tx, sub); err != nil || used {
+				return cmp.Or(err, errReplay)
+			}
+			var err error
+			if d, sub.Access, err = s.decideTx(ctx, tx, req, pl, sub.ClientID, len(conflicts) > 0); err != nil {
+				return err
+			}
+			if no := refusal(d); no != nil {
+				return &store.Refused{Reason: "calendar_access", Answer: no}
+			}
+		}
+		decidedBy, reason, expires := "", d.Reason, int64(0)
+		switch {
+		case d.Outcome == policy.Apply:
+			status, decidedBy, reason = Approved, policyApproval, "the calendar applies this client's changes without approval"
+			if sub.Requester.Kind == "user" {
+				decidedBy, reason = "user:"+sub.Requester.Name, "made by a person"
+			}
+		case cfg.ExpireHours > 0:
+			expires = s.Now().Add(time.Duration(cfg.ExpireHours) * time.Hour).UnixMilli()
+		}
 		var number int64
 		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(number), 0) + 1 FROM proposals`).Scan(&number); err != nil {
 			return err
@@ -623,7 +662,7 @@ func (s *Service) Submit(ctx context.Context, sub Submission) (Proposal, error) 
 			client_id, requester, status, title, start_at, end_at, original, proposed, request, changes, conflicts, base_etag, base_hash,
 			effective_access, send_updates, justification, correlation_id, idempotency_key, decided_by, decided_at, decision_reason, expires_at,
 			created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			id, number, req.Operation, pl.cal.ID, targetID, eventID, pl.recurrenceID, pl.scope, clientID, string(requester), string(status), title,
+			id, number, req.Operation, pl.cal.ID, targetID, eventID, pl.recurrenceID, pl.scope, clientID, string(asked), string(status), title,
 			pl.start.UnixMilli(), pl.end.UnixMilli(), original, proposed, string(reqJSON), string(changesJSON), string(conflictsJSON), baseETag,
 			baseHash, string(sub.Access), req.SendUpdates, sub.Justification, sub.CorrelationID, sub.IdempotencyKey, decidedBy, decidedAt, reason,
 			expires, tx.NowMillis(), tx.NowMillis())
@@ -634,9 +673,6 @@ func (s *Service) Submit(ctx context.Context, sub Submission) (Proposal, error) 
 			resp, _ := json.Marshal(map[string]string{"proposal_id": id})
 			if _, err := tx.ExecContext(ctx, `INSERT INTO idempotency_records (client_id, key, request_hash, response, created_at) VALUES (?, ?, ?, ?, ?)`,
 				sub.ClientID, sub.IdempotencyKey, hash, string(resp), tx.NowMillis()); err != nil {
-				if strings.Contains(err.Error(), "UNIQUE") {
-					return errReplay
-				}
 				return err
 			}
 		}
@@ -676,6 +712,15 @@ func (s *Service) Submit(ctx context.Context, sub Submission) (Proposal, error) 
 }
 
 var errReplay = errors.New("replayed")
+
+// keyUsed reports whether the client made a proposal with the idempotency key.
+func keyUsed(ctx context.Context, tx *sqlitedb.Tx, sub Submission) (used bool, err error) {
+	if sub.IdempotencyKey == "" {
+		return false, nil
+	}
+	err = tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM idempotency_records WHERE client_id = ? AND key = ?)`, sub.ClientID, sub.IdempotencyKey).Scan(&used)
+	return used, err
+}
 
 // replay returns the proposal an earlier request with the same idempotency
 // key made.

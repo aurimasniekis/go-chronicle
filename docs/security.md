@@ -217,6 +217,15 @@ to a calendar provider or a webhook. The audit log records `change.refused`
 (outcome denied) with the change, the permissions it needs and the reason:
 `session_ended`, `token_ended`, `account_disabled` or `permission_missing`.
 
+Changes of MCP clients are confirmed in the same way (`internal/clients`,
+`internal/proposals`): the client is on and not expired, its token works, it may
+use the tool, and its access to every calendar involved allows the change. The
+reasons are `client_disabled`, `client_expired`, `client_deleted`,
+`token_ended`, `tool_not_allowed` and `calendar_access`. A change that only the
+policy approved is checked again right before it is written, and ends
+`withdrawn` with the same reasons; one a person approved is written
+([Approval and writing](mcp.md#approval-and-writing)).
+
 - What follows from a stored change is Chronicle's own work and finishes
   whoever asked for it: applying an approved proposal, listing the calendars of
   a newly connected account, sending a queued delivery.

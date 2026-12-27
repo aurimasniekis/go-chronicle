@@ -236,7 +236,7 @@ A change returns `ChangeResult`:
 | `stale` | `stale` | The event changed after it was read; read it again and make a new request. |
 | `rejected` | `rejected` | A person rejected it (a replayed idempotency key returns the earlier proposal); `message` has their reason. |
 | `expired` | `expired` | Nobody decided before the approval deadline. |
-| `withdrawn` | `withdrawn` | The client, or the client's removal, withdrew it. |
+| `withdrawn` | `withdrawn` | The client, or the client's removal, withdrew it, or Chronicle stopped it before writing (see [below](#approval-and-writing)); `message` says why. |
 | `failed` | `failed` | The provider refused or the change could not be applied; `message` has the error. |
 
 The proposal life cycle:
@@ -245,7 +245,7 @@ The proposal life cycle:
 pending ──approve──▶ approved ──▶ applying ──▶ applied
    │                                  │  └─────▶ failed ──retry──▶ approved
    ├──reject──▶ rejected               └────────▶ stale
-   ├──withdraw▶ withdrawn
+   ├──withdraw▶ withdrawn ◀──stop── approved (by the policy alone)
    ├──expire──▶ expired
    └──(event changed)──▶ stale
 ```
@@ -257,6 +257,7 @@ pending ──approve──▶ approved ──▶ applying ──▶ applied
   conflict or a missing event also ends `stale`. Pending proposals are
   checked every 30 s and become stale when their event changes or
   disappears.
+- **Stopped changes.** See [Approval and writing](#approval-and-writing).
 - **Uncertain results.** A change execution row is written before the
   provider is called. If the answer is lost, the proposal stays `applying`
   and the reconciler asks the provider: creates are looked up by their
@@ -269,6 +270,31 @@ pending ──approve──▶ approved ──▶ applying ──▶ applied
   client's version is kept beside the reviewer's), reject with a reason, or
   retry failed proposals. Clients cannot decide proposals: there is no tool
   for it and client tokens are refused by the admin API.
+
+### Approval and writing
+
+A client's change is confirmed twice from what is stored at that moment, in
+the same transaction as the step it allows.
+
+1. **When the proposal is stored** (or withdrawn by the client): the client is
+   on and not expired, its token works, and it may use the tool. Its access to
+   the calendar, for a move to both, decides whether the change is refused,
+   waits for approval or is approved. A refusal answers `401`, `403` or `404`,
+   stores nothing and is logged as `change.refused`. A repeated idempotency key
+   returns the first proposal.
+2. **Right before the provider is asked to write**, by who approved it:
+   - *A person approved it*, or retried it after it failed: it is written,
+     whatever happened to the client.
+   - *Only the policy approved it*: it is written while the client and its token
+     work and the policy would still approve it for this client. Otherwise it
+     ends `withdrawn`, with the reason in the proposal, its history and the
+     audit entry `proposal.withdrawn`.
+
+When the provider's answer was lost, Chronicle first finds out what happened
+there. A change that arrived is `applied`. Writing again counts as a new write,
+so the second check applies. A move stopped after its copy was made leaves the
+event in both calendars; the reason names them, so that a person can delete the
+extra copy.
 
 <!-- #endregion outcomes -->
 

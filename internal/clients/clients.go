@@ -71,7 +71,13 @@ type Client struct {
 	Version       int64          `json:"version"`
 	// ETag is the tag to send as If-Match when changing this version.
 	humakit.ETagField
+
+	// tokenID is set by Authenticate.
+	tokenID string
 }
+
+// TokenID is the ID of the token the client authenticated with.
+func (c Client) TokenID() string { return c.tokenID }
 
 // VersionOf is the ETag source.
 func (c Client) VersionOf() any { return c.Version }
@@ -111,6 +117,8 @@ type Service struct {
 	st     *store.Store
 	cat    *catalog.Catalog
 	tokens *token.Manager[Scope]
+	// records is the store of tokens.
+	records sqlstore.TokenStore[Scope]
 	// Tools lists the names a client may be limited to (validation).
 	Tools []string
 
@@ -120,12 +128,13 @@ type Service struct {
 
 // New returns the service.
 func New(st *store.Store, cat *catalog.Catalog) (*Service, error) {
-	tm, err := token.NewManager[Scope](token.MustFormat("chronicle", "mcp"), sqlstore.Tokens[Scope](st.DB, sqlstore.WithTables(store.MCPTables)),
+	records := sqlstore.Tokens[Scope](st.DB, sqlstore.WithTables(store.MCPTables))
+	tm, err := token.NewManager[Scope](token.MustFormat("chronicle", "mcp"), records,
 		token.WithHasher(st.Keys.Hasher(store.KeyMCPToken)), token.WithNeverExpires(true), token.WithTouchEvery(time.Minute))
 	if err != nil {
 		return nil, err
 	}
-	return &Service{st: st, cat: cat, tokens: tm, buckets: map[string]*bucket{}}, nil
+	return &Service{st: st, cat: cat, tokens: tm, records: records, buckets: map[string]*bucket{}}, nil
 }
 
 const cols = `id, slug, name, description, enabled, tools, rate_per_minute, expires_at, last_used_at, request_count, created_at, updated_at, version,
@@ -186,14 +195,10 @@ func (s *Service) calendars(ctx context.Context) (map[string]catalog.Calendar, e
 }
 
 func (s *Service) fill(ctx context.Context, c *Client, cals map[string]catalog.Calendar) error {
-	rows, err := s.st.Read().QueryContext(ctx, `SELECT calendar_id, access FROM mcp_grants WHERE client_id = ?`, c.ID)
-	grants, err := store.Collect(rows, err, func(r *sql.Rows) (Grant, error) {
-		var g Grant
-		return g, r.Scan(&g.CalendarID, &g.Access)
-	})
-	if err != nil {
+	if err := loadGrants(ctx, s.st.Read(), c); err != nil {
 		return err
 	}
+	grants := c.Grants
 	for i := range grants {
 		cal, ok := cals[grants[i].CalendarID]
 		if !ok {
@@ -204,16 +209,6 @@ func (s *Service) fill(ctx context.Context, c *Client, cals map[string]catalog.C
 		grants[i].Effective = policy.Effective(cal.PolicyView(), &g)
 	}
 	slices.SortFunc(grants, func(a, b Grant) int { return strings.Compare(a.Calendar, b.Calendar) })
-	c.Grants = grants
-	rows, err = s.st.Read().QueryContext(ctx, `SELECT g.account_id, a.slug, g.access FROM mcp_account_grants g JOIN accounts a ON a.id = g.account_id
-		WHERE g.client_id = ? ORDER BY a.slug`, c.ID)
-	c.AccountGrants, err = store.Collect(rows, err, func(r *sql.Rows) (AccountGrant, error) {
-		var g AccountGrant
-		return g, r.Scan(&g.AccountID, &g.Account, &g.Access)
-	})
-	if err != nil {
-		return err
-	}
 	recs, err := s.tokens.List(ctx, token.Filter{OwnerID: c.ID})
 	if err != nil {
 		return err
@@ -228,9 +223,35 @@ func (s *Service) fill(ctx context.Context, c *Client, cals map[string]catalog.C
 	return nil
 }
 
-// Get reads a client by ID or slug.
+// loadGrants reads the grants of c through q.
+func loadGrants(ctx context.Context, q interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}, c *Client) error {
+	rows, err := q.QueryContext(ctx, `SELECT calendar_id, access FROM mcp_grants WHERE client_id = ?`, c.ID)
+	c.Grants, err = store.Collect(rows, err, func(r *sql.Rows) (Grant, error) {
+		var g Grant
+		return g, r.Scan(&g.CalendarID, &g.Access)
+	})
+	if err != nil {
+		return err
+	}
+	rows, err = q.QueryContext(ctx, `SELECT g.account_id, a.slug, g.access FROM mcp_account_grants g JOIN accounts a ON a.id = g.account_id
+		WHERE g.client_id = ? ORDER BY a.slug`, c.ID)
+	c.AccountGrants, err = store.Collect(rows, err, func(r *sql.Rows) (AccountGrant, error) {
+		var g AccountGrant
+		return g, r.Scan(&g.AccountID, &g.Account, &g.Access)
+	})
+	return err
+}
+
+// Get reads a client by ID or slug. The ID wins when it is the slug of
+// another client.
 func (s *Service) Get(ctx context.Context, ref string) (Client, error) {
-	c, err := scan(s.st.Read().QueryRowContext(ctx, `SELECT `+cols+` FROM mcp_clients WHERE id = ? OR slug = ?`, ref, ref))
+	return s.read(ctx, ref, `id = ?1 OR slug = ?1 ORDER BY id = ?1 DESC LIMIT 1`)
+}
+
+func (s *Service) read(ctx context.Context, ref, where string) (Client, error) {
+	c, err := scan(s.st.Read().QueryRowContext(ctx, `SELECT `+cols+` FROM mcp_clients WHERE `+where, ref))
 	if errors.Is(err, sql.ErrNoRows) {
 		return c, apperr.New(apperr.CodeNotFound, "MCP client %q not found", ref)
 	}
@@ -377,12 +398,9 @@ func (s *Service) Delete(ctx context.Context, ref string) error {
 		return err
 	}
 	return s.st.Tx(ctx, "mcp_client.delete", func(tx *sqlitedb.Tx) error {
-		// The tokens are listed before the transaction: the writer must not
-		// wait for a read.
-		for _, t := range cur.Tokens {
-			if err := s.tokens.RevokeTx(ctx, tx, t.ID); err != nil {
-				return err
-			}
+		// Listed in tx: one issued a moment ago is revoked too.
+		if _, err := s.tokens.RevokeOwnerTx(ctx, tx, cur.ID); err != nil {
+			return err
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE proposals SET status = 'withdrawn', decision_reason = 'the client was removed', updated_at = ?,
 			version = version + 1 WHERE client_id = ? AND status = 'pending'`, tx.NowMillis(), cur.ID); err != nil {
@@ -499,6 +517,13 @@ func (s *Service) IssueToken(ctx context.Context, ref, name string, ttl time.Dur
 	var raw string
 	var rec token.Record[Scope]
 	err = s.st.Tx(ctx, "mcp_client.token", func(tx *sqlitedb.Tx) error {
+		var exists bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM mcp_clients WHERE id = ?)`, cur.ID).Scan(&exists); err != nil {
+			return err
+		}
+		if !exists {
+			return apperr.New(apperr.CodeNotFound, "MCP client %q not found", ref)
+		}
 		var err error
 		if raw, rec, err = s.tokens.IssueTx(ctx, tx, in); err != nil {
 			return err
@@ -553,12 +578,13 @@ func (s *Service) UpdateToken(ctx context.Context, ref, tokenID string, ch Token
 			}
 			details["expires_at"] = exp
 		}
+		var err error
+		if rec, err = s.records.GetTx(ctx, tx, tokenID); err != nil {
+			return err
+		}
 		return s.st.Record(ctx, tx, store.Change{Kind: "mcp_client", Action: "update_token", ID: cur.ID, Name: cur.Name, Details: details})
 	})
 	if err != nil {
-		return Token{}, err
-	}
-	if rec, err = s.tokens.Get(ctx, tokenID); err != nil {
 		return Token{}, err
 	}
 	return Token{ID: rec.ID, Name: rec.Name, Hint: rec.Hint, CreatedAt: rec.CreatedAt, ExpiresAt: rec.ExpiresAt, LastUsedAt: rec.LastUsedAt}, nil
@@ -602,11 +628,77 @@ func (s *Service) Authenticate(ctx context.Context, raw string, ip netip.Addr) (
 	if err != nil {
 		return Client{}, ErrUnauthenticated
 	}
-	c, err := s.Get(ctx, rec.OwnerID)
-	if err != nil || !c.Enabled || !c.ExpiresAt.IsZero() && time.Now().After(c.ExpiresAt) {
+	// By ID alone, never by slug.
+	c, err := s.read(ctx, rec.OwnerID, `id = ?1`)
+	if err != nil || !c.Enabled || c.expired() {
 		return Client{}, ErrUnauthenticated
 	}
+	c.tokenID = rec.ID
 	return c, nil
+}
+
+func (c Client) expired() bool { return !c.ExpiresAt.IsZero() && time.Now().After(c.ExpiresAt) }
+
+// Ended says why a client works no more.
+type Ended struct {
+	// Reason is the audit entry's, such as "client_disabled".
+	Reason  string
+	Message string
+}
+
+// EndedTx tells why the client or its token does not work, as stored in tx;
+// nil when both work. An empty tokenID leaves the token out.
+func (s *Service) EndedTx(ctx context.Context, tx *sqlitedb.Tx, clientID, tokenID string) (*Ended, error) {
+	_, ended, err := s.liveTx(ctx, tx, clientID, tokenID)
+	return ended, err
+}
+
+func (s *Service) liveTx(ctx context.Context, tx *sqlitedb.Tx, clientID, tokenID string) (Client, *Ended, error) {
+	c, err := scan(tx.QueryRowContext(ctx, `SELECT `+cols+` FROM mcp_clients WHERE id = ?`, clientID))
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return c, &Ended{"client_deleted", "the MCP client was deleted"}, nil
+	case err != nil:
+		return c, nil, err
+	case !c.Enabled:
+		return c, &Ended{"client_disabled", "the MCP client is turned off"}, nil
+	case c.expired():
+		return c, &Ended{"client_expired", "the MCP client has expired"}, nil
+	case tokenID == "":
+		return c, nil, nil
+	}
+	rec, err := s.tokens.ValidateIDTx(ctx, tx, tokenID)
+	if errors.Is(err, token.ErrInvalid) || err == nil && rec.OwnerID != clientID {
+		return c, &Ended{"token_ended", "the token of the MCP client was revoked or has expired"}, nil
+	}
+	return c, nil, err
+}
+
+// ForCaller marks the writes made with ctx as those of c, which called tool.
+// store.Store.Tx then confirms, in the transaction, that the client and its
+// token work and that the client may use the tool.
+func (s *Service) ForCaller(ctx context.Context, c Client, tool string) context.Context {
+	return store.ForClient(ctx, tool, func(ctx context.Context, tx *sqlitedb.Tx) error {
+		now, ended, err := s.liveTx(ctx, tx, c.ID, c.tokenID)
+		if err != nil {
+			return err
+		}
+		if ended != nil {
+			return &store.Refused{Reason: ended.Reason, Answer: ErrUnauthenticated}
+		}
+		if err := now.MayUse(tool); err != nil {
+			return &store.Refused{Reason: "tool_not_allowed", Answer: err}
+		}
+		return nil
+	})
+}
+
+// MayUse returns the refusal when the client may not use the tool.
+func (c Client) MayUse(tool string) *apperr.Error {
+	if len(c.Tools) == 0 || slices.Contains(c.Tools, tool) {
+		return nil
+	}
+	return apperr.New(apperr.CodeForbidden, "this client may not use %s", tool)
 }
 
 // Access is what a client may do on a calendar.
@@ -633,6 +725,32 @@ func (c Client) GrantFor(cal catalog.Calendar) (policy.Grant, bool) {
 	return "", false
 }
 
+// accessTo is the client's access to a calendar, from its grants.
+func (c Client) accessTo(cal catalog.Calendar) Access {
+	grant, ok := c.GrantFor(cal)
+	if !ok {
+		return Access{Calendar: cal, Effective: policy.Hidden}
+	}
+	return Access{Calendar: cal, Grant: &grant, Effective: policy.Effective(cal.PolicyView(), &grant)}
+}
+
+// AccessTx returns a client's access to a calendar by their IDs, as stored in
+// tx: hidden when there is none.
+func (s *Service) AccessTx(ctx context.Context, tx *sqlitedb.Tx, clientID, calendarID string) (Access, error) {
+	cal, err := s.cat.CalendarTx(ctx, tx, calendarID)
+	if apperr.CodeOf(err) == apperr.CodeNotFound {
+		return Access{Effective: policy.Hidden}, nil
+	}
+	if err != nil {
+		return Access{}, err
+	}
+	c := Client{ID: clientID}
+	if err := loadGrants(ctx, tx, &c); err != nil {
+		return Access{}, err
+	}
+	return c.accessTo(cal), nil
+}
+
 // Accesses returns the client's effective access to every calendar it can
 // at least see busy time of.
 func (s *Service) Accesses(ctx context.Context, c Client) ([]Access, error) {
@@ -642,13 +760,8 @@ func (s *Service) Accesses(ctx context.Context, c Client) ([]Access, error) {
 	}
 	var out []Access
 	for _, cal := range cals {
-		grant, ok := c.GrantFor(cal)
-		if !ok {
-			continue
-		}
-		eff := policy.Effective(cal.PolicyView(), &grant)
-		if eff.CanSeeBusy() {
-			out = append(out, Access{Calendar: cal, Grant: &grant, Effective: eff})
+		if a := c.accessTo(cal); a.Effective.CanSeeBusy() {
+			out = append(out, a)
 		}
 	}
 	slices.SortFunc(out, func(a, b Access) int { return strings.Compare(a.Calendar.Alias, b.Calendar.Alias) })

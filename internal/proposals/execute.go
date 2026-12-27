@@ -15,7 +15,9 @@ import (
 
 	"github.com/aurimasniekis/go-chronicle/internal/calendar"
 	"github.com/aurimasniekis/go-chronicle/internal/catalog"
+	"github.com/aurimasniekis/go-chronicle/internal/clients"
 	"github.com/aurimasniekis/go-chronicle/internal/eventstore"
+	"github.com/aurimasniekis/go-chronicle/internal/policy"
 	"github.com/aurimasniekis/go-chronicle/internal/provider"
 	"github.com/aurimasniekis/go-chronicle/internal/store"
 )
@@ -26,7 +28,8 @@ const applyTimeout = 45 * time.Second
 // Execute applies an approved proposal and returns it in its new state:
 // applied, stale, failed, or applying when the provider's answer was lost
 // (then the reconciler finishes it). The stored approval is what allows it, so
-// it is the server's own work, whoever approved.
+// it is the server's own work, whoever approved. An approval by the policy
+// alone is checked again and may end withdrawn; see stopped.
 func (s *Service) Execute(ctx context.Context, id string) (Proposal, error) {
 	ctx = store.OwnWork(ctx)
 	p, err := s.Get(ctx, id)
@@ -72,15 +75,16 @@ func (s *Service) Execute(ctx context.Context, id string) (Proposal, error) {
 	if err != nil {
 		return p, err
 	}
-	if p, err = s.Get(ctx, id); err != nil {
-		return p, err
+	if p, err = s.Get(ctx, id); err != nil || p.Status != Applying {
+		return p, err // stopped
 	}
 	res, err := s.call(ctx, p, pl)
 	return s.complete(ctx, p, pl, execID, res, err)
 }
 
 // begin marks the proposal applying and writes the execution row before the
-// provider is called, so a crash leaves a trace to reconcile.
+// provider is called, so a crash leaves a trace to reconcile. A change that is
+// to be stopped becomes withdrawn instead.
 func (s *Service) begin(ctx context.Context, p Proposal, pl *plan) (string, error) {
 	execID, err := ulid.NewPrefixed("exe")
 	if err != nil {
@@ -97,6 +101,11 @@ func (s *Service) begin(ctx context.Context, p Proposal, pl *plan) (string, erro
 		clientID = p.ClientID
 	}
 	return execID, s.st.Tx(ctx, "proposal.applying", func(tx *sqlitedb.Tx) error {
+		if ended, err := s.stopped(ctx, tx, p, pl); err != nil {
+			return err
+		} else if ended != nil {
+			return s.finishTx(ctx, tx, p, Withdrawn, ended.Message, ended.Reason, System)
+		}
 		if err := s.transition(ctx, tx, p, Applying, ""); err != nil {
 			return err
 		}
@@ -107,6 +116,38 @@ func (s *Service) begin(ctx context.Context, p Proposal, pl *plan) (string, erro
 		}
 		return s.history(ctx, tx, p.ID, "applying", System, map[string]any{"execution": execID})
 	})
+}
+
+// stopped tells why an approved change is not written, as stored in tx: only
+// the policy approved it, and it would not do so for this client. nil: it is
+// written.
+func (s *Service) stopped(ctx context.Context, tx *sqlitedb.Tx, p Proposal, pl *plan) (*clients.Ended, error) {
+	if p.ClientID == "" || p.DecidedBy != policyApproval {
+		return nil, nil
+	}
+	ended, err := s.clients.EndedTx(ctx, tx, p.ClientID, p.tokenID)
+	if err != nil {
+		return nil, err
+	}
+	if ended == nil {
+		d, _, err := s.decideTx(ctx, tx, p.Request, pl, p.ClientID, len(p.Conflicts) > 0)
+		if err != nil || d.Outcome == policy.Apply {
+			return nil, err
+		}
+		ended = &clients.Ended{Reason: "calendar_access", Message: "the calendar's policy does not approve it: " + d.Reason}
+	}
+	kept := "nothing changed"
+	if p.Operation == OpMove {
+		var copied bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM calendar_events WHERE calendar_id = ? AND origin ->> 'proposal_id' = ?)`,
+			pl.target.ID, p.ID).Scan(&copied); err != nil {
+			return nil, err
+		}
+		if copied {
+			kept = fmt.Sprintf("the event is in both calendars: the original stays in %s, and the extra copy in %s can be deleted", pl.cal.Alias, pl.target.Alias)
+		}
+	}
+	return &clients.Ended{Reason: ended.Reason, Message: ended.Message + "; " + kept}, nil
 }
 
 func (s *Service) provider(ctx context.Context, cal catalog.Calendar) (provider.Provider, error) {
@@ -318,30 +359,39 @@ func (s *Service) finish(ctx context.Context, p Proposal, to Status, msg string,
 	if actor != nil {
 		a = *actor
 	}
-	err := s.st.Tx(ctx, "proposal."+string(to), func(tx *sqlitedb.Tx) error {
-		cur, err := s.get(ctx, tx, p.ID)
-		if err != nil {
-			return err
-		}
-		if err := s.transition(ctx, tx, cur, to, `last_error = ?`, msg); err != nil {
-			return err
-		}
-		if err := s.history(ctx, tx, p.ID, string(to), a, map[string]any{"reason": msg}); err != nil {
-			return err
-		}
-		if err := s.st.Audit.RecordTx(ctx, tx, auditEvent("proposal."+string(to), cur)); err != nil {
-			return err
-		}
-		errMsg := ""
-		if to == Failed {
-			errMsg = msg
-		}
-		return s.emit(ctx, tx, cur, string(to), to, msg, errMsg, cur.DecidedBy)
-	})
+	err := s.st.Tx(ctx, "proposal."+string(to), func(tx *sqlitedb.Tx) error { return s.finishTx(ctx, tx, p, to, msg, "", a) })
 	if err != nil {
 		return p, err
 	}
 	return s.Get(ctx, p.ID)
+}
+
+// finishTx is finish in tx. It refuses when the proposal is in another state
+// than p. reason, when set, is the audit entry's reason code.
+func (s *Service) finishTx(ctx context.Context, tx *sqlitedb.Tx, p Proposal, to Status, msg, reason string, a Actor) error {
+	cur, err := s.get(ctx, tx, p.ID)
+	if err != nil {
+		return err
+	}
+	if cur.Status != p.Status {
+		return apperr.New(apperr.CodeConflict, "proposal #%d is %s, not %s", cur.Number, cur.Status, p.Status)
+	}
+	if err := s.transition(ctx, tx, cur, to, `last_error = ?`, msg); err != nil {
+		return err
+	}
+	if err := s.history(ctx, tx, p.ID, string(to), a, map[string]any{"reason": msg}); err != nil {
+		return err
+	}
+	ev := auditEvent("proposal."+string(to), cur)
+	ev.Reason = reason
+	if err := s.st.Audit.RecordTx(ctx, tx, ev); err != nil {
+		return err
+	}
+	errMsg := ""
+	if to == Failed {
+		errMsg = msg
+	}
+	return s.emit(ctx, tx, cur, string(to), to, msg, errMsg, cur.DecidedBy)
 }
 
 // reconcile finishes proposals left applying: after a crash, a timeout or
@@ -373,16 +423,27 @@ func (s *Service) reconcile(ctx context.Context) {
 }
 
 func (s *Service) reconcileOne(ctx context.Context, p Proposal) error {
+	again, err := s.findOut(ctx, p)
+	if err != nil || !again {
+		return err
+	}
+	// Execute locks the calendars itself, and stops what is not to be written.
+	return s.retryApply(ctx, p)
+}
+
+// findOut asks the provider what became of an applying proposal and records
+// it. again: nothing did, and the change can safely run again.
+func (s *Service) findOut(ctx context.Context, p Proposal) (again bool, err error) {
 	cal, err := s.cat.Calendar(ctx, p.CalendarID)
 	if err != nil {
 		_, err = s.finish(ctx, p, Failed, "the calendar no longer exists", nil)
-		return err
+		return false, err
 	}
 	unlock := s.events.Lock(cal.ID)
 	defer unlock()
 	prov, err := s.provider(ctx, cal)
 	if err != nil {
-		return err
+		return false, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, applyTimeout)
 	defer cancel()
@@ -391,32 +452,32 @@ func (s *Service) reconcileOne(ctx context.Context, p Proposal) error {
 	case OpCreate:
 		obj, err := prov.Find(ctx, cal.ProviderID, newID)
 		if err != nil {
-			return err
+			return false, err
 		}
 		if obj != nil {
-			return s.resolved(ctx, p, cal, *obj)
+			return false, s.resolved(ctx, p, cal, *obj)
 		}
 	case OpMove:
 		target, err := s.cat.Calendar(ctx, p.TargetID)
 		if err != nil {
 			_, err = s.finish(ctx, p, Failed, "the target calendar no longer exists", nil)
-			return err
+			return false, err
 		}
 		dst := prov
 		if target.AccountID != cal.AccountID {
 			if dst, err = s.provider(ctx, target); err != nil {
-				return err
+				return false, err
 			}
 		}
 		if obj, err := dst.Find(ctx, target.ProviderID, newID); err != nil {
-			return err
+			return false, err
 		} else if obj != nil {
 			// The copy exists: store it and retry the (conditional) delete.
 			if err := s.st.Tx(ctx, "proposal.reconcile", func(tx *sqlitedb.Tx) error {
 				_, err := s.events.Put(ctx, tx, target, *obj, eventstore.Options{Emit: true, Origin: eventstore.Origin{ClientID: p.ClientID, ProposalID: p.ID}, Window: s.Window()})
 				return err
 			}); err != nil {
-				return err
+				return false, err
 			}
 		}
 	default:
@@ -428,21 +489,19 @@ func (s *Service) reconcileOne(ctx context.Context, p Proposal) error {
 			obj, gerr := prov.Get(ctx, cal.ProviderID, pl.object.Ref)
 			switch {
 			case provider.KindOf(gerr) == provider.KindNotFound && p.Operation == OpDelete && pl.scope == "":
-				return s.resolvedDelete(ctx, p, cal, pl.object.Ref)
+				return false, s.resolvedDelete(ctx, p, cal, pl.object.Ref)
 			case gerr != nil:
-				return gerr
+				return false, gerr
 			case obj.ETag == pl.object.ETag:
-				// Nothing happened: try again.
-				return s.retryApply(ctx, p)
+				return true, nil
 			default:
-				return s.resolved(ctx, p, cal, *obj)
+				return false, s.resolved(ctx, p, cal, *obj)
 			}
 		}
 		_, err = s.finish(ctx, p, Stale, "the outcome could not be confirmed and the event has changed since; check it at the provider", nil)
-		return err
+		return false, err
 	}
-	// Nothing was made: the create can safely run again.
-	return s.retryApply(ctx, p)
+	return true, nil
 }
 
 // resolved stores the object the provider has and marks the proposal

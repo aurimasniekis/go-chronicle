@@ -301,13 +301,31 @@ be in both calendars. A move whose copy was deleted at Google ends `stale`, or
 `withdrawn` with the client off, with the original in place.
 
 A provider can carry out a step of a move and still answer with an error, so
-after an error answer Chronicle asks what both calendars hold. Original gone
-and copy there is `applied`. Both there ends `failed` or `stale` and names both
-calendars and the extra copy. When the provider cannot tell, the reason says
-that the event may be in both calendars: check them. A half-done move whose
-original changed, or whose calendar Chronicle cannot write to, names both
-calendars and the extra copy too. An unfinished move whose original and copy are
-both gone writes nothing and ends `stale`.
+after an error answer Chronicle asks what both calendars hold. The original and
+the copy are each there, gone or unknown. An event is gone when Google has it as
+cancelled, or when it is not found while its calendar can be read; a calendar
+that is out of reach leaves it unknown.
+
+| Original | Copy | The move ends |
+| --- | --- | --- |
+| gone | there | `applied` |
+| there | there | `failed` or `stale`; the reason names both calendars and the extra copy |
+| there | gone | `failed` or `stale`; the event is still in its calendar |
+| gone | gone | `stale`; the event is in neither calendar |
+| either unknown | | `failed`; the event may be in both calendars: check them |
+
+- After a server error (5xx) to the delete of the original, the delete can still
+  finish, so an original that is there counts as "may be in both calendars".
+- Before you delete an extra copy, check that the original is still there.
+- When the answer was lost and a calendar cannot be read, the move stays
+  `applying` and Chronicle asks again. An hour after the last attempt it ends
+  `failed` and can be retried.
+- A half-done move whose original changed, or whose calendar Chronicle cannot
+  write to, names both calendars and the extra copy too.
+- When Chronicle finds an unfinished move with both events gone, it writes
+  nothing. A person's retry of a failed move writes the event to the target
+  calendar unless the copy is there or was deleted at Google. It makes no second
+  copy.
 
 <!-- #endregion outcomes -->
 

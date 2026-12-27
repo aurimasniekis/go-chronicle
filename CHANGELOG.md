@@ -45,9 +45,13 @@ generated from Conventional Commits by the release workflow.
 - A move whose copy is deleted at Google before the original is deleted keeps the original.
 - When a calendar provider answers a move with an error, Chronicle asks what both calendars hold. A move whose copy is
   there and original gone is `applied`; one that leaves both names the calendars and the extra copy; when the provider
-  cannot tell, the reason says that the event may be in both calendars. A half-done move whose original changed, or
-  whose calendar takes no changes, names both calendars too. An unfinished move whose original and copy are both gone
-  writes nothing and ends `stale`.
+  cannot tell, or a server error leaves open whether the original is still being deleted, the reason says that the event
+  may be in both calendars. A half-done move whose original changed, or whose calendar takes no changes, names both
+  calendars too. An unfinished move that Chronicle finds with original and copy both gone writes nothing and ends
+  `stale`.
+- In a move, an event counts as gone only when Google has it as cancelled or its calendar can be read without it. While
+  a calendar of an unfinished move cannot be read, the move stays `applying`; an hour after the last attempt it ends
+  `failed`, says that the event may be in both calendars, and can be retried.
 - Deleting an MCP client revokes every token it has at that moment, and a token is issued only for a client that exists
   when the token is stored.
 - When reading the roles fails after an account changed, Chronicle tries again until the permissions in use follow the

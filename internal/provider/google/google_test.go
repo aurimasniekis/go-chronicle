@@ -30,8 +30,10 @@ type fake struct {
 	// watches and stopped record the channels opened and stopped.
 	watches, stopped []map[string]any
 	// fail answers the next request with this status (once).
-	fail       int
-	failBody   string
+	fail     int
+	failBody string
+	// role is the account's access to the calendar, as a list of events has it.
+	role       string
 	tokenCalls int
 	refreshBad bool
 }
@@ -137,13 +139,13 @@ func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		page := r.URL.Query().Get("pageToken")
 		if len(items) > 1 && page == "" {
-			f.out(w, 200, map[string]any{"items": items[:1], "nextPageToken": "p2"})
+			f.out(w, 200, map[string]any{"items": items[:1], "nextPageToken": "p2", "accessRole": f.role})
 			return
 		}
 		if page == "p2" {
 			items = items[1:]
 		}
-		f.out(w, 200, map[string]any{"items": items, "nextSyncToken": fmt.Sprintf("v%d", f.version)})
+		f.out(w, 200, map[string]any{"items": items, "nextSyncToken": fmt.Sprintf("v%d", f.version), "accessRole": f.role})
 	case r.Method == http.MethodGet:
 		ev, ok := f.events[id]
 		if !ok {
@@ -255,6 +257,36 @@ func TestCreateIsIdempotent(t *testing.T) {
 	}
 	if len(f.events) != 1 || again.Objects[0].Ref != first.Objects[0].Ref {
 		t.Fatalf("a retried create made a second event: %d events", len(f.events))
+	}
+}
+
+// An event is gone when it is cancelled, or not found in a calendar whose
+// events the account can read.
+func TestLocateNeedsAReadableCalendar(t *testing.T) {
+	f, c := newFake(t)
+	at := time.Now().Add(time.Hour)
+	f.role = "owner"
+	f.put("kept", map[string]any{"start": timed(at), "end": timed(at)})
+	f.put("deleted", map[string]any{"start": timed(at), "end": timed(at), "status": "cancelled"})
+	if obj, err := c.Locate(t.Context(), "primary", "kept"); err != nil || obj == nil || obj.Ref != "kept" {
+		t.Errorf("kept: %v, %v", obj, err)
+	}
+	for _, ref := range []string{"deleted", "missing"} {
+		if obj, err := c.Locate(t.Context(), "primary", ref); err != nil || obj != nil {
+			t.Errorf("%s: %v, %v", ref, obj, err)
+		}
+	}
+	if obj, err := c.Locate(t.Context(), "other", "missing"); err == nil || obj != nil {
+		t.Errorf("in a calendar out of reach: %v, %v", obj, err)
+	}
+	// Out of reach for one answer.
+	f.fail, f.failBody = http.StatusNotFound, "notFound"
+	if obj, err := c.Locate(t.Context(), "primary", "kept"); err != nil || obj == nil {
+		t.Errorf("kept, not found once: %v, %v", obj, err)
+	}
+	f.role = "freeBusyReader"
+	if obj, err := c.Locate(t.Context(), "primary", "missing"); err == nil || obj != nil {
+		t.Errorf("with free/busy access: %v, %v", obj, err)
 	}
 }
 

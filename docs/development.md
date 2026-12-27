@@ -29,7 +29,7 @@
 | `make build` | `bin/chronicle`, static (`CGO_ENABLED=0`), with `main.version` from `git describe`, `main.commit` and `main.date` (commit date, UTC) from Git. Embeds whatever is in `internal/webui/dist`. |
 | `make web` | Installs web dependencies (`pnpm install --frozen-lockfile`) and builds the interface into `internal/webui/dist`. |
 | `make test` | `go test ./...` |
-| `make race` | `go test -race -count=1 ./...` |
+| `make race` | `go test -race -count=1 -timeout 20m ./...` |
 | `make integration` | CalDAV adapter and application tests against Radicale (`RADICALE_URL`, default `http://127.0.0.1:5232/`). |
 | `make lint` | `go vet`, golangci-lint (pinned version, run with `go run`), and a `gofmt` check of `cmd`, `internal`, `migrations`. |
 | `make check` | `lint` + `race`. |

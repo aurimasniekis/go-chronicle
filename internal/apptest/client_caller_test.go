@@ -37,6 +37,11 @@ type faults struct {
 	// After such an answer the provider answers no reads when blind is set.
 	status      int
 	blind, down bool
+	// hidden are parts of the paths that are answered with 404, also in place of
+	// the calendars that hold them; hides become hidden with the first change that
+	// lose names. misses counts those answers.
+	hidden, hides []string
+	misses        int
 	// hold is a method whose next answer waits for release, after telling held.
 	hold          string
 	held, release chan struct{}
@@ -52,13 +57,28 @@ func (f *faults) send(r *http.Request, do func(*http.Request) (*http.Response, e
 	answer := func(status int) *http.Response {
 		return &http.Response{StatusCode: status, Header: http.Header{}, Body: http.NoBody, Request: r}
 	}
+	hidden := func() (yes bool) {
+		f.set(func() {
+			if yes = slices.ContainsFunc(f.hidden, func(part string) bool { return strings.Contains(r.URL.Path, part) }); yes {
+				f.misses++
+			}
+		})
+		return yes
+	}
 	if !slices.Contains([]string{http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete}, r.Method) {
+		if hidden() {
+			return answer(http.StatusNotFound), nil
+		}
 		var down bool
 		f.set(func() { down = f.down })
 		if down && r.Method == http.MethodGet {
 			return answer(http.StatusServiceUnavailable), nil
 		}
 		return do(r)
+	}
+	if hidden() {
+		f.set(func() { f.writes++ })
+		return answer(http.StatusNotFound), nil
 	}
 	var refuse, lose, made bool
 	var status int
@@ -67,6 +87,9 @@ func (f *faults) send(r *http.Request, do func(*http.Request) (*http.Response, e
 		f.writes++
 		refuse, lose, made, status = f.refuse, r.Method == f.lose, f.made, f.status
 		f.down = f.down || lose && f.blind
+		if lose {
+			f.hidden = append(f.hidden, f.hides...)
+		}
 		if r.Method == f.hold {
 			held, release, f.hold = f.held, f.release, ""
 		}
@@ -221,8 +244,9 @@ func (g *googleEvents) state() string {
 // invited to.
 type agency struct {
 	*desk
-	calendars, aliases [2]string
-	event              string
+	// names are part of the calendars' paths at the provider.
+	calendars, aliases, names [2]string
+	event                     string
 	// state is what the provider holds, events how many of them in each
 	// calendar.
 	state  func() string
@@ -322,6 +346,7 @@ func newAgency(t *testing.T, provider string) *agency {
 	}
 	a := &agency{desk: newDesk(t)}
 	names := providers[provider](a)
+	a.names = names
 	var list struct{ Items []calendarDoc }
 	a.admin.Want(http.StatusOK, "GET", "/api/v1/calendars", nil, &list)
 	for i, name := range names {
@@ -809,7 +834,7 @@ func TestUnknownOutcomeOfADisabledClient(t *testing.T) {
 			p := a.settle(c.Proposal.ID)
 			reason := tc.reason
 			if tc.op == "move" {
-				reason = fmt.Sprintf("the MCP client is turned off; the event is in both calendars: the original stays in %s, and the extra copy in %s can be deleted", a.aliases[0], a.aliases[1])
+				reason = "the MCP client is turned off; " + a.inBoth()
 			}
 			if p.Status != tc.status || p.LastError != reason {
 				t.Errorf("stored %+v, want %s %q", p, tc.status, reason)
@@ -964,13 +989,13 @@ func TestStoppedHalfDoneMove(t *testing.T) {
 				if tc.synced {
 					a.sync(1)
 				}
-				want := fmt.Sprintf("the MCP client is turned off; the event is in both calendars: the original stays in %s, and the extra copy in %s can be deleted", a.aliases[0], a.aliases[1])
+				want := "the MCP client is turned off; " + a.inBoth()
 				if tc.left {
 					// As after a restart between the retry and its write.
 					if _, err := a.Store.Write().ExecContext(t.Context(), `UPDATE proposals SET status = 'approved' WHERE id = ?`, id); err != nil {
 						t.Fatal(err)
 					}
-					want = fmt.Sprintf("the MCP client is turned off; the event may be in both calendars: check %s and %s", a.aliases[0], a.aliases[1])
+					want = "the MCP client is turned off; " + a.mayBeInBoth()
 				}
 				writes := a.writes()
 				if p := a.settle(id); p.Status != "withdrawn" || p.LastError != want {
@@ -988,9 +1013,9 @@ func TestStoppedHalfDoneMove(t *testing.T) {
 // ends and the original stays.
 func TestMoveKeepsTheOriginalWhenTheCopyIsDeleted(t *testing.T) {
 	for name, tc := range map[string]struct {
-		disabled bool
-		status   string
-	}{"client on": {status: "stale"}, "client off": {true, "withdrawn"}} {
+		disabled     bool
+		status, says string
+	}{"client on": {status: "stale", says: "the event is still in "}, "client off": {true, "withdrawn", "nothing changed"}} {
 		t.Run(name, func(t *testing.T) {
 			a := newAgency(t, "Google")
 			g := a.google.events
@@ -1003,7 +1028,7 @@ func TestMoveKeepsTheOriginalWhenTheCopyIsDeleted(t *testing.T) {
 			if tc.disabled {
 				a.disable(by)
 			}
-			if p := a.settle(id); p.Status != tc.status {
+			if p := a.settle(id); p.Status != tc.status || !strings.Contains(p.LastError, tc.says) {
 				t.Errorf("%+v", p)
 			}
 			if got := a.events(); got != [2]int{1, 0} {
@@ -1085,7 +1110,7 @@ func TestReconcilerLeavesAFinishedProposal(t *testing.T) {
 
 // The texts that tell where the event of a move is.
 func (a *agency) inBoth() string {
-	return fmt.Sprintf("the event is in both calendars: the original stays in %s, and the extra copy in %s can be deleted", a.aliases[0], a.aliases[1])
+	return fmt.Sprintf("the event is in both calendars: the original in %s and an extra copy in %s; before you delete the copy, check that the original is still there", a.aliases[0], a.aliases[1])
 }
 
 func (a *agency) mayBeInBoth() string {
@@ -1108,11 +1133,16 @@ func TestMoveAnsweredWithAnError(t *testing.T) {
 			{name: "delete made, 502", step: "delete", status: 502, made: true, want: "applied", events: [2]int{0, 1}},
 			{name: "delete made, 504", step: "delete", status: 504, made: true, want: "applied", events: [2]int{0, 1}},
 			{name: "delete made, 412", step: "delete", status: 412, made: true, want: "applied", events: [2]int{0, 1}},
-			{name: "delete not made, 502", step: "delete", status: 502, want: "failed", says: "both", events: [2]int{1, 1}},
+			{name: "delete made, 404", step: "delete", status: 404, made: true, want: "applied", events: [2]int{0, 1}},
+			// The delete can still finish.
+			{name: "delete not made, 502", step: "delete", status: 502, want: "failed", says: "may", events: [2]int{1, 1}},
+			{name: "delete not made, 503", step: "delete", status: 503, want: "failed", says: "may", events: [2]int{1, 1}},
+			{name: "delete not made, 404", step: "delete", status: 404, want: "failed", says: "both", events: [2]int{1, 1}},
 			{name: "delete not made, 412", step: "delete", status: 412, want: "stale", says: "both", events: [2]int{1, 1}},
 			{name: "copy made, 502", step: "copy", status: 502, made: true, want: "failed", says: "both", events: [2]int{1, 1}},
 			{name: "copy made, 504", step: "copy", status: 504, made: true, want: "failed", says: "both", events: [2]int{1, 1}},
 			{name: "copy not made, 502", step: "copy", status: 502, want: "failed", events: [2]int{1, 0}},
+			{name: "copy refused at the sign-in, no reads", step: "copy", status: 401, blind: true, want: "failed", events: [2]int{1, 0}},
 			{name: "delete made, 502, no reads", step: "delete", status: 502, made: true, blind: true, want: "failed", says: "may", events: [2]int{0, 1}},
 			{name: "copy made, 502, no reads", step: "copy", status: 502, made: true, blind: true, want: "failed", says: "may", events: [2]int{1, 1}},
 		} {
@@ -1130,7 +1160,7 @@ func TestMoveAnsweredWithAnError(t *testing.T) {
 					t.Errorf("stored %+v, want %s", p, tc.want)
 				}
 				both, may := strings.Contains(p.LastError, a.inBoth()), strings.Contains(p.LastError, a.mayBeInBoth())
-				if both != (tc.says == "both") || may != (tc.says == "may") || tc.says != "both" && strings.Contains(p.LastError, "can be deleted") {
+				if both != (tc.says == "both") || may != (tc.says == "may") || tc.says != "both" && strings.Contains(p.LastError, "delete the copy") {
 					t.Errorf("reason %q", p.LastError)
 				}
 				if got := a.events(); got != tc.events {
@@ -1249,5 +1279,195 @@ func TestHistoryOfAMoveWrittenAgain(t *testing.T) {
 				t.Errorf("history says %s", details)
 			}
 		})
+	}
+}
+
+// hide makes the provider answer 404 for everything in the calendars, reveal
+// ends that.
+func (a *agency) hide(calendars ...int) {
+	a.wire.set(func() {
+		for _, c := range calendars {
+			a.wire.hidden = append(a.wire.hidden, a.names[c])
+		}
+	})
+}
+
+func (a *agency) reveal() {
+	a.wire.set(func() { a.wire.hidden, a.wire.hides, a.wire.lose, a.wire.status, a.wire.made = nil, nil, "", 0, false })
+}
+
+// originals counts the stored events of the source calendar.
+func (a *agency) originals() (n int) {
+	a.t.Helper()
+	if err := a.Store.Read().QueryRowContext(a.t.Context(), `SELECT count(*) FROM calendar_events WHERE calendar_id = ?`, a.calendars[0]).Scan(&n); err != nil {
+		a.t.Fatal(err)
+	}
+	return n
+}
+
+// retryMoves has a person retry a move once the calendars can be read: the event
+// is in the target calendar alone then, at the provider and as stored.
+func (a *agency) retryMoves(id string) {
+	a.t.Helper()
+	a.admin.Want(http.StatusOK, "POST", "/api/v1/proposals/"+id+"/retry", nil, nil)
+	if p := a.stored(id); p.Status != "applied" || p.LastError != "" {
+		a.t.Errorf("retried: %+v", p)
+	}
+	if got := a.events(); got != [2]int{0, 1} {
+		a.t.Errorf("events after the retry %v", got)
+	}
+	a.sync(0)
+	a.sync(1)
+	if n := a.originals(); n != 0 {
+		a.t.Errorf("%d originals stored after the retry", n)
+	}
+}
+
+// unreadable are the calendars that a move finds out of reach.
+var unreadable = map[string][]int{"source": {0}, "target": {1}, "source and target": {0, 1}}
+
+// A calendar that cannot be read answers 404 for its events too, which proves
+// nothing: the move fails, says that the event may be in both calendars, keeps
+// what is stored, and can be retried without making a second copy.
+func TestFailedMoveWithAnUnreadableCalendar(t *testing.T) {
+	for provider := range providers {
+		for hidden, calendars := range unreadable {
+			for _, tc := range []struct {
+				name, step string
+				status     int
+				made       bool
+				events     [2]int
+			}{
+				{"original only", "copy", 502, false, [2]int{1, 0}},
+				{"both", "delete", 502, false, [2]int{1, 1}},
+				{"both, delete answered 404", "delete", 404, false, [2]int{1, 1}},
+				{"both, delete answered 412", "delete", 412, false, [2]int{1, 1}},
+				{"copy only", "delete", 502, true, [2]int{0, 1}},
+				{"copy only, delete answered 404", "delete", 404, true, [2]int{0, 1}},
+			} {
+				if hidden != "source" && tc.step == "delete" && tc.status != 502 {
+					continue // the answers to the delete differ by what the source says
+				}
+				t.Run(provider+"/"+hidden+"/"+tc.name, func(t *testing.T) {
+					a := newAgency(t, provider)
+					a.wire.set(func() {
+						a.wire.lose, a.wire.status, a.wire.made = http.MethodDelete, tc.status, tc.made
+						if tc.step == "copy" {
+							a.wire.lose = a.post
+						}
+						for _, c := range calendars {
+							a.wire.hides = append(a.wire.hides, a.names[c])
+						}
+					})
+					id := a.http(a.agent(), a.call("move")).change(t).Proposal.ID
+					if p := a.stored(id); p.Status != "failed" || !strings.HasSuffix(p.LastError, "; "+a.mayBeInBoth()) {
+						t.Errorf("%+v", p)
+					}
+					if n := a.originals(); n != 1 {
+						t.Errorf("%d originals stored", n)
+					}
+					a.reveal()
+					if got := a.events(); got != tc.events {
+						t.Errorf("events %v, want %v", got, tc.events)
+					}
+					a.retryMoves(id)
+				})
+			}
+		}
+	}
+}
+
+// While a calendar of an unfinished move cannot be read, the move stays
+// applying and nothing is written. After an hour it ends as failed, whether or
+// not the client works, and a person can retry it. When the calendar can be read
+// before that, the move goes on.
+func TestUnfinishedMoveWithAnUnreadableCalendar(t *testing.T) {
+	for provider := range providers {
+		for hidden, calendars := range unreadable {
+			for _, disabled := range []bool{false, true} {
+				for _, tc := range []struct {
+					name, step string
+					made       bool
+				}{{"original only", "copy", false}, {"both", "delete", false}, {"copy only", "delete", true}} {
+					if disabled && hidden == "source and target" {
+						continue
+					}
+					t.Run(fmt.Sprintf("%s/%s/%s, client off %t", provider, hidden, tc.name, disabled), func(t *testing.T) {
+						a := newAgency(t, provider)
+						step := http.MethodDelete
+						if tc.step == "copy" {
+							step = a.post
+						}
+						by, id := a.lostMove(step, tc.made)
+						if disabled {
+							a.disable(by)
+						}
+						writes, events := a.writes(), a.events()
+						a.hide(calendars...)
+						a.look(id)
+						if p := a.stored(id); p.Status != "applying" {
+							t.Fatalf("%+v", p)
+						}
+						if _, err := a.Store.Write().ExecContext(t.Context(), `UPDATE change_executions SET started_at = started_at - 3600000 WHERE proposal_id = ?`, id); err != nil {
+							t.Fatal(err)
+						}
+						if p := a.settle(id); p.Status != "failed" || !strings.HasSuffix(p.LastError, "; "+a.mayBeInBoth()) {
+							t.Errorf("%+v", p)
+						}
+						if got := a.events(); got != events || a.writes() != writes || a.originals() != 1 {
+							t.Errorf("events %v after %v, %d writes after %d, %d originals stored", got, events, a.writes(), writes, a.originals())
+						}
+						var open int
+						if err := a.Store.Read().QueryRowContext(t.Context(), `SELECT count(*) FROM change_executions WHERE state IN ('running', 'uncertain')`).Scan(&open); err != nil || open != 0 {
+							t.Errorf("%d open executions, %v", open, err)
+						}
+						a.reveal()
+						a.retryMoves(id)
+					})
+				}
+			}
+		}
+		t.Run(provider+"/readable again", func(t *testing.T) {
+			a := newAgency(t, provider)
+			_, id := a.lostMove(http.MethodDelete, false)
+			a.hide(0)
+			a.look(id)
+			a.reveal()
+			if p := a.settle(id); p.Status != "applied" {
+				t.Errorf("%+v", p)
+			}
+			if got := a.events(); got != [2]int{0, 1} {
+				t.Errorf("events %v", got)
+			}
+		})
+	}
+}
+
+// look lets the background work ask about a proposal once, with a calendar
+// hidden, and waits until it has done with the answer.
+func (a *agency) look(id string) {
+	a.t.Helper()
+	if _, err := a.Store.Write().ExecContext(a.t.Context(), `UPDATE proposals SET updated_at = 1 WHERE id = ?`, id); err != nil {
+		a.t.Fatal(err)
+	}
+	misses := func() (n int) {
+		a.wire.set(func() { n = a.wire.misses })
+		return n
+	}
+	before := misses()
+	ctx, cancel := context.WithCancel(a.t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = a.Proposals.Run(ctx)
+	}()
+	for deadline := time.Now().Add(10 * time.Second); misses() == before && time.Now().Before(deadline); {
+		time.Sleep(5 * time.Millisecond)
+	}
+	time.Sleep(200 * time.Millisecond)
+	cancel()
+	<-done
+	if misses() == before {
+		a.t.Fatal("the providers were not asked")
 	}
 }

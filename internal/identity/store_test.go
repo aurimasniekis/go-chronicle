@@ -61,6 +61,7 @@ func TestIdentityLinkerContract(t *testing.T) {
 type fixture struct {
 	users    *identity.Users
 	store    *identity.Store
+	db       *store.Store
 	engine   *rbac.Engine
 	tokens   *token.Manager[webapi.TokenScope]
 	log      *auditchain.Store
@@ -70,9 +71,19 @@ type fixture struct {
 
 func newFixture(t *testing.T) fixture {
 	t.Helper()
+	return newFixtureWithLoader(t, nil)
+}
+
+// newFixtureWithLoader is newFixture with the grants loaded through wrap(store).
+func newFixtureWithLoader(t *testing.T, wrap func(rbac.GrantLoader) rbac.GrantLoader) fixture {
+	t.Helper()
 	db := storetest.Open(t)
 	st := identity.NewStore(db)
-	engine, err := rbac.New(t.Context(), identity.Policy(), st)
+	var loader rbac.GrantLoader = st
+	if wrap != nil {
+		loader = wrap(st)
+	}
+	engine, err := rbac.New(t.Context(), identity.Policy(), loader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +99,7 @@ func newFixture(t *testing.T) fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return fixture{identity.NewUsers(st, hasher, sessions, tokens, engine), st, engine, tokens, db.Chain, sessions, hasher}
+	return fixture{identity.NewUsers(st, hasher, sessions, tokens, engine), st, db, engine, tokens, db.Chain, sessions, hasher}
 }
 
 const goodPassword = "a long enough password"

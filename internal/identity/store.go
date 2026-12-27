@@ -222,12 +222,15 @@ func (st *Store) EnableTOTP(ctx context.Context, userID string, secret []byte, s
 
 // DisableTOTP implements webapi.UserStore.
 func (st *Store) DisableTOTP(ctx context.Context, userID string) error {
-	return st.db.Tx(ctx, "totp.disable", func(tx *sqlitedb.Tx) error {
-		if _, err := tx.ExecContext(ctx, `UPDATE users SET totp_enabled = 0, totp_secret = NULL, totp_last_step = 0 WHERE id = ?`, userID); err != nil {
-			return err
-		}
-		return replaceCodes(ctx, tx, userID, nil)
-	})
+	return st.db.Tx(ctx, "totp.disable", func(tx *sqlitedb.Tx) error { return disableTOTPTx(ctx, tx, userID) })
+}
+
+// disableTOTPTx is DisableTOTP in the caller's transaction.
+func disableTOTPTx(ctx context.Context, tx *sqlitedb.Tx, userID string) error {
+	if _, err := tx.ExecContext(ctx, `UPDATE users SET totp_enabled = 0, totp_secret = NULL, totp_last_step = 0 WHERE id = ?`, userID); err != nil {
+		return err
+	}
+	return replaceCodes(ctx, tx, userID, nil)
 }
 
 // UnusedRecoveryCodes implements webapi.UserStore.

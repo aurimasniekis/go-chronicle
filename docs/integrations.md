@@ -592,9 +592,9 @@ and subject, never by e-mail address.
 
 In the web interface, **Settings → Authentication → Single sign-on** lists the
 linked identities with an **Unlink** action and has a **Link Porch** button (the
-label is `auth.oidc.label`); both ask for a recent sign-in first, and with two-factor on, for the second
-factor. A link that
-fails (for example `linked_elsewhere`) comes back to that page with the reason.
+label is `auth.oidc.label`); both ask for a recent sign-in first, and with
+two-factor on, for the second factor. A link that fails (for example
+`linked_elsewhere`) comes back to that page with the reason.
 The sign-in page shows **Continue with Porch** only when `auth.oidc` is set. The
 same works with the API the web interface uses
 (`/api/v1/auth`, described in `api/openapi.yaml` under *Single sign-on*):
@@ -603,7 +603,7 @@ same works with the API the web interface uses
 | --- | --- |
 | `POST /api/v1/auth/sso/<id>/link` | Starts a link flow and answers `{"url": ...}`; the browser goes there, the provider asks the user to sign in again, and the callback links the identity. Needs a recent sign-in (`reauth_required` otherwise), the second factor when two-factor is on, and the CSRF token. A link that cannot start (rate limited, provider unavailable) answers 429 or 503 with a problem document. |
 | `GET /api/v1/auth/identities` | Lists the user's linked identities (ID, issuer, provider, label, when linked). |
-| `DELETE /api/v1/auth/identities/<identity-id>` | Unlinks one, after a recent sign-in, and ends the sessions it started. The only way to sign in to an account without a password cannot be removed. |
+| `DELETE /api/v1/auth/identities/<identity-id>` | Unlinks one, after a recent sign-in (and the second factor when two-factor is on), and ends the sessions it started. The only way to sign in to an account without a password cannot be removed. |
 | `GET /api/v1/auth/sso/<id>/start?next=/path` | Signs in (a browser navigation). With `reauth=1` it reauthenticates the signed-in user instead of asking for the password. |
 
 With `provisioning: jit` a first sign-in of an unknown identity creates an
@@ -628,6 +628,11 @@ of an identity another user holds) or `rate_limited`.
 The audit log records `login` (outcome success, denied with reason
 `sso_unknown_identity` or `sso_jit_<rule>`, or failure with `sso_refused`;
 details `method: oidc` and the issuer), `user.signup` for a JIT account,
-`identity.link`, `identity.unlink` and `session.reauth`.
+`identity.link`, `identity.unlink` and `session.reauth`. An entry of a
+change made with an API token has `via` set to `token <id>`. Entries for
+changes to one's own account, such as `identity.link` and `identity.unlink`,
+have `via` set to `session` and `run` set to the session's ID. A link or
+account change that the account check refuses is audited with the reason
+`account_changed`.
 
 <!-- #endregion sso -->

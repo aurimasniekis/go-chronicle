@@ -37,11 +37,12 @@ generated from Conventional Commits by the release workflow.
   approval, the change waits for it. Otherwise the request is refused, nothing is stored or written to a calendar, and
   the audit log records `change.refused`.
 - A change that only the calendar's policy approved is checked again right before it is written: the client and its
-  token have to work, and the policy has to approve the change for this client. Otherwise it ends as `withdrawn` with
-  the reason, and the audit log records `proposal.withdrawn`. A change that a person approved, or retried after it
-  failed, is written.
+  token have to work, the client has to have the tool, and the policy has to approve the change for this client.
+  Otherwise it ends as `withdrawn` with the reason, and the audit log records `proposal.withdrawn`. A change that a
+  person approved, or retried after it failed, is written.
 - A change whose outcome at the provider is unknown is written again when the provider has no trace of it, while other
   work on that calendar goes on.
+- A move whose copy is deleted at Google before the move finishes keeps the original.
 - Deleting an MCP client revokes every token it has at that moment, and a token is issued only for a client that exists
   when the token is stored.
 - When reading the roles fails after an account changed, Chronicle tries again until the permissions in use follow the

@@ -261,7 +261,8 @@ pending ──approve──▶ approved ──▶ applying ──▶ applied
 - **Uncertain results.** A change execution row is written before the
   provider is called. If the answer is lost, the proposal stays `applying`
   and the reconciler asks the provider: creates are looked up by their
-  stable new ID; other changes compare the provider's current ETag with the
+  stable new ID; a move is looked up there and, when its copy exists, at the
+  original; other changes compare the provider's current ETag with the
   stored one and either retry, mark the proposal applied, or mark it stale.
 - **Expiry.** Pending proposals expire after **Settings → Approvals → Expire
   hours** (default 72; 0 = never), and, with *Expire past* (default on), once
@@ -286,15 +287,18 @@ the same transaction as the step it allows.
    - *A person approved it*, or retried it after it failed: it is written,
      whatever happened to the client.
    - *Only the policy approved it*: it is written while the client and its token
-     work and the policy would still approve it for this client. Otherwise it
-     ends `withdrawn`, with the reason in the proposal, its history and the
-     audit entry `proposal.withdrawn`.
+     work, it may use the tool, and the policy would still approve it for this
+     client. Otherwise it ends `withdrawn`, with the reason in the proposal,
+     its history and the audit entry `proposal.withdrawn`.
 
 When the provider's answer was lost, Chronicle first finds out what happened
-there. A change that arrived is `applied`. Writing again counts as a new write,
-so the second check applies. A move stopped after its copy was made leaves the
-event in both calendars; the reason names them, so that a person can delete the
-extra copy.
+there. A change that arrived is `applied`, a move too once its original is
+gone. Writing again counts as a new write, so the second check applies. A move
+stopped with the copy made and the original in place leaves the event in both
+calendars; the reason names them, so that a person can delete the extra copy.
+Where Chronicle has not asked the providers, the reason says that the event may
+be in both calendars. A move whose copy was deleted at Google ends `stale`,
+with the original in place.
 
 <!-- #endregion outcomes -->
 

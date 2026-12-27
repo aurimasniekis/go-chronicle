@@ -646,11 +646,18 @@ type Ended struct {
 	Message string
 }
 
-// EndedTx tells why the client or its token does not work, as stored in tx;
-// nil when both work. An empty tokenID leaves the token out.
-func (s *Service) EndedTx(ctx context.Context, tx *sqlitedb.Tx, clientID, tokenID string) (*Ended, error) {
-	_, ended, err := s.liveTx(ctx, tx, clientID, tokenID)
-	return ended, err
+// EndedTx tells why the client may not use the tool, as stored in tx: it or
+// its token does not work, or the tool is not among its own. nil when it may.
+// An empty tokenID leaves the token out.
+func (s *Service) EndedTx(ctx context.Context, tx *sqlitedb.Tx, clientID, tokenID, tool string) (*Ended, error) {
+	c, ended, err := s.liveTx(ctx, tx, clientID, tokenID)
+	if err != nil || ended != nil {
+		return ended, err
+	}
+	if no := c.MayUse(tool); no != nil {
+		ended = &Ended{"tool_not_allowed", no.Message}
+	}
+	return ended, nil
 }
 
 func (s *Service) liveTx(ctx context.Context, tx *sqlitedb.Tx, clientID, tokenID string) (Client, *Ended, error) {

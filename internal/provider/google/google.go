@@ -254,8 +254,10 @@ func (c *Client) create(ctx context.Context, m provider.Mutation) (provider.Resu
 		// The ID is taken: an earlier attempt made the event.
 		var ge *googleapi.Error
 		if errors.As(err, &ge) && ge.Code == http.StatusConflict && g.Id != "" {
+			// A cancelled event is one deleted since: the create did not
+			// succeed, so a move keeps its original.
 			obj, gerr := c.Get(ctx, m.CalendarID, g.Id)
-			if gerr == nil {
+			if gerr == nil && obj.Events[0].Status != calendar.StatusCancelled {
 				return provider.Result{Objects: []provider.Object{*obj}, UID: obj.Events[0].UID}, nil
 			}
 		}

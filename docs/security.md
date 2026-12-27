@@ -222,8 +222,8 @@ Changes of MCP clients are confirmed in the same way (`internal/clients`,
 use the tool, and its access to every calendar involved allows the change. The
 reasons are `client_disabled`, `client_expired`, `client_deleted`,
 `token_ended`, `tool_not_allowed` and `calendar_access`. A change that only the
-policy approved is checked again right before it is written, and ends
-`withdrawn` with the same reasons; one a person approved is written
+policy approved is checked again right before it is written, the tool included,
+and ends `withdrawn` with the same reasons; one a person approved is written
 ([Approval and writing](mcp.md#approval-and-writing)).
 
 - What follows from a stored change is Chronicle's own work and finishes

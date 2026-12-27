@@ -89,6 +89,10 @@ const (
 	OpRespond = "respond"
 )
 
+// toolFor is the MCP tool that asks for an operation.
+var toolFor = map[string]string{OpCreate: "create_event", OpUpdate: "update_event", OpDelete: "delete_event",
+	OpMove: "move_event", OpRespond: "respond_to_event"}
+
 // Actor is who did something to a proposal.
 type Actor struct {
 	Kind string `json:"kind" enum:"client,user,system,policy"`

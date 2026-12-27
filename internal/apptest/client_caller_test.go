@@ -9,6 +9,8 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -20,48 +22,125 @@ import (
 	"github.com/aurimasniekis/go-x/sqlitedb"
 )
 
-// googleEvents holds the events of two Google calendars.
-type googleEvents struct {
-	mu        sync.Mutex
-	calendars map[string]map[string]map[string]any
-	// writes counts the requests that ask for a change.
+// faults come between Chronicle and a calendar provider, and count the
+// requests that ask for a change.
+type faults struct {
+	mu     sync.Mutex
 	writes int
 	// refuse answers 400 to changes. lose is a method whose answers are lost,
 	// after the change is made when made is set.
 	refuse bool
 	lose   string
 	made   bool
+	// hold is a method whose next answer waits for release, after telling held.
+	hold          string
+	held, release chan struct{}
+}
+
+func (f *faults) set(change func()) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	change()
+}
+
+func (f *faults) send(r *http.Request, do func(*http.Request) (*http.Response, error)) (*http.Response, error) {
+	if !slices.Contains([]string{http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete}, r.Method) {
+		return do(r)
+	}
+	var refuse, lose, made bool
+	var held, release chan struct{}
+	f.set(func() {
+		f.writes++
+		refuse, lose, made = f.refuse, r.Method == f.lose, f.made
+		if r.Method == f.hold {
+			held, release, f.hold = f.held, f.release, ""
+		}
+	})
+	reset := errors.New("the connection was reset")
+	var res *http.Response
+	var err error
+	switch {
+	case refuse:
+		res = &http.Response{StatusCode: http.StatusBadRequest, Header: http.Header{}, Body: http.NoBody, Request: r}
+	case lose && !made:
+		return nil, reset
+	default:
+		res, err = do(r)
+	}
+	if held != nil {
+		close(held)
+		<-release
+	}
+	if lose && err == nil {
+		_ = res.Body.Close()
+		return nil, reset
+	}
+	return res, err
+}
+
+type roundTrip func(*http.Request) (*http.Response, error)
+
+func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// proxy is a CalDAV server reached through f.
+func (f *faults) proxy(t *testing.T, base string) string {
+	t.Helper()
+	target, err := url.Parse(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := httptest.NewServer(&httputil.ReverseProxy{
+		Rewrite:   func(r *httputil.ProxyRequest) { r.SetURL(target) },
+		Transport: roundTrip(func(r *http.Request) (*http.Response, error) { return f.send(r, http.DefaultTransport.RoundTrip) }),
+		// A lost answer ends the connection.
+		ErrorHandler: func(http.ResponseWriter, *http.Request, error) { panic(http.ErrAbortHandler) },
+	})
+	t.Cleanup(s.Close)
+	return s.URL
+}
+
+// googleEvents holds the events of two Google calendars.
+type googleEvents struct {
+	faults
+	calendars map[string]map[string]map[string]any
+	// keeps leaves a deleted event readable as cancelled, as Google does.
+	keeps bool
 }
 
 const firstGoogle, secondGoogle = "me@example.com", "second@example.com"
 
-func (g *googleEvents) set(change func()) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	change()
+func (g *googleEvents) RoundTrip(r *http.Request) (*http.Response, error) {
+	return g.send(r, func(r *http.Request) (*http.Response, error) {
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		var body map[string]any
+		if r.Body != nil {
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			_ = r.Body.Close()
+		}
+		status, out := g.answer(r, body)
+		rec := httptest.NewRecorder()
+		rec.Header().Set("Content-Type", "application/json")
+		rec.WriteHeader(status)
+		if out != nil {
+			_ = json.NewEncoder(rec).Encode(out)
+		}
+		res := rec.Result()
+		res.Request = r
+		return res, nil
+	})
 }
 
-func (g *googleEvents) RoundTrip(r *http.Request) (*http.Response, error) {
+// live counts the events of a calendar that are not cancelled.
+func (g *googleEvents) live(calendar string) (n int) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	var body map[string]any
-	if r.Body != nil {
-		_ = json.NewDecoder(r.Body).Decode(&body)
-		_ = r.Body.Close()
+	for _, e := range g.calendars[calendar] {
+		if e["status"] != "cancelled" {
+			n++
+		}
 	}
-	status, out := g.answer(r, body)
-	if r.Method == g.lose {
-		return nil, errors.New("the connection was reset")
-	}
-	rec := httptest.NewRecorder()
-	rec.Header().Set("Content-Type", "application/json")
-	rec.WriteHeader(status)
-	if out != nil {
-		_ = json.NewEncoder(rec).Encode(out)
-	}
-	res := rec.Result()
-	res.Request = r
-	return res, nil
+	return n
 }
 
 func (g *googleEvents) answer(r *http.Request, body map[string]any) (int, any) {
@@ -80,15 +159,6 @@ func (g *googleEvents) answer(r *http.Request, body map[string]any) (int, any) {
 	if len(parts) == 3 {
 		id = parts[2]
 	}
-	if r.Method != http.MethodGet {
-		g.writes++
-		if g.refuse {
-			return fail(http.StatusBadRequest)
-		}
-		if r.Method == g.lose && !g.made {
-			return 0, nil
-		}
-	}
 	if id != "" && events[id] == nil {
 		return fail(http.StatusNotFound)
 	}
@@ -102,7 +172,11 @@ func (g *googleEvents) answer(r *http.Request, body map[string]any) (int, any) {
 		events[id] = map[string]any{}
 	case http.MethodPatch:
 	case http.MethodDelete:
-		delete(events, id)
+		if g.keeps {
+			events[id]["status"], events[id]["etag"] = "cancelled", fmt.Sprintf("\"%d\"", g.writes)
+		} else {
+			delete(events, id)
+		}
 		return http.StatusNoContent, nil
 	default:
 		if id != "" {
@@ -129,13 +203,19 @@ type agency struct {
 	*desk
 	calendars, aliases [2]string
 	event              string
-	// state is what the provider holds.
-	state func() string
+	// state is what the provider holds, events how many of them in each
+	// calendar.
+	state  func() string
+	events func() [2]int
+	wire   *faults
+	// post is the method that creates an event at the provider.
+	post string
 }
 
 // providers are the two ways to set up an agency.
-var providers = map[string]func(d *desk) (names [2]string, state func() string){
-	"Google": func(d *desk) ([2]string, func() string) {
+var providers = map[string]func(a *agency) (names [2]string){
+	"Google": func(a *agency) [2]string {
+		d := a.desk
 		at := time.Now().Add(48 * time.Hour).UTC().Truncate(time.Hour)
 		d.google.events = &googleEvents{calendars: map[string]map[string]map[string]any{secondGoogle: {}, firstGoogle: {"meeting": {
 			"id": "meeting", "iCalUID": "meeting@google.com", "etag": "\"0\"", "status": "confirmed", "summary": "Meeting",
@@ -144,9 +224,13 @@ var providers = map[string]func(d *desk) (names [2]string, state func() string){
 			"attendees": []any{map[string]any{"email": firstGoogle, "self": true, "responseStatus": "needsAction"}},
 		}}}}
 		signIn(d.t, d.admin, "", "one")
-		return [2]string{firstGoogle, secondGoogle}, d.google.events.state
+		g := d.google.events
+		a.state, a.wire, a.post = g.state, &g.faults, http.MethodPost
+		a.events = func() [2]int { return [2]int{g.live(firstGoogle), g.live(secondGoogle)} }
+		return [2]string{firstGoogle, secondGoogle}
 	},
-	"CalDAV": func(d *desk) ([2]string, func() string) {
+	"CalDAV": func(a *agency) [2]string {
+		d := a.desk
 		base, stamp := caldavURL(d.t), time.Now().UnixNano()
 		names := [2]string{fmt.Sprintf("a%d", stamp), fmt.Sprintf("b%d", stamp)}
 		var urls [2]string
@@ -162,19 +246,21 @@ var providers = map[string]func(d *desk) (names [2]string, state func() string){
 		if st, b := dav(d.t, "PUT", urls[0]+"meeting.ics", event, map[string]string{"Content-Type": "text/calendar"}); st != http.StatusCreated {
 			d.t.Fatalf("PUT: %d %s", st, b)
 		}
-		d.create("/api/v1/accounts/caldav", map[string]string{"name": "Test", "url": base + "/", "username": davUser, "password": davPass, "email": "other@example.com"})
-		return names, func() string {
-			var out string
-			for _, u := range urls {
-				st, b := dav(d.t, "REPORT", u, `<?xml version="1.0"?><C:calendar-query xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav"><D:prop><D:getetag/><C:calendar-data/></D:prop>
+		a.wire, a.post = &faults{}, http.MethodPut
+		d.create("/api/v1/accounts/caldav", map[string]string{"name": "Test", "url": a.wire.proxy(d.t, base) + "/", "username": davUser, "password": davPass, "email": "other@example.com"})
+		report := func(u string) string {
+			st, b := dav(d.t, "REPORT", u, `<?xml version="1.0"?><C:calendar-query xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav"><D:prop><D:getetag/><C:calendar-data/></D:prop>
 <C:filter><C:comp-filter name="VCALENDAR"/></C:filter></C:calendar-query>`, map[string]string{"Depth": "1", "Content-Type": "application/xml"})
-				if st != http.StatusMultiStatus {
-					d.t.Fatalf("REPORT: %d %s", st, b)
-				}
-				out += b
+			if st != http.StatusMultiStatus {
+				d.t.Fatalf("REPORT: %d %s", st, b)
 			}
-			return out
+			return b
 		}
+		a.state = func() string { return report(urls[0]) + report(urls[1]) }
+		a.events = func() [2]int {
+			return [2]int{strings.Count(report(urls[0]), "BEGIN:VEVENT"), strings.Count(report(urls[1]), "BEGIN:VEVENT")}
+		}
+		return names
 	},
 }
 
@@ -184,8 +270,7 @@ func newAgency(t *testing.T, provider string) *agency {
 		caldavURL(t)
 	}
 	a := &agency{desk: newDesk(t)}
-	names, state := providers[provider](a.desk)
-	a.state = state
+	names := providers[provider](a)
 	var list struct{ Items []calendarDoc }
 	a.admin.Want(http.StatusOK, "GET", "/api/v1/calendars", nil, &list)
 	for i, name := range names {
@@ -394,6 +479,7 @@ var clientLosses = []clientLoss{
 	{"client disabled", `UPDATE mcp_clients SET enabled = 0 WHERE id = ?1`, false, 401, "client_disabled"},
 	{"client expired", `UPDATE mcp_clients SET expires_at = 1 WHERE id = ?1`, false, 401, "client_expired"},
 	{"client deleted", `DELETE FROM mcp_clients WHERE id = ?1`, false, 401, "client_deleted"},
+	{"tool removed", `UPDATE mcp_clients SET tools = '["list_calendars"]' WHERE id = ?1`, false, 403, "tool_not_allowed"},
 	{"token revoked", `UPDATE mcp_auth_tokens SET revoked_at = 1 WHERE owner_id = ?1`, false, 401, "token_ended"},
 	{"token expired", `UPDATE mcp_auth_tokens SET expires_at = 1 WHERE owner_id = ?1`, false, 401, "token_ended"},
 	{"grant removed", `DELETE FROM mcp_grants WHERE client_id = ?1 AND calendar_id = ?2`, true, 404, "calendar_access"},
@@ -461,8 +547,6 @@ var agentOperations = []string{"create", "update", "delete", "respond", "move"}
 // waits for approval when that is what the access asks for, and the provider
 // sees nothing. It is the same through both endpoints.
 func TestAgentChangesNeedAccessAtTheWrite(t *testing.T) {
-	losses := append(slices.Clone(clientLosses),
-		clientLoss{"tool removed", `UPDATE mcp_clients SET tools = '["list_calendars"]' WHERE id = ?1`, false, 403, "tool_not_allowed"})
 	for provider := range providers {
 		for _, op := range agentOperations {
 			t.Run(provider+"/"+op, func(t *testing.T) {
@@ -470,7 +554,7 @@ func TestAgentChangesNeedAccessAtTheWrite(t *testing.T) {
 				call := a.call(op)
 				call.args["idempotency_key"] = "once"
 				for endpoint, do := range map[string]func(agent, agentCall) response{"/agent/v1": a.http, "/mcp": a.mcp} {
-					a.eachLoss(losses, op, func(name string, l clientLoss, calendar string) {
+					a.eachLoss(clientLosses, op, func(name string, l clientLoss, calendar string) {
 						name = endpoint + ", " + name
 						by, state, proposals, keys, audited := a.agent(), a.state(), a.count("proposals"), a.count("idempotency_records"), len(a.refusals())
 						got := a.beforeWrite(storesProposal, func() response { return do(by, call) }, func(tx *sqlitedb.Tx) error { return l.apply(t.Context(), tx, by.id, calendar) })
@@ -526,7 +610,7 @@ func TestRepeatedKeyReturnsTheFirstProposal(t *testing.T) {
 }
 
 // A change the policy approved is written only while the client and its token
-// work and the policy would approve it, as stored right before the provider is
+// work, it may use the tool and the policy would approve it, as stored right before the provider is
 // asked. Otherwise it ends withdrawn, with the reason on record.
 func TestPolicyApprovalEndsWithTheAccess(t *testing.T) {
 	for provider := range providers {
@@ -728,6 +812,222 @@ func TestWithdrawAtTheWrite(t *testing.T) {
 		})
 		if p := a.stored(id); got.status != tc.status || p.Status != tc.proposal {
 			t.Errorf("%s: %d %s, stored %+v", tc.name, got.status, got.body, p)
+		}
+	}
+}
+
+// lostMove asks for a move of a new client while the answer to one step is lost.
+func (a *agency) lostMove(step string, made bool) (agent, string) {
+	a.t.Helper()
+	a.wire.set(func() { a.wire.lose, a.wire.made = step, made })
+	by := a.agent()
+	c := a.http(by, a.call("move")).change(a.t)
+	if c.Outcome != "applying" {
+		a.t.Fatalf("%+v", c)
+	}
+	a.wire.set(func() { a.wire.lose = "" })
+	return by, c.Proposal.ID
+}
+
+func (a *agency) writes() (n int) {
+	a.wire.set(func() { n = a.wire.writes })
+	return n
+}
+
+func (a *agency) sync(calendar int) {
+	a.t.Helper()
+	if err := a.Syncer.Calendar(a.t.Context(), a.calendars[calendar]); err != nil {
+		a.t.Fatal(err)
+	}
+}
+
+// A move whose original is deleted is applied, whether or not the answer
+// arrives, the client still works or the calendar has been synchronized since.
+func TestMoveWithAnUnansweredDeleteIsApplied(t *testing.T) {
+	for provider := range providers {
+		for _, tc := range []struct {
+			name                    string
+			disabled, synced, keeps bool
+		}{
+			{name: "client on"},
+			{name: "client off", disabled: true},
+			{name: "client on, source synced", synced: true},
+			{name: "client off, source synced", disabled: true, synced: true},
+			{name: "client off, cancelled at Google", disabled: true, keeps: true},
+		} {
+			if tc.keeps && provider != "Google" {
+				continue
+			}
+			t.Run(provider+"/"+tc.name, func(t *testing.T) {
+				a := newAgency(t, provider)
+				if tc.keeps {
+					a.google.events.keeps = true
+				}
+				by, id := a.lostMove(http.MethodDelete, true)
+				if tc.disabled {
+					a.disable(by)
+				}
+				if tc.synced {
+					a.sync(0)
+				}
+				writes := a.writes()
+				if p := a.settle(id); p.Status != "applied" || p.LastError != "" {
+					t.Errorf("%+v", p)
+				}
+				if got := a.events(); got != [2]int{0, 1} || a.writes() != writes {
+					t.Errorf("events %v, %d writes after %d", got, a.writes(), writes)
+				}
+				a.sync(0)
+				a.sync(1)
+				var stored int
+				if err := a.Store.Read().QueryRowContext(t.Context(), `SELECT count(*) FROM calendar_events WHERE calendar_id = ?`, a.calendars[0]).Scan(&stored); err != nil || stored != 0 {
+					t.Errorf("%d originals stored, %v", stored, err)
+				}
+			})
+		}
+	}
+}
+
+// A move stopped with the copy made says that the event is in both calendars,
+// also when a sync has stored the copy. Without asking the providers, it names
+// both calendars and suggests no deletion.
+func TestStoppedHalfDoneMove(t *testing.T) {
+	for provider := range providers {
+		for _, tc := range []struct {
+			name, lose   string
+			made         bool
+			synced, left bool
+		}{
+			{name: "original not deleted", lose: http.MethodDelete},
+			{name: "copy unanswered and synced", lose: "copy", made: true, synced: true},
+			{name: "left approved", lose: http.MethodDelete, left: true},
+		} {
+			t.Run(provider+"/"+tc.name, func(t *testing.T) {
+				a := newAgency(t, provider)
+				lose := tc.lose
+				if lose == "copy" {
+					lose = a.post
+				}
+				by, id := a.lostMove(lose, tc.made)
+				a.disable(by)
+				if tc.synced {
+					a.sync(1)
+				}
+				want := fmt.Sprintf("the MCP client is turned off; the event is in both calendars: the original stays in %s, and the extra copy in %s can be deleted", a.aliases[0], a.aliases[1])
+				if tc.left {
+					// As after a restart between the retry and its write.
+					if _, err := a.Store.Write().ExecContext(t.Context(), `UPDATE proposals SET status = 'approved' WHERE id = ?`, id); err != nil {
+						t.Fatal(err)
+					}
+					want = fmt.Sprintf("the MCP client is turned off; the event may be in both calendars: check %s and %s", a.aliases[0], a.aliases[1])
+				}
+				writes := a.writes()
+				if p := a.settle(id); p.Status != "withdrawn" || p.LastError != want {
+					t.Errorf("stored %+v, want %q", p, want)
+				}
+				if got := a.events(); got != [2]int{1, 1} || a.writes() != writes {
+					t.Errorf("events %v, %d writes after %d", got, a.writes(), writes)
+				}
+			})
+		}
+	}
+}
+
+// A copy deleted at Google, which keeps its ID taken, is not a copy: the move
+// ends and the original stays.
+func TestMoveKeepsTheOriginalWhenTheCopyIsDeleted(t *testing.T) {
+	for name, tc := range map[string]struct {
+		disabled bool
+		status   string
+	}{"client on": {status: "stale"}, "client off": {true, "withdrawn"}} {
+		t.Run(name, func(t *testing.T) {
+			a := newAgency(t, "Google")
+			g := a.google.events
+			by, id := a.lostMove(a.post, true)
+			g.set(func() {
+				for _, e := range g.calendars[secondGoogle] {
+					e["status"] = "cancelled"
+				}
+			})
+			if tc.disabled {
+				a.disable(by)
+			}
+			if p := a.settle(id); p.Status != tc.status {
+				t.Errorf("%+v", p)
+			}
+			if got := a.events(); got != [2]int{1, 0} {
+				t.Errorf("events %v", got)
+			}
+		})
+	}
+}
+
+// A proposal that finishes while the background work waits for its calendar
+// stays as it finished, and nothing is written again.
+func TestReconcilerLeavesAFinishedProposal(t *testing.T) {
+	for provider := range providers {
+		for _, tc := range []struct {
+			name, op, status string
+			refuse, disabled bool
+			after            [2]int
+		}{
+			{name: "applied move", op: "move", status: "applied", after: [2]int{0, 1}},
+			{name: "applied create", op: "create", status: "applied", after: [2]int{2, 0}},
+			{name: "failed create", op: "create", status: "failed", refuse: true, after: [2]int{1, 0}},
+			{name: "failed create, client off", op: "create", status: "failed", refuse: true, disabled: true, after: [2]int{1, 0}},
+		} {
+			t.Run(provider+"/"+tc.name, func(t *testing.T) {
+				a := newAgency(t, provider)
+				held, release := make(chan struct{}), make(chan struct{})
+				a.wire.set(func() {
+					a.wire.refuse, a.wire.held, a.wire.release = tc.refuse, held, release
+					a.wire.hold = a.post
+					if tc.op == "move" {
+						a.wire.hold = http.MethodDelete
+					}
+				})
+				by, answered := a.agent(), make(chan response, 1)
+				go func() { answered <- a.http(by, a.call(tc.op)) }()
+				<-held
+				if tc.disabled {
+					a.disable(by)
+				}
+				var id string
+				if err := a.Store.Read().QueryRowContext(t.Context(), `SELECT id FROM proposals WHERE status = 'applying'`).Scan(&id); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := a.Store.Write().ExecContext(t.Context(), `UPDATE proposals SET updated_at = 1 WHERE id = ?`, id); err != nil {
+					t.Fatal(err)
+				}
+				ctx, cancel := context.WithCancel(t.Context())
+				done := make(chan struct{})
+				go func() {
+					defer close(done)
+					_ = a.Proposals.Run(ctx)
+				}()
+				// Time for the background work to reach the calendar's lock, and
+				// after the answer to do what it does.
+				time.Sleep(300 * time.Millisecond)
+				close(release)
+				<-answered
+				writes := a.writes()
+				time.Sleep(500 * time.Millisecond)
+				cancel()
+				<-done
+				if p := a.stored(id); p.Status != tc.status {
+					t.Errorf("%+v", p)
+				}
+				if got := a.events(); got != tc.after || a.writes() != writes {
+					t.Errorf("events %v, %d writes after %d", got, a.writes(), writes)
+				}
+				var applied int
+				if err := a.Store.Read().QueryRowContext(t.Context(), `SELECT count(*) FROM proposal_history WHERE proposal_id = ? AND action = 'applied'`, id).Scan(&applied); err != nil {
+					t.Fatal(err)
+				}
+				if want := map[string]int{"applied": 1}[tc.status]; applied != want {
+					t.Errorf("recorded as applied %d times", applied)
+				}
+			})
 		}
 	}
 }

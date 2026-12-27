@@ -10,6 +10,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/netip"
 	"slices"
 	"strings"
@@ -198,6 +199,35 @@ func (s *Service) fill(ctx context.Context, c *Client, cals map[string]catalog.C
 	if err := loadGrants(ctx, s.st.Read(), c); err != nil {
 		return err
 	}
+	recs, err := s.tokens.List(ctx, token.Filter{OwnerID: c.ID})
+	if err != nil {
+		return err
+	}
+	describe(c, cals, recs)
+	return nil
+}
+
+// readTx reads a client as tx stores it. A write answers with it, so that no
+// read after the commit can turn a stored change into an error.
+func (s *Service) readTx(ctx context.Context, tx *sqlitedb.Tx, id string, cals map[string]catalog.Calendar) (Client, error) {
+	c, err := scan(tx.QueryRowContext(ctx, `SELECT `+cols+` FROM mcp_clients WHERE id = ?`, id))
+	if err != nil {
+		return c, err
+	}
+	if err := loadGrants(ctx, tx, &c); err != nil {
+		return c, err
+	}
+	recs, err := s.records.ListTx(ctx, tx, token.Filter{OwnerID: id})
+	if err != nil {
+		return c, err
+	}
+	describe(&c, cals, recs)
+	return c, nil
+}
+
+// describe completes c, whose grants are loaded, with what its calendars and
+// token records say.
+func describe(c *Client, cals map[string]catalog.Calendar, recs []token.Record[Scope]) {
 	grants := c.Grants
 	for i := range grants {
 		cal, ok := cals[grants[i].CalendarID]
@@ -209,10 +239,6 @@ func (s *Service) fill(ctx context.Context, c *Client, cals map[string]catalog.C
 		grants[i].Effective = policy.Effective(cal.PolicyView(), &g)
 	}
 	slices.SortFunc(grants, func(a, b Grant) int { return strings.Compare(a.Calendar, b.Calendar) })
-	recs, err := s.tokens.List(ctx, token.Filter{OwnerID: c.ID})
-	if err != nil {
-		return err
-	}
 	c.Tokens = []Token{}
 	for _, r := range recs {
 		if r.Revoked() {
@@ -220,7 +246,6 @@ func (s *Service) fill(ctx context.Context, c *Client, cals map[string]catalog.C
 		}
 		c.Tokens = append(c.Tokens, Token{ID: r.ID, Name: r.Name, Hint: r.Hint, CreatedAt: r.CreatedAt, ExpiresAt: r.ExpiresAt, LastUsedAt: r.LastUsedAt})
 	}
-	return nil
 }
 
 // loadGrants reads the grants of c through q.
@@ -299,8 +324,21 @@ type Created struct {
 	Token  string `json:"token" doc:"Bearer token for the MCP endpoint; shown only now"`
 }
 
+// Grants are every calendar and account grant of a client, stored together
+// with its fields.
+type Grants struct {
+	Calendars []GrantInput
+	Accounts  []AccountGrantInput
+}
+
 // Create adds a client and issues its first token.
 func (s *Service) Create(ctx context.Context, in Input) (Created, error) {
+	return s.CreateWith(ctx, in, nil, "")
+}
+
+// CreateWith is Create with the client's grants, when g is not nil, stored in
+// the same transaction. purpose labels the first token (see NewToken).
+func (s *Service) CreateWith(ctx context.Context, in Input, g *Grants, purpose string) (Created, error) {
 	if err := s.validate(&in); err != nil {
 		return Created{}, err
 	}
@@ -309,7 +347,16 @@ func (s *Service) Create(ctx context.Context, in Input) (Created, error) {
 		return Created{}, err
 	}
 	tools, _ := json.Marshal(in.Tools)
+	ids, err := s.resolve(ctx, g)
+	if err != nil {
+		return Created{}, err
+	}
+	cals, err := s.calendars(ctx)
+	if err != nil {
+		return Created{}, err
+	}
 	var raw string
+	var c Client
 	err = s.st.Tx(ctx, "mcp_client.create", func(tx *sqlitedb.Tx) error {
 		_, err := tx.ExecContext(ctx, `INSERT INTO mcp_clients (id, slug, name, description, enabled, tools, rate_per_minute, expires_at, created_by, created_at, updated_at)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, id, in.Slug, in.Name, in.Description, in.Enabled, string(tools), *in.RatePerMinute, expires(in.ExpiresAt),
@@ -320,34 +367,72 @@ func (s *Service) Create(ctx context.Context, in Input) (Created, error) {
 			}
 			return err
 		}
-		if raw, _, err = s.tokens.IssueTx(ctx, tx, token.IssueInput[Scope]{OwnerID: id, Name: "initial", NeverExpires: true}); err != nil {
+		if raw, _, err = s.tokens.IssueTx(ctx, tx, token.IssueInput[Scope]{OwnerID: id, Name: "initial", Purpose: purpose, NeverExpires: true}); err != nil {
 			return err
 		}
-		return s.st.Record(ctx, tx, store.Change{Kind: "mcp_client", Action: "create", ID: id, Name: in.Name, Version: 1,
-			Details: map[string]any{"tools": in.Tools, "rate_per_minute": *in.RatePerMinute}})
+		if err := s.st.Record(ctx, tx, store.Change{Kind: "mcp_client", Action: "create", ID: id, Name: in.Name, Version: 1,
+			Details: map[string]any{"tools": in.Tools, "rate_per_minute": *in.RatePerMinute}}); err != nil {
+			return err
+		}
+		if err := s.changeGrantsTx(ctx, tx, id, in.Name, ids); err != nil {
+			return err
+		}
+		c, err = s.readTx(ctx, tx, id, cals)
+		return err
 	})
 	if err != nil {
 		return Created{}, err
 	}
-	c, err := s.Get(ctx, id)
-	return Created{Client: c, Token: raw}, err
+	return Created{Client: c, Token: raw}, nil
+}
+
+// NewToken asks Update for another token of the client.
+type NewToken struct {
+	Name string
+	// Purpose, when not "", keeps one token of its kind: the client's other
+	// tokens with this purpose are revoked.
+	Purpose string
+	// Replaces is the ID of a token of the client to revoke, "" for none.
+	Replaces string
+}
+
+// Issued is the token an update issued; Raw is shown only now.
+type Issued struct {
+	Raw, ID string
 }
 
 // Update changes a client.
 func (s *Service) Update(ctx context.Context, ref string, in Input, check func(Client) error) (Client, error) {
+	c, _, err := s.UpdateWith(ctx, ref, in, check, nil, nil)
+	return c, err
+}
+
+// UpdateWith is Update that stores, in the same transaction, the client's
+// grants when g is not nil, and another token when nt is not nil.
+func (s *Service) UpdateWith(ctx context.Context, ref string, in Input, check func(Client) error, g *Grants, nt *NewToken) (Client, Issued, error) {
+	var issued Issued
 	cur, err := s.Get(ctx, ref)
 	if err != nil {
-		return cur, err
+		return cur, issued, err
 	}
 	if check != nil {
 		if err := check(cur); err != nil {
-			return cur, err
+			return cur, issued, err
 		}
 	}
 	if err := s.validate(&in); err != nil {
-		return cur, err
+		return cur, issued, err
 	}
 	tools, _ := json.Marshal(in.Tools)
+	ids, err := s.resolve(ctx, g)
+	if err != nil {
+		return cur, issued, err
+	}
+	cals, err := s.calendars(ctx)
+	if err != nil {
+		return cur, issued, err
+	}
+	var c Client
 	err = s.st.Tx(ctx, "mcp_client.update", func(tx *sqlitedb.Tx) error {
 		ok, err := store.Changed(ctx, tx, `UPDATE mcp_clients SET slug = ?, name = ?, description = ?, enabled = ?, tools = ?, rate_per_minute = ?, expires_at = ?,
 			updated_at = ?, version = version + 1 WHERE id = ? AND version = ?`, in.Slug, in.Name, in.Description, in.Enabled, string(tools), *in.RatePerMinute,
@@ -361,13 +446,71 @@ func (s *Service) Update(ctx context.Context, ref string, in Input, check func(C
 		if !ok {
 			return apperr.New(apperr.CodeConflict, "the client changed meanwhile; reload and try again")
 		}
-		return s.st.Record(ctx, tx, store.Change{Kind: "mcp_client", Action: "update", ID: cur.ID, Name: in.Name, Version: cur.Version + 1,
-			Details: map[string]any{"enabled": in.Enabled, "tools": in.Tools, "rate_per_minute": *in.RatePerMinute}})
+		if err := s.st.Record(ctx, tx, store.Change{Kind: "mcp_client", Action: "update", ID: cur.ID, Name: in.Name, Version: cur.Version + 1,
+			Details: map[string]any{"enabled": in.Enabled, "tools": in.Tools, "rate_per_minute": *in.RatePerMinute}}); err != nil {
+			return err
+		}
+		if err := s.changeGrantsTx(ctx, tx, cur.ID, in.Name, ids); err != nil {
+			return err
+		}
+		if nt != nil {
+			if issued, err = s.replaceTokenTx(ctx, tx, cur.ID, in.Name, *nt); err != nil {
+				return err
+			}
+		}
+		c, err = s.readTx(ctx, tx, cur.ID, cals)
+		return err
 	})
 	if err != nil {
-		return cur, err
+		return cur, Issued{}, err
 	}
-	return s.Get(ctx, cur.ID)
+	return c, issued, nil
+}
+
+// replaceTokenTx issues another token for the client and revokes the ones it
+// replaces, all with their audit entries.
+func (s *Service) replaceTokenTx(ctx context.Context, tx *sqlitedb.Tx, clientID, clientName string, nt NewToken) (Issued, error) {
+	old, err := s.replacedTx(ctx, tx, clientID, nt)
+	if err != nil {
+		return Issued{}, err
+	}
+	raw, rec, err := s.tokens.IssueTx(ctx, tx, token.IssueInput[Scope]{OwnerID: clientID, Name: nt.Name, Purpose: nt.Purpose, NeverExpires: true})
+	if err != nil {
+		return Issued{}, err
+	}
+	if err := s.st.Record(ctx, tx, store.Change{Kind: "mcp_client", Action: "issue_token", ID: clientID, Name: clientName,
+		Details: map[string]any{"token": rec.ID, "name": nt.Name}}); err != nil {
+		return Issued{}, err
+	}
+	for _, id := range old {
+		if err := s.tokens.RevokeTx(ctx, tx, id); err != nil {
+			return Issued{}, err
+		}
+		if err := s.st.Record(ctx, tx, store.Change{Kind: "mcp_client", Action: "revoke_token", ID: clientID, Name: clientName,
+			Details: map[string]any{"token": id}}); err != nil {
+			return Issued{}, err
+		}
+	}
+	return Issued{Raw: raw, ID: rec.ID}, nil
+}
+
+// replacedTx returns the IDs of the client's tokens that are not revoked and
+// that nt replaces: those with its purpose, and the one it names.
+func (s *Service) replacedTx(ctx context.Context, tx *sqlitedb.Tx, clientID string, nt NewToken) ([]string, error) {
+	if nt.Purpose == "" && nt.Replaces == "" {
+		return nil, nil
+	}
+	recs, err := s.records.ListTx(ctx, tx, token.Filter{OwnerID: clientID})
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for _, r := range recs {
+		if !r.Revoked() && (r.ID == nt.Replaces || nt.Purpose != "" && r.Purpose == nt.Purpose) {
+			ids = append(ids, r.ID)
+		}
+	}
+	return ids, nil
 }
 
 // DisableCreatedTx implements identity.Creations: the clients a user created
@@ -438,55 +581,19 @@ func (s *Service) SetGrants(ctx context.Context, ref string, grants []GrantInput
 			return cur, err
 		}
 	}
-	var v apperr.Validation
-	ids := map[string]policy.Grant{}
-	for _, g := range grants {
-		cal, err := s.cat.Calendar(ctx, g.Calendar)
-		if err != nil {
-			v.Check(false, "grants", "calendar %q not found", g.Calendar)
-			continue
-		}
-		v.Check(g.Access.ValidForCalendar(), "grants", "access must be none, availability, read, propose or write")
-		ids[cal.ID] = g.Access
-	}
-	accIDs := map[string]policy.Grant{}
-	if accounts != nil {
-		for _, g := range *accounts {
-			acc, err := s.cat.Account(ctx, g.Account)
-			if err != nil {
-				v.Check(false, "account_grants", "account %q not found", g.Account)
-				continue
-			}
-			v.Check(g.Access.Valid(), "account_grants", "access must be availability, read, propose or write")
-			accIDs[acc.ID] = g.Access
-		}
-	}
-	if err := v.Err(); err != nil {
+	ids, err := s.resolveGrants(ctx, grants, accounts)
+	if err != nil {
 		return cur, err
 	}
+	cals, err := s.calendars(ctx)
+	if err != nil {
+		return cur, err
+	}
+	var c Client
 	err = s.st.Tx(ctx, "mcp_client.grants", func(tx *sqlitedb.Tx) error {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM mcp_grants WHERE client_id = ?`, cur.ID); err != nil {
+		details, err := writeGrantsTx(ctx, tx, cur.ID, ids)
+		if err != nil {
 			return err
-		}
-		details := map[string]any{}
-		for id, access := range ids {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO mcp_grants (client_id, calendar_id, access, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`,
-				cur.ID, id, string(access), tx.NowMillis(), tx.NowMillis()); err != nil {
-				return err
-			}
-			details[id] = access
-		}
-		if accounts != nil {
-			if _, err := tx.ExecContext(ctx, `DELETE FROM mcp_account_grants WHERE client_id = ?`, cur.ID); err != nil {
-				return err
-			}
-			for id, access := range accIDs {
-				if _, err := tx.ExecContext(ctx, `INSERT INTO mcp_account_grants (client_id, account_id, access, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`,
-					cur.ID, id, string(access), tx.NowMillis(), tx.NowMillis()); err != nil {
-					return err
-				}
-				details[id] = access
-			}
 		}
 		ok, err := store.Changed(ctx, tx, `UPDATE mcp_clients SET version = version + 1, updated_at = ? WHERE id = ? AND version = ?`,
 			tx.NowMillis(), cur.ID, cur.Version)
@@ -496,12 +603,120 @@ func (s *Service) SetGrants(ctx context.Context, ref string, grants []GrantInput
 		if !ok {
 			return apperr.New(apperr.CodeConflict, "the client changed meanwhile; reload and try again")
 		}
-		return s.st.Record(ctx, tx, store.Change{Kind: "mcp_client", Action: "grants", ID: cur.ID, Name: cur.Name, Details: map[string]any{"grants": details}})
+		if err := s.recordGrantsTx(ctx, tx, cur.ID, cur.Name, details); err != nil {
+			return err
+		}
+		c, err = s.readTx(ctx, tx, cur.ID, cals)
+		return err
 	})
 	if err != nil {
 		return cur, err
 	}
-	return s.Get(ctx, cur.ID)
+	return c, nil
+}
+
+// grantIDs are grants by calendar and account ID.
+type grantIDs struct {
+	calendars map[string]policy.Grant
+	// accounts is nil when the account grants stay as they are.
+	accounts map[string]policy.Grant
+}
+
+// resolve is resolveGrants of g, nil for none.
+func (s *Service) resolve(ctx context.Context, g *Grants) (*grantIDs, error) {
+	if g == nil {
+		return nil, nil
+	}
+	ids, err := s.resolveGrants(ctx, g.Calendars, &g.Accounts)
+	return &ids, err
+}
+
+// resolveGrants checks grants and finds their calendars and accounts.
+func (s *Service) resolveGrants(ctx context.Context, grants []GrantInput, accounts *[]AccountGrantInput) (grantIDs, error) {
+	var v apperr.Validation
+	ids := grantIDs{calendars: map[string]policy.Grant{}}
+	for _, g := range grants {
+		cal, err := s.cat.Calendar(ctx, g.Calendar)
+		if err != nil {
+			v.Check(false, "grants", "calendar %q not found", g.Calendar)
+			continue
+		}
+		v.Check(g.Access.ValidForCalendar(), "grants", "access must be none, availability, read, propose or write")
+		ids.calendars[cal.ID] = g.Access
+	}
+	if accounts != nil {
+		ids.accounts = map[string]policy.Grant{}
+		for _, g := range *accounts {
+			acc, err := s.cat.Account(ctx, g.Account)
+			if err != nil {
+				v.Check(false, "account_grants", "account %q not found", g.Account)
+				continue
+			}
+			v.Check(g.Access.Valid(), "account_grants", "access must be availability, read, propose or write")
+			ids.accounts[acc.ID] = g.Access
+		}
+	}
+	return ids, v.Err()
+}
+
+// changeGrantsTx replaces the grants of a client with ids, with its audit
+// entry, unless ids is nil or says what is stored.
+func (s *Service) changeGrantsTx(ctx context.Context, tx *sqlitedb.Tx, clientID, name string, ids *grantIDs) error {
+	if ids == nil {
+		return nil
+	}
+	stored := Client{ID: clientID}
+	if err := loadGrants(ctx, tx, &stored); err != nil {
+		return err
+	}
+	calendars, accounts := map[string]policy.Grant{}, map[string]policy.Grant{}
+	for _, g := range stored.Grants {
+		calendars[g.CalendarID] = g.Access
+	}
+	for _, g := range stored.AccountGrants {
+		accounts[g.AccountID] = g.Access
+	}
+	if maps.Equal(calendars, ids.calendars) && maps.Equal(accounts, ids.accounts) {
+		return nil
+	}
+	details, err := writeGrantsTx(ctx, tx, clientID, *ids)
+	if err != nil {
+		return err
+	}
+	return s.recordGrantsTx(ctx, tx, clientID, name, details)
+}
+
+// writeGrantsTx replaces the grants and returns them for the audit entry.
+func writeGrantsTx(ctx context.Context, tx *sqlitedb.Tx, clientID string, ids grantIDs) (map[string]any, error) {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM mcp_grants WHERE client_id = ?`, clientID); err != nil {
+		return nil, err
+	}
+	details := map[string]any{}
+	for id, access := range ids.calendars {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO mcp_grants (client_id, calendar_id, access, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`,
+			clientID, id, string(access), tx.NowMillis(), tx.NowMillis()); err != nil {
+			return nil, err
+		}
+		details[id] = access
+	}
+	if ids.accounts == nil {
+		return details, nil
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM mcp_account_grants WHERE client_id = ?`, clientID); err != nil {
+		return nil, err
+	}
+	for id, access := range ids.accounts {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO mcp_account_grants (client_id, account_id, access, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`,
+			clientID, id, string(access), tx.NowMillis(), tx.NowMillis()); err != nil {
+			return nil, err
+		}
+		details[id] = access
+	}
+	return details, nil
+}
+
+func (s *Service) recordGrantsTx(ctx context.Context, tx *sqlitedb.Tx, clientID, name string, details map[string]any) error {
+	return s.st.Record(ctx, tx, store.Change{Kind: "mcp_client", Action: "grants", ID: clientID, Name: name, Details: map[string]any{"grants": details}})
 }
 
 // IssueToken issues another token for a client, stored with its audit entry.

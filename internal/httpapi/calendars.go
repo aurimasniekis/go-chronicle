@@ -17,7 +17,6 @@ import (
 	"github.com/aurimasniekis/go-chronicle/internal/catalog"
 	"github.com/aurimasniekis/go-chronicle/internal/connector"
 	"github.com/aurimasniekis/go-chronicle/internal/identity"
-	"github.com/aurimasniekis/go-chronicle/internal/provider"
 	"github.com/aurimasniekis/go-chronicle/internal/publish"
 	"github.com/aurimasniekis/go-chronicle/internal/settings"
 	"github.com/aurimasniekis/go-chronicle/internal/store"
@@ -104,18 +103,16 @@ func AddCalendars(ops *Operations, c Calendars) {
 			humakit.IfMatchInput
 			Body accountUpdateBody
 		}) (*Versioned[catalog.Account], error) {
-			acc, err := c.Catalog.UpdateAccount(ctx, in.ID, catalog.AccountUpdate{Name: in.Body.Name, Email: in.Body.Email, Enabled: in.Body.Enabled},
-				matches[catalog.Account](in.IfMatchInput))
+			up := catalog.AccountUpdate{Name: in.Body.Name, Email: in.Body.Email, Enabled: in.Body.Enabled}
+			var acc catalog.Account
+			var err error
+			if in.Body.Password == "" {
+				acc, err = c.Catalog.UpdateAccount(ctx, in.ID, up, matches[catalog.Account](in.IfMatchInput))
+			} else {
+				acc, err = c.Connector.UpdateCalDAVAccount(ctx, in.ID, up, in.Body.Password, matches[catalog.Account](in.IfMatchInput))
+			}
 			if err != nil {
 				return nil, err
-			}
-			if in.Body.Password != "" {
-				if acc.Provider != provider.CalDAV {
-					return nil, apperr.New(apperr.CodeInvalid, "only CalDAV accounts have a password; reconnect Google accounts instead")
-				}
-				if err := c.Connector.UpdateCalDAVPassword(ctx, acc, in.Body.Password); err != nil {
-					return nil, err
-				}
 			}
 			c.Connector.Invalidate(acc.ID)
 			c.Syncer.Wake()

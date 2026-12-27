@@ -373,13 +373,17 @@ func (w *Webhooks) RotateSecret(ctx context.Context, ref string) (string, error)
 	if err != nil {
 		return "", err
 	}
-	return secret, w.st.Tx(ctx, "webhook.rotate", func(tx *sqlitedb.Tx) error {
+	err = w.st.Tx(ctx, "webhook.rotate", func(tx *sqlitedb.Tx) error {
 		if _, err := tx.ExecContext(ctx, `UPDATE webhooks SET secret = ?, secret_hint = ?, updated_at = ?, version = version + 1 WHERE id = ?`,
 			sealed, secret[len(secret)-4:], tx.NowMillis(), cur.ID); err != nil {
 			return err
 		}
 		return w.st.Record(ctx, tx, store.Change{Kind: "webhook", Action: "rotate_secret", ID: cur.ID, Name: cur.Name})
 	})
+	if err != nil {
+		return "", err
+	}
+	return secret, nil
 }
 
 // Delete removes a webhook and its deliveries.
@@ -414,7 +418,8 @@ func (w *Webhooks) Test(ctx context.Context, ref string) (Delivery, error) {
 	if err != nil {
 		return Delivery{}, err
 	}
-	if _, err := w.deliver(ctx, did); err != nil {
+	// Queued: sending it is the server's own work.
+	if _, err := w.deliver(store.OwnWork(ctx), did); err != nil {
 		return Delivery{}, err
 	}
 	return w.Delivery(ctx, did)
@@ -467,7 +472,7 @@ func (w *Webhooks) Redeliver(ctx context.Context, id string) (Delivery, error) {
 	if err != nil {
 		return Delivery{}, err
 	}
-	if _, err := w.deliver(ctx, id); err != nil {
+	if _, err := w.deliver(store.OwnWork(ctx), id); err != nil {
 		return Delivery{}, err
 	}
 	return w.Delivery(ctx, id)

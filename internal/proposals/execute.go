@@ -25,8 +25,10 @@ const applyTimeout = 45 * time.Second
 
 // Execute applies an approved proposal and returns it in its new state:
 // applied, stale, failed, or applying when the provider's answer was lost
-// (then the reconciler finishes it).
+// (then the reconciler finishes it). The stored approval is what allows it, so
+// it is the server's own work, whoever approved.
 func (s *Service) Execute(ctx context.Context, id string) (Proposal, error) {
+	ctx = store.OwnWork(ctx)
 	p, err := s.Get(ctx, id)
 	if err != nil {
 		return p, err

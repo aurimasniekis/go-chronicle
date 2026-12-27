@@ -107,7 +107,8 @@ func (h *googleClientHandler) put(ctx context.Context, cfg googleClientState, co
 }
 
 func (h *googleClientHandler) Create(ctx context.Context, req *link.CreateRequest) (*link.CreateResponse, error) {
-	if err := h.allow(ctx, identity.SettingsManage); err != nil {
+	ctx, err := h.allow(ctx, identity.SettingsManage)
+	if err != nil {
 		return nil, err
 	}
 	var cfg googleClientState
@@ -123,7 +124,8 @@ func (h *googleClientHandler) Create(ctx context.Context, req *link.CreateReques
 }
 
 func (h *googleClientHandler) Read(ctx context.Context, req *link.ReadRequest) (*link.ReadResponse, error) {
-	if err := h.allow(ctx, identity.SettingsRead); err != nil {
+	ctx, err := h.allow(ctx, identity.SettingsRead)
+	if err != nil {
 		return nil, err
 	}
 	var prior googleClientState
@@ -142,7 +144,8 @@ func (h *googleClientHandler) Read(ctx context.Context, req *link.ReadRequest) (
 }
 
 func (h *googleClientHandler) Update(ctx context.Context, req *link.UpdateRequest) (*link.UpdateResponse, error) {
-	if err := h.allow(ctx, identity.SettingsManage); err != nil {
+	ctx, err := h.allow(ctx, identity.SettingsManage)
+	if err != nil {
 		return nil, err
 	}
 	var cfg, prior googleClientState
@@ -163,11 +166,12 @@ func (h *googleClientHandler) Update(ctx context.Context, req *link.UpdateReques
 }
 
 func (h *googleClientHandler) Delete(ctx context.Context, req *link.DeleteRequest) error {
-	if err := h.allow(ctx, identity.SettingsManage); err != nil {
+	ctx, err := h.allow(ctx, identity.SettingsManage)
+	if err != nil {
 		return err
 	}
 	name, _ := req.Prior.String("name")
-	err := settings.DeleteGoogleClient(ctx, h.s.Store, name, nil)
+	err = settings.DeleteGoogleClient(ctx, h.s.Store, name, nil)
 	if apperr.CodeOf(err) == apperr.CodeNotFound {
 		return nil
 	}
@@ -179,7 +183,8 @@ func (h *googleClientHandler) Delete(ctx context.Context, req *link.DeleteReques
 }
 
 func (h *googleClientHandler) Import(ctx context.Context, req *link.ImportRequest) (*link.ImportResponse, error) {
-	if err := h.allow(ctx, identity.SettingsRead); err != nil {
+	ctx, err := h.allow(ctx, identity.SettingsRead)
+	if err != nil {
 		return nil, err
 	}
 	if err := settings.GuardGoogleClient(h.s.Store, req.ID); err != nil {

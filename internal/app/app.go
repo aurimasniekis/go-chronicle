@@ -218,13 +218,14 @@ func (a *App) wire(ctx context.Context, o Options) error {
 	if err != nil {
 		return err
 	}
-	tokens, err := token.NewManager[webapi.TokenScope](token.MustFormat("chronicle", "at"), sqlstore.Tokens[webapi.TokenScope](a.Store.DB),
+	users := identity.NewStore(a.Store)
+	users.JITRole = rbac.Role(a.cfg.Auth.OIDC.Role())
+	a.Store.Authorize = users.Authorize
+	tokens, err := token.NewManager[webapi.TokenScope](token.MustFormat("chronicle", "at"), users.Tokens(),
 		token.WithHasher(a.Store.Keys.Hasher(store.KeyAPIToken)))
 	if err != nil {
 		return err
 	}
-	users := identity.NewStore(a.Store)
-	users.JITRole = rbac.Role(a.cfg.Auth.OIDC.Role())
 	engine, err := rbac.New(ctx, identity.Policy(), users, rbac.WithLogger(a.log))
 	if err != nil {
 		return err
@@ -517,6 +518,7 @@ func (a *App) Run(ctx context.Context) error {
 	go func() { _ = a.Relay.Run(ctx) }()
 	go a.Webhooks.Run(ctx)
 	go a.Notifier.Run(ctx)
+	go a.Users.Run(ctx, a.log)
 	go a.Syncer.Run(ctx)
 	go a.Push.Run(ctx)
 	go func() { _ = a.Proposals.Run(ctx) }()

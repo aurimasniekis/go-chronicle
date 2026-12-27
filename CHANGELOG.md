@@ -28,6 +28,12 @@ generated from Conventional Commits by the release workflow.
 - A change to your own account (password, two-factor, recovery codes, linking or unlinking a single sign-on
   identity) is stored only if, at the moment of saving, the session asking for it is live and the account enabled.
   Otherwise the request is refused and nothing changes.
+- A change made by a person or an API token, in the web app, through the API or with Terraform, is stored only if, at
+  the moment of saving, the session or token works, the account is enabled and the permission is held. Otherwise the
+  request is refused with 401 or 403, nothing is stored or sent out, and the audit log records `change.refused`.
+  Creating and revoking your own API tokens needs a live session and an enabled account in the same way.
+- When reading the roles fails after an account changed, Chronicle tries again until the permissions in use follow the
+  stored roles.
 - Issuing, renaming, expiring or revoking an MCP client token, and deleting a client, takes effect only together with
   its audit entry; if the entry cannot be written, the request fails and changes nothing.
 

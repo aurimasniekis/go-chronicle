@@ -543,7 +543,8 @@ type preferencesOut struct {
 // policyChanged publishes a calendar's new policy level.
 func (c Calendars) policyChanged(ctx context.Context, ch catalog.PolicyChange) {
 	cal := ch.Calendar
-	_ = c.Store.Tx(ctx, "calendar.policy-event", func(tx *sqlitedb.Tx) error {
+	// The policy is stored: telling about it is the server's own work.
+	_ = c.Store.Tx(store.OwnWork(ctx), "calendar.policy-event", func(tx *sqlitedb.Tx) error {
 		return c.Publisher.CalendarEvent(ctx, tx, "policy_changed", cal, "policy of "+cal.Name+": "+string(ch.From)+" → "+string(cal.Policy),
 			map[string]any{"from": ch.From, "to": cal.Policy})
 	})

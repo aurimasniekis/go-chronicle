@@ -199,6 +199,36 @@ What an administrator does to an account also ends what works on its behalf
 - The web app lists what will be turned off before an account is disabled or
   deleted.
 
+### Access at the moment of saving
+
+A change that a person or an API token asks for is confirmed inside the
+transaction that stores it (`internal/store/caller.go`,
+`internal/identity/caller.go`). This holds for the admin API, the Google
+callback and TerraLink. At that moment:
+
+- the session or API token works,
+- the account is enabled,
+- its roles, as stored, give the permission the operation needs, and so does
+  the scope of an API token.
+
+Otherwise the request is refused with `401`, or `403` when only the permission
+is missing. Nothing is stored, no new secret is returned, and nothing is sent
+to a calendar provider or a webhook. The audit log records `change.refused`
+(outcome denied) with the change, the permissions it needs and the reason:
+`session_ended`, `token_ended`, `account_disabled` or `permission_missing`.
+
+- What follows from a stored change is Chronicle's own work and finishes
+  whoever asked for it: applying an approved proposal, listing the calendars of
+  a newly connected account, sending a queued delivery.
+- When the Google callback is refused, no account is stored. Google keeps the
+  consent the person gave there; remove it in the Google account if it is not
+  wanted.
+- Creating or revoking one's own API tokens, and the other changes to one's own
+  account, need a live session and an enabled account in the same way. They are
+  logged under their own action with the reason `account_changed`.
+- When reading the roles fails after an account changed, Chronicle tries again
+  until the permissions in use follow the stored roles.
+
 ## CSRF and browser hardening
 
 - Unsafe requests with the session cookie must be same-origin with

@@ -113,7 +113,8 @@ func webhookInput(c webhookState, cals map[string]catalog.Calendar) (publish.Web
 type webhookHandler struct{ *handlers }
 
 func (h *webhookHandler) Create(ctx context.Context, req *link.CreateRequest) (*link.CreateResponse, error) {
-	if err := h.allow(ctx, identity.PublishingManage); err != nil {
+	ctx, err := h.allow(ctx, identity.PublishingManage)
+	if err != nil {
 		return nil, err
 	}
 	var cfg webhookState
@@ -136,7 +137,8 @@ func (h *webhookHandler) Create(ctx context.Context, req *link.CreateRequest) (*
 }
 
 func (h *webhookHandler) Read(ctx context.Context, req *link.ReadRequest) (*link.ReadResponse, error) {
-	if err := h.allow(ctx, identity.PublishingRead); err != nil {
+	ctx, err := h.allow(ctx, identity.PublishingRead)
+	if err != nil {
 		return nil, err
 	}
 	var prior webhookState
@@ -159,7 +161,8 @@ func (h *webhookHandler) Read(ctx context.Context, req *link.ReadRequest) (*link
 }
 
 func (h *webhookHandler) Update(ctx context.Context, req *link.UpdateRequest) (*link.UpdateResponse, error) {
-	if err := h.allow(ctx, identity.PublishingManage); err != nil {
+	ctx, err := h.allow(ctx, identity.PublishingManage)
+	if err != nil {
 		return nil, err
 	}
 	var cfg, prior webhookState
@@ -199,7 +202,8 @@ func (h *webhookHandler) Update(ctx context.Context, req *link.UpdateRequest) (*
 }
 
 func (h *webhookHandler) Delete(ctx context.Context, req *link.DeleteRequest) error {
-	if err := h.allow(ctx, identity.PublishingManage); err != nil {
+	ctx, err := h.allow(ctx, identity.PublishingManage)
+	if err != nil {
 		return err
 	}
 	id, _ := req.Prior.String("id")
@@ -207,7 +211,8 @@ func (h *webhookHandler) Delete(ctx context.Context, req *link.DeleteRequest) er
 }
 
 func (h *webhookHandler) Import(ctx context.Context, req *link.ImportRequest) (*link.ImportResponse, error) {
-	if err := h.allow(ctx, identity.PublishingRead); err != nil {
+	ctx, err := h.allow(ctx, identity.PublishingRead)
+	if err != nil {
 		return nil, err
 	}
 	w, err := h.s.Webhooks.Get(ctx, req.ID)

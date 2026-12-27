@@ -254,7 +254,8 @@ func (c *Connector) ConnectCalDAV(ctx context.Context, in CalDAVInput) (catalog.
 		return acc, err
 	}
 	c.Invalidate(acc.ID)
-	return acc, c.Refresh(ctx, acc.ID)
+	// The account is stored: listing its calendars is the server's own work.
+	return acc, c.Refresh(store.OwnWork(ctx), acc.ID)
 }
 
 // Refresh lists an account's calendars again.
@@ -269,6 +270,9 @@ func (c *Connector) Refresh(ctx context.Context, accountID string) error {
 		if infos, err = p.ListCalendars(ctx); err == nil {
 			_, err = c.cat.Discovered(ctx, acc.ID, infos)
 		}
+	}
+	if store.IsRefused(err) {
+		return err // says nothing about the account
 	}
 	if err != nil {
 		status := catalog.StatusError
@@ -440,7 +444,8 @@ func (c *Connector) FinishGoogle(ctx context.Context, userID, sessionID, state, 
 	// One account per Google address: a sign-in through another client moved
 	// the account to it, and the old client's token is revoked, best effort.
 	c.revokeSuperseded(ctx, acc.ID, up.Superseded, tok.RefreshToken)
-	if err := c.Refresh(ctx, acc.ID); err != nil {
+	// The account is stored: listing its calendars is the server's own work.
+	if err := c.Refresh(store.OwnWork(ctx), acc.ID); err != nil {
 		c.log.Warn("listing the calendars of a new Google account failed", "account", acc.ID, "error", err)
 	}
 	return c.cat.Account(ctx, acc.ID)

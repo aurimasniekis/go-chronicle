@@ -18,6 +18,7 @@ import (
 	"github.com/aurimasniekis/go-chronicle/internal/clients"
 	"github.com/aurimasniekis/go-chronicle/internal/identity"
 	"github.com/aurimasniekis/go-chronicle/internal/policy"
+	"github.com/aurimasniekis/go-chronicle/internal/store"
 )
 
 func grantNames() []string {
@@ -276,7 +277,8 @@ func versionIs(v int64) func(clients.Client) error {
 type clientHandler struct{ *handlers }
 
 func (h *clientHandler) Create(ctx context.Context, req *link.CreateRequest) (*link.CreateResponse, error) {
-	if err := h.allow(ctx, identity.ClientsManage); err != nil {
+	ctx, err := h.allow(ctx, identity.ClientsManage)
+	if err != nil {
 		return nil, err
 	}
 	var cfg clientState
@@ -311,7 +313,7 @@ func (h *clientHandler) Create(ctx context.Context, req *link.CreateRequest) (*l
 	if len(grants) > 0 || len(accGrants) > 0 {
 		if c, err = h.s.Clients.SetGrants(ctx, c.ID, grants, &accGrants, versionIs(c.Version)); err != nil {
 			// Leave nothing behind that Terraform does not know about.
-			if derr := h.s.Clients.Delete(ctx, created.Client.ID); derr != nil {
+			if derr := h.s.Clients.Delete(store.OwnWork(ctx), created.Client.ID); derr != nil {
 				h.s.Log.ErrorContext(ctx, "terralink: remove a half-created MCP client", "error", derr, "client", created.Client.ID)
 			}
 			return nil, h.fail(ctx, "grant an MCP client calendars", err, clientSchema().Attributes)
@@ -325,7 +327,8 @@ func (h *clientHandler) Create(ctx context.Context, req *link.CreateRequest) (*l
 }
 
 func (h *clientHandler) Read(ctx context.Context, req *link.ReadRequest) (*link.ReadResponse, error) {
-	if err := h.allow(ctx, identity.ClientsRead); err != nil {
+	ctx, err := h.allow(ctx, identity.ClientsRead)
+	if err != nil {
 		return nil, err
 	}
 	var prior clientState
@@ -352,7 +355,8 @@ func (h *clientHandler) Read(ctx context.Context, req *link.ReadRequest) (*link.
 }
 
 func (h *clientHandler) Update(ctx context.Context, req *link.UpdateRequest) (*link.UpdateResponse, error) {
-	if err := h.allow(ctx, identity.ClientsManage); err != nil {
+	ctx, err := h.allow(ctx, identity.ClientsManage)
+	if err != nil {
 		return nil, err
 	}
 	var cfg, prior clientState
@@ -402,7 +406,8 @@ func (h *clientHandler) Update(ctx context.Context, req *link.UpdateRequest) (*l
 			return nil, h.fail(ctx, "issue an MCP client token", err, nil)
 		}
 		if priv.TokenID != "" {
-			if err := h.s.Clients.RevokeToken(ctx, c.ID, priv.TokenID); err != nil && apperr.CodeOf(err) != apperr.CodeNotFound {
+			// The new token replaced it: this is the server's own work.
+			if err := h.s.Clients.RevokeToken(store.OwnWork(ctx), c.ID, priv.TokenID); err != nil && apperr.CodeOf(err) != apperr.CodeNotFound {
 				h.s.Log.WarnContext(ctx, "terralink: revoke a replaced MCP client token", "error", err, "client", c.ID)
 			}
 		}
@@ -415,7 +420,8 @@ func (h *clientHandler) Update(ctx context.Context, req *link.UpdateRequest) (*l
 }
 
 func (h *clientHandler) Delete(ctx context.Context, req *link.DeleteRequest) error {
-	if err := h.allow(ctx, identity.ClientsManage); err != nil {
+	ctx, err := h.allow(ctx, identity.ClientsManage)
+	if err != nil {
 		return err
 	}
 	id, _ := req.Prior.String("id")
@@ -423,7 +429,8 @@ func (h *clientHandler) Delete(ctx context.Context, req *link.DeleteRequest) err
 }
 
 func (h *clientHandler) Import(ctx context.Context, req *link.ImportRequest) (*link.ImportResponse, error) {
-	if err := h.allow(ctx, identity.ClientsRead); err != nil {
+	ctx, err := h.allow(ctx, identity.ClientsRead)
+	if err != nil {
 		return nil, err
 	}
 	c, err := h.s.Clients.Get(ctx, req.ID)

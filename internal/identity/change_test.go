@@ -3,6 +3,7 @@ package identity_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
@@ -13,10 +14,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aurimasniekis/go-x/audit"
+	"github.com/aurimasniekis/go-x/auditchain"
 	"github.com/aurimasniekis/go-x/auth/oidc"
 	"github.com/aurimasniekis/go-x/auth/oidc/oidctest"
 	"github.com/aurimasniekis/go-x/auth/otp"
 	"github.com/aurimasniekis/go-x/auth/rbac"
+	"github.com/aurimasniekis/go-x/auth/token"
 	"github.com/aurimasniekis/go-x/auth/webapi"
 	"github.com/aurimasniekis/go-x/sqlitedb"
 
@@ -28,6 +32,8 @@ import (
 type changedBeforeWrite struct {
 	*identity.Store
 	change func()
+	// linked is what LinkIdentity returned last.
+	linked error
 }
 
 func (s *changedBeforeWrite) fire() {
@@ -64,12 +70,29 @@ func (s *changedBeforeWrite) ReplaceRecoveryCodes(ctx context.Context, userID st
 
 func (s *changedBeforeWrite) LinkIdentity(ctx context.Context, userID, issuer, subject string) error {
 	s.fire()
-	return s.Store.LinkIdentity(ctx, userID, issuer, subject)
+	s.linked = s.Store.LinkIdentity(ctx, userID, issuer, subject)
+	return s.linked
 }
 
 func (s *changedBeforeWrite) UnlinkIdentity(ctx context.Context, userID, issuer, subject string) error {
 	s.fire()
 	return s.Store.UnlinkIdentity(ctx, userID, issuer, subject)
+}
+
+// tokensChangedBeforeWrite does the same for writes of API tokens.
+type tokensChangedBeforeWrite struct {
+	identity.TokenStore
+	users *changedBeforeWrite
+}
+
+func (s tokensChangedBeforeWrite) Insert(ctx context.Context, r token.Record[webapi.TokenScope], digest []byte) error {
+	s.users.fire()
+	return s.TokenStore.Insert(ctx, r, digest)
+}
+
+func (s tokensChangedBeforeWrite) Revoke(ctx context.Context, id string, at time.Time) error {
+	s.users.fire()
+	return s.TokenStore.Revoke(ctx, id, at)
 }
 
 const origin = "https://chronicle.test"
@@ -120,6 +143,7 @@ type account struct {
 	user       webapi.User
 	codes      []webapi.RecoveryCode
 	identities []webapi.Identity
+	tokens     []token.Record[webapi.TokenScope]
 }
 
 func (f fixture) account(t *testing.T, userID string) account {
@@ -137,11 +161,14 @@ func (f fixture) account(t *testing.T, userID string) account {
 	if a.identities, err = f.store.Identities(t.Context(), userID); err != nil {
 		t.Fatal(err)
 	}
+	if a.tokens, err = f.tokens.List(t.Context(), token.Filter{OwnerID: userID, IncludeRevoked: true}); err != nil {
+		t.Fatal(err)
+	}
 	return a
 }
 
 // A change of one's own account is stored while the session that asks for
-// it is live and the account enabled.
+// it is live and the account enabled. A refusal is in the audit log.
 func TestAccountChangeAfterAccessEnded(t *testing.T) {
 	// code is the authenticator's code for the pending enrollment.
 	code := func(t *testing.T, b *browser) string {
@@ -180,31 +207,33 @@ func TestAccountChangeAfterAccessEnded(t *testing.T) {
 
 	for _, write := range []struct {
 		name string
+		// action is the audit entry's.
+		action string
 		// prepare brings the account to where the change can be asked for and
 		// returns the request that asks for it.
 		prepare func(t *testing.T, b *browser, idp *oidctest.IDP) (method, path, body string)
 	}{
-		{"password", func(*testing.T, *browser, *oidctest.IDP) (string, string, string) {
+		{"password", "password.change", func(*testing.T, *browser, *oidctest.IDP) (string, string, string) {
 			return http.MethodPost, "/auth/password", `{"current_password":"` + goodPassword + `","new_password":"another long password"}`
 		}},
-		{"two-factor start", func(*testing.T, *browser, *oidctest.IDP) (string, string, string) {
+		{"two-factor start", "mfa.enroll_begin", func(*testing.T, *browser, *oidctest.IDP) (string, string, string) {
 			return http.MethodPost, "/auth/2fa/enroll", ""
 		}},
-		{"two-factor enable", func(t *testing.T, b *browser, _ *oidctest.IDP) (string, string, string) {
+		{"two-factor enable", "mfa.enroll_confirm", func(t *testing.T, b *browser, _ *oidctest.IDP) (string, string, string) {
 			return http.MethodPost, "/auth/2fa/confirm", `{"code":"` + code(t, b) + `"}`
 		}},
-		{"two-factor disable", func(t *testing.T, b *browser, _ *oidctest.IDP) (string, string, string) {
+		{"two-factor disable", "mfa.disable", func(t *testing.T, b *browser, _ *oidctest.IDP) (string, string, string) {
 			confirm(t, b)
 			return http.MethodPost, "/auth/2fa/disable", ""
 		}},
-		{"recovery codes", func(t *testing.T, b *browser, _ *oidctest.IDP) (string, string, string) {
+		{"recovery codes", "mfa.recovery_codes_regenerate", func(t *testing.T, b *browser, _ *oidctest.IDP) (string, string, string) {
 			confirm(t, b)
 			return http.MethodPost, "/auth/2fa/recovery-codes", ""
 		}},
-		{"link", func(t *testing.T, b *browser, idp *oidctest.IDP) (string, string, string) {
+		{"link", "identity.link", func(t *testing.T, b *browser, idp *oidctest.IDP) (string, string, string) {
 			return http.MethodGet, link(t, b, idp), ""
 		}},
-		{"unlink", func(t *testing.T, b *browser, idp *oidctest.IDP) (string, string, string) {
+		{"unlink", "identity.unlink", func(t *testing.T, b *browser, idp *oidctest.IDP) (string, string, string) {
 			b.do(http.MethodGet, link(t, b, idp), "")
 			var list struct {
 				Identities []struct {
@@ -216,6 +245,16 @@ func TestAccountChangeAfterAccessEnded(t *testing.T) {
 				t.Fatalf("identities: %+v", list)
 			}
 			return http.MethodDelete, "/auth/identities/" + list.Identities[0].ID, ""
+		}},
+		{"API token create", "token.issue", func(*testing.T, *browser, *oidctest.IDP) (string, string, string) {
+			return http.MethodPost, "/auth/tokens", `{"name":"script"}`
+		}},
+		{"API token revoke", "token.revoke", func(_ *testing.T, b *browser, _ *oidctest.IDP) (string, string, string) {
+			var made struct {
+				ID string `json:"id"`
+			}
+			b.want(http.StatusCreated, http.MethodPost, "/auth/tokens", `{"name":"script"}`, &made)
+			return http.MethodDelete, "/auth/tokens/" + made.ID, ""
 		}},
 	} {
 		for _, lost := range []struct {
@@ -247,10 +286,14 @@ func TestAccountChangeAfterAccessEnded(t *testing.T) {
 				}
 				idp := oidctest.New(t)
 				users := &changedBeforeWrite{Store: f.store}
+				tokens, err := token.NewManager[webapi.TokenScope](token.MustFormat("chronicle", "at"), tokensChangedBeforeWrite{f.store.Tokens(), users})
+				if err != nil {
+					t.Fatal(err)
+				}
 				api, err := webapi.New(webapi.Config{
 					PublicURL: origin, Users: users, Sessions: f.sessions, RBAC: f.engine,
-					Domain: identity.Domain, RecoveryKey: make([]byte, 32), Hasher: f.hasher,
-				}, webapi.WithOIDC(oidc.NewClient(oidc.NewMemoryStore(), oidc.WithNetPolicy(idp.NetPolicy())),
+					Domain: identity.Domain, RecoveryKey: make([]byte, 32), Hasher: f.hasher, Tokens: tokens,
+				}, webapi.WithRecorder(f.db.Audit), webapi.WithOIDC(oidc.NewClient(oidc.NewMemoryStore(), oidc.WithNetPolicy(idp.NetPolicy())),
 					webapi.SSOProvider{Provider: idp.Provider("porch"), Label: "Porch"}))
 				if err != nil {
 					t.Fatal(err)
@@ -292,12 +335,22 @@ func TestAccountChangeAfterAccessEnded(t *testing.T) {
 					if err != nil || w.Code != http.StatusSeeOther || loc.Query().Get("sso_error") != "failed" {
 						t.Errorf("got %d to %v, want the link to fail", w.Code, loc)
 					}
+					if !errors.Is(users.linked, webapi.ErrAccountChanged) {
+						t.Errorf("the store answered %v, want ErrAccountChanged", users.linked)
+					}
 				} else if w.Code != http.StatusUnauthorized {
 					answer, _ := io.ReadAll(w.Body)
 					t.Errorf("got %d, want 401: %s", w.Code, answer)
 				}
 				if !reflect.DeepEqual(after, before) {
 					t.Errorf("a refused change was stored:\n%+v\nwas\n%+v", after, before)
+				}
+				entries, err := f.log.Query(t.Context(), auditchain.Filter{Action: write.action, Outcome: audit.OutcomeFailure})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(entries) != 1 || entries[0].Event.Reason != "account_changed" || entries[0].Event.Actor.ID != u.ID {
+					t.Errorf("audit entries of the refusal: %+v", entries)
 				}
 			})
 		}

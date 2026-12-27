@@ -64,9 +64,10 @@ type Services struct {
 	Publisher *publish.Publisher
 	Hooks     Hooks
 	Log       *slog.Logger
-	// Allow checks the caller's permission; nil: the signed-in principal's,
-	// who also needs terralink:manage.
-	Allow func(ctx context.Context, perm rbac.Permission) error
+	// Allow checks the caller's permission and returns the context of the
+	// operation's writes; nil: the signed-in principal's, who also needs
+	// terralink:manage, both confirmed again by each write (store.Store.Tx).
+	Allow func(ctx context.Context, perm rbac.Permission) (context.Context, error)
 }
 
 // New defines and freezes the Link.
@@ -163,11 +164,15 @@ type resource interface {
 
 type handlers struct{ s Services }
 
-func (h *handlers) allow(ctx context.Context, perm rbac.Permission) error {
+// allow is Services.Allow.
+func (h *handlers) allow(ctx context.Context, perm rbac.Permission) (context.Context, error) {
 	if h.s.Allow != nil {
 		return h.s.Allow(ctx, perm)
 	}
-	return allow(ctx, perm)
+	if err := allow(ctx, perm); err != nil {
+		return ctx, err
+	}
+	return store.ForCaller(ctx, identity.Terralink, perm), nil
 }
 
 // allow checks the permission of the signed-in principal, who must also hold

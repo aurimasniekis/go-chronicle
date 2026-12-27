@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"log/slog"
 	"regexp"
 	"slices"
 	"strings"
@@ -55,6 +56,8 @@ type Users struct {
 	tokens   *token.Manager[webapi.TokenScope]
 	engine   *rbac.Engine
 	created  []Creations
+	// stale holds a value while the grants wait to be read again.
+	stale chan struct{}
 }
 
 // Creations are resources that are turned off when the account that created
@@ -68,7 +71,7 @@ type Creations interface {
 // NewUsers returns the account service. created are turned off with the
 // account that created them.
 func NewUsers(st *Store, h *password.Hasher, s *session.Manager, t *token.Manager[webapi.TokenScope], e *rbac.Engine, created ...Creations) *Users {
-	return &Users{store: st, hasher: h, sessions: s, tokens: t, engine: e, created: created}
+	return &Users{store: st, hasher: h, sessions: s, tokens: t, engine: e, created: created, stale: make(chan struct{}, 1)}
 }
 
 func (s *Users) disableCreated(ctx context.Context, tx *sqlitedb.Tx, userID, reason string) error {
@@ -317,8 +320,47 @@ func (s *Users) ResetTwoFactor(ctx context.Context, id string) error {
 
 // reload re-reads the grants once a change is stored. It runs even when the
 // caller has gone: the change is already stored, and the grants must follow it.
+// When it fails, Run tries again until the grants are read.
 func (s *Users) reload(ctx context.Context) error {
-	return s.engine.Reload(context.WithoutCancel(ctx))
+	err := s.engine.Reload(context.WithoutCancel(ctx))
+	if err != nil {
+		select {
+		case s.stale <- struct{}{}:
+		default: // Run knows already
+		}
+	}
+	return err
+}
+
+// How long Run waits after a failed reload, doubling up to the maximum.
+const (
+	reloadRetry    = 100 * time.Millisecond
+	reloadRetryMax = 5 * time.Second
+)
+
+// Run reads the grants again after a failed reload, until it succeeds or ctx
+// ends. Writes do not wait for it: they are checked against the stored roles
+// (Store.Authorize).
+func (s *Users) Run(ctx context.Context, log *slog.Logger) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-s.stale:
+		}
+		for wait := reloadRetry; ; wait = min(2*wait, reloadRetryMax) {
+			err := s.engine.Reload(ctx)
+			if err == nil {
+				break
+			}
+			log.WarnContext(ctx, "reading the roles failed; trying again", "error", err, "wait", wait)
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(wait):
+			}
+		}
+	}
 }
 
 // Delete removes an account, ends its sessions, revokes its API tokens and

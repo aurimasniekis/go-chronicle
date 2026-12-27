@@ -108,12 +108,7 @@ func (st *Store) CreateFederated(ctx context.Context, c oidc.Claims) (webapi.Use
 func (st *Store) accountTx(ctx context.Context, name, userID string, write func(*sqlitedb.Tx) error) error {
 	return st.db.Tx(ctx, name, func(tx *sqlitedb.Tx) error {
 		if check, ok := webapi.ChangeCheckFrom(ctx); ok {
-			// The zero User stands for a missing or disabled account.
-			now, err := signIn(ctx, tx, "id = ?", userID)
-			if err != nil && !errors.Is(err, webapi.ErrNotFound) {
-				return err
-			}
-			if err := check(ctx, tx, now); err != nil {
+			if err := runChangeCheck(ctx, tx, check, userID); err != nil {
 				return err
 			}
 		}

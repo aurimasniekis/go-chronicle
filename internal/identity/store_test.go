@@ -107,7 +107,7 @@ func newFixtureWithLoader(t *testing.T, wrap func(rbac.GrantLoader) rbac.GrantLo
 	if err != nil {
 		t.Fatal(err)
 	}
-	tokens, err := token.NewManager[webapi.TokenScope](token.MustFormat("chronicle", "at"), sqlstore.Tokens[webapi.TokenScope](db.DB))
+	tokens, err := token.NewManager[webapi.TokenScope](token.MustFormat("chronicle", "at"), st.Tokens())
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -395,9 +395,10 @@ func TestInterruptedSplitOfAChangedSeries(t *testing.T) {
 				s.check(id, "applied", "", divided)
 				return
 			}
-			s.check(id, "failed", s.isHalf(), half)
+			deleted := fmt.Sprintf("the series in %s ends before %s, and its new part was created and then deleted; a retry cannot create it again", s.aliases[0], s.cutText())
+			s.check(id, "failed", deleted, half)
 			s.retry(id)
-			s.check(id, "failed", s.isHalf(), half)
+			s.check(id, "failed", deleted, half)
 		})
 	}
 }

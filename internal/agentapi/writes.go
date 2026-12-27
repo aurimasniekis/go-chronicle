@@ -72,7 +72,10 @@ func (a *api) result(ctx context.Context, c clients.Client, p proposals.Proposal
 	case proposals.Pending:
 		out.Body.Outcome = "pending_approval"
 		out.Body.Message = "The change waits for a person's approval (" + p.DecisionReason + "). Nothing changed yet; follow it with get_proposal."
-	case proposals.Applying, proposals.Approved:
+	case proposals.Approved:
+		out.Body.Outcome = "applying"
+		out.Body.Message = "The change is approved, but not sent yet: another change of the same event has to finish first. Do not ask again; check get_proposal shortly."
+	case proposals.Applying:
 		out.Body.Outcome, out.Body.Message = "applying", "The change was sent, but its outcome is not confirmed yet; check get_proposal shortly."
 	case proposals.Stale:
 		out.Body.Outcome, out.Body.Message = "stale", "The event changed meanwhile; read it again and make a new request. "+p.LastError

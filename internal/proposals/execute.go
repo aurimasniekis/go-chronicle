@@ -35,8 +35,20 @@ const giveUp = time.Hour
 // (then the reconciler finishes it). The stored approval is what allows it, so
 // it is the server's own work, whoever approved. An approval by the policy
 // alone is checked again and may end withdrawn; see stopped.
+//
+// While another change of the same event is applying, it stays approved and
+// waits; see wait.
 func (s *Service) Execute(ctx context.Context, id string) (Proposal, error) {
-	return s.execute(ctx, id, held{})
+	ctx = store.OwnWork(ctx)
+	p, err := s.Get(ctx, id)
+	if err != nil {
+		return p, err
+	}
+	if p.Status != Approved {
+		return p, apperr.New(apperr.CodeConflict, "proposal #%d is %s, not approved", p.Number, p.Status)
+	}
+	defer s.lock(p)()
+	return s.executeLocked(ctx, id, held{})
 }
 
 // presence is what is known of an event at a provider.
@@ -59,9 +71,11 @@ type held struct {
 	// copy is the copy when it is there.
 	copy *provider.Object
 	// series is the old series of a split when it is there. ended: it has
-	// nothing from the split on. untouched: it is as the first step leaves it.
-	series           *provider.Object
-	ended, untouched bool
+	// nothing from the split on. marked: the first step was made, as the series
+	// itself says. asLeft: it ends where the first step ends it. untouched: all of
+	// it is as the first step leaves it.
+	series                           *provider.Object
+	ended, marked, asLeft, untouched bool
 	// err tells why one of them is unknown.
 	err error
 }
@@ -71,22 +85,27 @@ func (h held) known() bool { return h.original != unknown && h.copied != unknown
 // moved: the move is complete.
 func (h held) moved() bool { return h.original == gone && h.copied == there }
 
-func (s *Service) execute(ctx context.Context, id string, found held) (Proposal, error) {
-	ctx = store.OwnWork(ctx)
+// executeLocked is Execute with the calendars locked. found is what the providers
+// were just seen to hold of the change.
+func (s *Service) executeLocked(ctx context.Context, id string, found held) (Proposal, error) {
+	// From here on the change ends by what is found, not because the caller left or
+	// Chronicle stops. Before, it stays approved.
+	if err := ctx.Err(); err != nil {
+		return Proposal{}, err
+	}
+	ctx = context.WithoutCancel(ctx)
+	// Read under the lock: the syncer may have changed the event.
 	p, err := s.Get(ctx, id)
-	if err != nil {
+	if err != nil || p.Status != Approved {
 		return p, err
 	}
-	if p.Status != Approved {
-		return p, apperr.New(apperr.CodeConflict, "proposal #%d is %s, not approved", p.Number, p.Status)
+	if first, err := s.unfinished(ctx, p); err != nil {
+		return p, err
+	} else if first != nil {
+		return s.wait(ctx, p, *first)
 	}
 	cal, err := s.cat.Calendar(ctx, p.CalendarID)
 	if err != nil {
-		return p, err
-	}
-	defer s.lock(p)()
-	// Re-read under the lock: the syncer may have changed the event.
-	if p, err = s.Get(ctx, id); err != nil || p.Status != Approved {
 		return p, err
 	}
 	pl, ended, err := s.goOn(ctx, &p, cal, &found)
@@ -160,6 +179,7 @@ func (s *Service) goOn(ctx context.Context, p *Proposal, cal catalog.Calendar, f
 	}
 	if !found.known() {
 		*found = s.lookSplit(ctx, *p, cal, at)
+		s.keepEnded(ctx, *p, cal, *found)
 	}
 	switch lost := lostSplit(*p, *found); {
 	case !found.known():
@@ -201,6 +221,12 @@ func (s *Service) left(ctx context.Context, q interface {
 }, p Proposal, found held) (string, error) {
 	if found.half() {
 		return halfSplit(p), nil
+	}
+	if !found.known() && splits(p.Operation, p.Scope) {
+		if tried, err := attempted(ctx, q, p, ""); err != nil || !tried {
+			return "", err
+		}
+		return mayBeHalfSplit(p), nil
 	}
 	if p.Operation != OpMove || found.copied == gone {
 		return "", nil
@@ -288,7 +314,7 @@ func (s *Service) begin(ctx context.Context, p Proposal, pl *plan, found held) (
 			}
 			return s.finishTx(ctx, tx, p, to, ended.Message, ended.Reason, System)
 		}
-		if err := s.transition(ctx, tx, p, Applying, ""); err != nil {
+		if err := s.transition(ctx, tx, p, Applying, `last_error = ''`); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO change_executions (id, proposal_id, client_id, calendar_id, operation, provider_ref, state,
@@ -352,7 +378,7 @@ func (s *Service) call(ctx context.Context, p Proposal, pl *plan) (provider.Resu
 	defer cancel()
 	prov, err := s.provider(ctx, pl.cal)
 	if err != nil {
-		return provider.Result{}, err
+		return provider.Result{}, notSent(err)
 	}
 	m := provider.Mutation{CalendarID: pl.cal.ProviderID, Target: pl.object, RecurrenceID: pl.recurrenceID, Scope: pl.scope,
 		Before: pl.before, After: pl.after, NewID: NewID(p.ID), SendUpdates: p.SendUpdates, Zone: s.loc(pl.cal)}
@@ -409,7 +435,7 @@ func (s *Service) move(ctx context.Context, src provider.Provider, p Proposal, p
 	if pl.target.AccountID != pl.cal.AccountID {
 		var err error
 		if dst, err = s.provider(ctx, pl.target); err != nil {
-			return provider.Result{}, err
+			return provider.Result{}, notSent(err)
 		}
 	}
 	copied := pl.after.Clone()
@@ -551,7 +577,7 @@ func (s *Service) failedMove(ctx context.Context, p Proposal, pl *plan, execID s
 		h.copy = &res.Objects[0]
 	}
 	if h.copy != nil {
-		if err := s.storeCopy(ctx, p, pl.target, *h.copy); err != nil {
+		if err := s.storeObject(ctx, p, pl.target, *h.copy); err != nil {
 			s.log.Warn("storing the copy of a failed move", "proposal", p.ID, "error", err)
 		}
 	}
@@ -577,10 +603,27 @@ func (s *Service) failedMove(ctx context.Context, p Proposal, pl *plan, execID s
 }
 
 // refused tells whether err is a provider's answer that it did not and will not
-// make the change. After any other error the change can still be made.
+// make the change, or the request was never sent. After any other error the
+// change can still be made.
 func refused(err error) bool {
 	var e *provider.Error
-	return errors.As(err, &e) && e.Status >= 400 && e.Status < 500 && e.Status != http.StatusRequestTimeout
+	return unsent(err) || errors.As(err, &e) && e.Status >= 400 && e.Status < 500 && e.Status != http.StatusRequestTimeout
+}
+
+// unsent tells whether err was raised before the request to change something was
+// sent. An error without an answer after that is uncertain.
+func unsent(err error) bool {
+	var e *provider.Error
+	return errors.As(err, &e) && e.Status == 0 && !e.Uncertain
+}
+
+// notSent is err as a provider error that unsent recognizes.
+func notSent(err error) error {
+	var e *provider.Error
+	if errors.As(err, &e) {
+		return err
+	}
+	return &provider.Error{Kind: provider.KindOf(err), Msg: err.Error(), Err: err}
 }
 
 func inNeither(from, to string) string {
@@ -628,9 +671,10 @@ func (s *Service) moved(ctx context.Context, p Proposal, cal, target catalog.Cal
 	})
 }
 
-func (s *Service) storeCopy(ctx context.Context, p Proposal, target catalog.Calendar, copied provider.Object) error {
-	return s.st.Tx(ctx, "proposal.copy", func(tx *sqlitedb.Tx) error {
-		_, err := s.events.Put(ctx, tx, target, copied, eventstore.Options{Emit: true,
+// storeObject stores an object that an unfinished change has left at a provider.
+func (s *Service) storeObject(ctx context.Context, p Proposal, cal catalog.Calendar, obj provider.Object) error {
+	return s.st.Tx(ctx, "proposal.object", func(tx *sqlitedb.Tx) error {
+		_, err := s.events.Put(ctx, tx, cal, obj, eventstore.Options{Emit: true,
 			Origin: eventstore.Origin{ClientID: p.ClientID, ProposalID: p.ID}, Window: s.Window()})
 		return err
 	})
@@ -750,20 +794,17 @@ func (s *Service) finishTx(ctx context.Context, tx *sqlitedb.Tx, p Proposal, to 
 // a lost answer. It asks the provider what the state is before trying
 // anything again.
 func (s *Service) reconcile(ctx context.Context) {
-	list, err := s.List(ctx, Filter{Statuses: []Status{Applying, Approved}, Limit: 50})
-	if err != nil {
-		s.log.Warn("listing unfinished proposals", "error", err)
-		return
+	oldest := func(status Status) []Proposal {
+		list, err := s.List(ctx, Filter{Statuses: []Status{status}, Limit: 500})
+		if err != nil {
+			s.log.Warn("listing unfinished proposals", "error", err)
+		}
+		slices.Reverse(list)
+		return list
 	}
-	for _, p := range list {
-		if p.Status == Approved {
-			// Approved but never started (a crash between the two).
-			if time.Since(p.UpdatedAt) > time.Minute {
-				if _, err := s.Execute(ctx, p.ID); err != nil {
-					s.log.Warn("applying a proposal", "proposal", p.ID, "error", err)
-				}
-			}
-			continue
+	for _, p := range oldest(Applying) {
+		if ctx.Err() != nil {
+			return
 		}
 		if time.Since(p.UpdatedAt) < 30*time.Second {
 			continue // probably still running
@@ -772,23 +813,36 @@ func (s *Service) reconcile(ctx context.Context) {
 			s.log.Warn("reconciling a proposal", "proposal", p.ID, "error", err)
 		}
 	}
+	// What waited for one of those goes on in the order it was asked for.
+	for _, p := range oldest(Approved) {
+		if ctx.Err() != nil {
+			return
+		}
+		if !waiting(p) && time.Since(p.UpdatedAt) < time.Minute {
+			continue // probably about to start; later, a crash came between
+		}
+		if _, err := s.Execute(ctx, p.ID); err != nil {
+			s.log.Warn("applying a proposal", "proposal", p.ID, "error", err)
+		}
+	}
 }
 
+// reconcileOne holds the calendars until the change is written again, so that no
+// other change of the event comes between.
 func (s *Service) reconcileOne(ctx context.Context, p Proposal) error {
+	defer s.lock(p)()
 	again, found, err := s.findOut(ctx, p)
 	if err != nil || !again {
 		return err
 	}
-	// Execute locks the calendars itself, and stops what is not to be written.
 	return s.retryApply(ctx, p, found)
 }
 
-// findOut asks the provider what became of an applying proposal and records
-// it. again: the change is not complete, and can safely run again; found then
+// findOut asks the provider what became of an applying proposal, whose calendars
+// are locked, and records it. again: the change is not complete, and can safely run again; found then
 // says what is there of a move.
 func (s *Service) findOut(ctx context.Context, p Proposal) (again bool, found held, err error) {
-	defer s.lock(p)()
-	// Re-read under the lock: the call that was writing it may have finished.
+	// Read under the lock: the call that was writing it may have finished.
 	if p, err = s.Get(ctx, p.ID); err != nil || p.Status != Applying {
 		return false, held{}, err
 	}
@@ -910,7 +964,7 @@ func (s *Service) findMove(ctx context.Context, p Proposal) (again bool, found h
 		return false, held{}, s.endUnfinished(ctx, p, Stale, inNeither(cal.Alias, target.Alias))
 	case h.copied == there:
 		// Both exist: store the copy and retry the (conditional) delete.
-		if err := s.storeCopy(ctx, p, target, *h.copy); err != nil {
+		if err := s.storeObject(ctx, p, target, *h.copy); err != nil {
 			return false, held{}, err
 		}
 	}
@@ -1002,7 +1056,7 @@ func (s *Service) retryApply(ctx context.Context, p Proposal, found held) error 
 	if err != nil {
 		return err
 	}
-	_, err = s.execute(ctx, p.ID, found)
+	_, err = s.executeLocked(ctx, p.ID, found)
 	return err
 }
 

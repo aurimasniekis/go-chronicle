@@ -206,7 +206,8 @@ Recurring events cannot be moved to another calendar.
 
 An update creates the tail as a new series with the changes (and the tail's
 rule unless the client gave a new one). A delete ends the head and creates
-nothing. The two provider calls are not atomic: when the second is missing,
+nothing. Both mark the head with an ID of the change, which calendar apps do not
+show. The two provider calls are not atomic: when the second is missing,
 Chronicle makes it later or says what is missing; see
 [changes in two steps](mcp.md#changes-in-two-steps).
 

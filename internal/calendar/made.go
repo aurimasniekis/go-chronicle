@@ -48,7 +48,10 @@ func Holds(cur, before, after *Event) bool {
 				return false
 			}
 		case FieldReminders:
-			if after.Reminders != nil || !cur.Reminders.UseDefault {
+			// Without reminders, a CalDAV event has nothing that says so.
+			none := cur.Reminders == nil && len(after.Reminders.Overrides) == 0 && !after.Reminders.UseDefault
+			byDefault := after.Reminders == nil && cur.Reminders.UseDefault
+			if !none && !byDefault {
 				return false
 			}
 		default:
@@ -59,8 +62,12 @@ func Holds(cur, before, after *Event) bool {
 }
 
 // sameTime compares a time that a provider returns with the one written. It may
-// name the zone differently, unless the zone is all that changed.
+// name the zone differently, unless the zone is all that changed, and keeps
+// whole seconds only.
 func sameTime(cur, before, after EventTime) bool {
+	if !after.IsDate() {
+		after.DateTime = after.DateTime.Truncate(time.Second)
+	}
 	return cur.SameMoment(after) && !before.SameMoment(after)
 }
 
@@ -130,6 +137,9 @@ func EndsBefore(ev *Event, key string, loc *time.Location) bool {
 // SameOccurrences reports whether two events with an end have the same
 // occurrences.
 func SameOccurrences(a, b *Event, loc *time.Location) bool {
+	if a.Start.Equal(b.Start) && a.End.Equal(b.End) && slices.Equal(ruleLines(a.Recurrence), ruleLines(b.Recurrence)) {
+		return true
+	}
 	x, err := Expand(a, nil, time.Time{}, endOfTime, loc)
 	if err != nil {
 		return false
@@ -138,6 +148,20 @@ func SameOccurrences(a, b *Event, loc *time.Location) bool {
 	return err == nil && slices.EqualFunc(x, y, func(p, q Occurrence) bool {
 		return p.RecurrenceID == q.RecurrenceID && p.StartAt.Equal(q.StartAt) && p.EndAt.Equal(q.EndAt)
 	})
+}
+
+// EndsAs reports whether the rules of an event end it as those of the
+// recurrence lines head do. Single dates left out or added do not matter.
+func EndsAs(ev *Event, head []string, loc *time.Location) bool {
+	rules := func(lines []string) []string {
+		return slices.DeleteFunc(ruleLines(lines), func(l string) bool { return !strings.HasPrefix(l, "RRULE") })
+	}
+	if want := rules(head); len(want) > 0 && slices.Equal(rules(ev.Recurrence), want) {
+		return true
+	}
+	wanted := ev.Clone()
+	wanted.Recurrence = head
+	return SameOccurrences(ev, wanted, loc)
 }
 
 var endOfTime = time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC) //nolint:gochecknoglobals // constant

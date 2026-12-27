@@ -123,8 +123,12 @@ func (s *Service) split(ctx context.Context, prov provider.Provider, p Proposal,
 // old series has ended, so with it there, a series that is gone was deleted later.
 func (h held) divided() bool { return h.copied == there && (h.original == gone || h.ended) }
 
-// half: the old series has ended and its new part is not there.
-func (h held) half() bool { return h.copied == gone && h.original == there && h.ended }
+// half: this change ended the old series, and the new part is not there. A series
+// that has ended proves nothing, as someone else can have ended it: then the later
+// occurrences were deleted, or are in a new part of theirs.
+func (h held) half() bool {
+	return h.copied == gone && h.original == there && h.ended && h.marked && h.asLeft
+}
 
 // lookSplit asks the provider what a split has left: the old series is the
 // original, its new part the copy.
@@ -143,10 +147,12 @@ func (s *Service) lookSplit(ctx context.Context, p Proposal, cal catalog.Calenda
 	}
 	loc := s.loc(cal)
 	h.ended = endsBefore(h.series, at.recurrenceID, loc)
-	if master := component(h.series, ""); h.ended && master != nil && at.split != nil {
+	h.marked = h.series.EndedBy == NewID(p.ID)
+	if master := component(h.series, ""); h.ended && at.split != nil {
 		wanted := master.Clone()
 		wanted.Recurrence = at.split.Head
-		h.untouched = restHash(master) == at.split.Rest && calendar.SameOccurrences(master, wanted, loc)
+		h.asLeft = calendar.EndsAs(master, at.split.Head, loc)
+		h.untouched = h.asLeft && restHash(master) == at.split.Rest && calendar.SameOccurrences(master, wanted, loc)
 	}
 	return h
 }
@@ -192,7 +198,7 @@ func cutOf(p Proposal) string {
 	return at.Instant(nil).In(loc).Format("2006-01-02 15:04 MST")
 }
 
-// halfSplit, mayBeHalfSplit and notSplit say what is there of a split that is
+// halfSplit, mayBeHalfSplit, partDeleted and notSplit say what is there of a split that is
 // not complete.
 func halfSplit(p Proposal) string {
 	return fmt.Sprintf("the series in %s ends before %s and its new part is missing", p.Calendar, cutOf(p))
@@ -200,6 +206,11 @@ func halfSplit(p Proposal) string {
 
 func mayBeHalfSplit(p Proposal) string {
 	return fmt.Sprintf("the series in %s may end before %s without its new part: check the calendar", p.Calendar, cutOf(p))
+}
+
+func partDeleted(p Proposal) string {
+	return fmt.Sprintf("the series in %s ends before %s, and its new part was created and then deleted; a retry cannot create it again: to have these occurrences, create a new event",
+		p.Calendar, cutOf(p))
 }
 
 func notSplit(p Proposal) string {
@@ -215,6 +226,12 @@ func lostSplit(p Proposal, h held) string {
 		return fmt.Sprintf("the old series in %s goes on after %s beside its new part: someone changed it", p.Calendar, cutOf(p))
 	case h.original == gone:
 		return fmt.Sprintf("the series is no longer in %s and its new part is missing", p.Calendar)
+	case h.ended && !h.marked:
+		return fmt.Sprintf("the series in %s already ends before %s, and nothing shows that this change ended it: no new part was created; check the calendar",
+			p.Calendar, cutOf(p))
+	case h.ended && !h.asLeft:
+		return fmt.Sprintf("the series in %s ends before %s, but not where this change ended it, so someone changed it: no new part was created; check the calendar",
+			p.Calendar, cutOf(p))
 	}
 	return ""
 }
@@ -222,20 +239,10 @@ func lostSplit(p Proposal, h held) string {
 // resume plans the second step of a split: the old series has ended and stays as
 // it is. What is stored may be from before or after the first step.
 func (s *Service) resume(ctx context.Context, p Proposal, cal catalog.Calendar, at *attempt, h held) (*plan, error) {
-	loc := s.loc(cal)
 	pl := &plan{cal: cal, object: h.series, ended: h.series, shown: p.Original, after: p.Proposed.Clone(), recurrenceID: at.recurrenceID,
 		scope: at.scope, series: true, split: at.split}
 	if pl.after == nil || pl.shown == nil {
 		return nil, apperr.New(apperr.CodeInvalid, "the proposal has no event")
-	}
-	if pl.split == nil {
-		// An attempt that did not store it.
-		series := component(h.series, "").Clone()
-		series.Recurrence = p.Original.Recurrence
-		var err error
-		if pl.split, err = newSplit(series, pl.after, at.recurrenceID, loc); err != nil {
-			return nil, apperr.New(apperr.CodeInvalid, "%v", err)
-		}
 	}
 	rec, err := s.agenda.Event(ctx, p.EventID)
 	switch {
@@ -244,7 +251,18 @@ func (s *Service) resume(ctx context.Context, p Proposal, cal catalog.Calendar, 
 	case apperr.CodeOf(err) != apperr.CodeNotFound:
 		return nil, err
 	}
-	return pl, pl.times(loc)
+	return pl, pl.times(s.loc(cal))
+}
+
+// keepEnded stores an old series that has ended, whoever ended it, so that the next
+// change of the event is worked out against it.
+func (s *Service) keepEnded(ctx context.Context, p Proposal, cal catalog.Calendar, h held) {
+	if h.series == nil || !h.ended || h.divided() {
+		return
+	}
+	if err := s.storeObject(ctx, p, cal, *h.series); err != nil {
+		s.log.Warn("storing what an unfinished change left", "proposal", p.ID, "error", err)
+	}
 }
 
 // splitMade marks a split applied: the new part is there and the old series has
@@ -272,8 +290,8 @@ func (s *Service) failedSplit(ctx context.Context, p Proposal, pl *plan, execID 
 		}
 		return s.finish(ctx, p, status, msg, nil)
 	}
-	if !creating && provider.KindOf(callErr) == provider.KindAuth {
-		// The sign-in was refused before anything was written.
+	if !creating && (unsent(callErr) || provider.KindOf(callErr) == provider.KindAuth) {
+		// Nothing was written.
 		tried, err := attempted(ctx, s.st.Read(), p, execID)
 		if err != nil {
 			return p, err
@@ -305,6 +323,8 @@ func (s *Service) failedSplit(ctx context.Context, p Proposal, pl *plan, execID 
 		return end(Stale, msg+"; "+lost)
 	}
 	switch {
+	case errors.Is(callErr, provider.ErrDeleted):
+		return end(Failed, msg+"; "+partDeleted(p))
 	case !refused(callErr):
 		// The change can still be made.
 		return end(Failed, msg+"; "+mayBeHalfSplit(p))
@@ -321,6 +341,7 @@ func (s *Service) failedSplit(ctx context.Context, p Proposal, pl *plan, execID 
 // old series meanwhile, a person decides whether to go on.
 func (s *Service) findSplit(ctx context.Context, p Proposal, cal catalog.Calendar, at *attempt) (again bool, found held, err error) {
 	h := s.lookSplit(ctx, p, cal, at)
+	s.keepEnded(ctx, p, cal, h)
 	switch {
 	case !h.known():
 		if s.mayAskAgain(ctx, at) {

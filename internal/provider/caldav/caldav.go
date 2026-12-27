@@ -355,6 +355,10 @@ func quoteETag(etag string) string {
 	return `"` + etag + `"`
 }
 
+// propEndedBy is the property of a series that holds provider.Object.EndedBy.
+// Calendar apps keep properties they do not know and do not show them.
+const propEndedBy = "X-CHRONICLE-ENDED-BY"
+
 func (c *Client) objectOf(ref, etag string, raw []byte) (provider.Object, error) {
 	etag = quoteETag(etag)
 	cal, err := decode(raw)
@@ -368,7 +372,13 @@ func (c *Client) objectOf(ref, etag string, raw []byte) (provider.Object, error)
 	for i := range evs {
 		evs[i].ProviderID = ref
 	}
-	return provider.Object{Ref: ref, ETag: etag, Raw: raw, Events: evs}, nil
+	obj := provider.Object{Ref: ref, ETag: etag, Raw: raw, Events: evs}
+	if master, _ := split(cal); master != nil {
+		if p := master.Props.Get(propEndedBy); p != nil {
+			obj.EndedBy = p.Value
+		}
+	}
+	return obj, nil
 }
 
 // Get reads one object.
@@ -550,7 +560,12 @@ func (c *Client) put(ctx context.Context, ref, etag string, cal *ical.Calendar) 
 		}
 		return *obj, nil
 	}
-	return c.objectOf(ref, newTag, raw)
+	obj, err := c.objectOf(ref, newTag, raw)
+	if err != nil {
+		return provider.Object{}, &provider.Error{Kind: provider.KindInvalid, Uncertain: true,
+			Msg: "the server took the change, but the event cannot be read", Err: err}
+	}
+	return obj, nil
 }
 
 // remove deletes an object. missing: the server does not find it.
@@ -728,6 +743,9 @@ func (c *Client) endSeries(ctx context.Context, m provider.Mutation, w *timeWrit
 	if err := w.setFields(master, &ev, ended, now); err != nil {
 		return provider.Result{}, provider.Errorf(provider.KindInvalid, "%v", err)
 	}
+	mark := ical.NewProp(propEndedBy)
+	mark.Value = m.NewID
+	master.Props.Set(mark)
 	for _, ov := range overrides {
 		if r := ov.Props.Get(ical.PropRecurrenceID); r != nil {
 			if rt, err := timeProp(r, w.def); err == nil {
@@ -837,7 +855,7 @@ func classify(err error, mutating bool) error {
 		}
 		return &provider.Error{Kind: provider.KindTransient, Msg: msg, Uncertain: mutating, Err: err}
 	}
-	return &provider.Error{Kind: provider.KindPermanent, Msg: "the CalDAV request failed", Err: err}
+	return &provider.Error{Kind: provider.KindPermanent, Msg: "the CalDAV request failed", Uncertain: mutating, Err: err}
 }
 
 // nameRune reports whether r may appear in a generated object name.

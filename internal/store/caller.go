@@ -115,23 +115,32 @@ func (s *Store) Tx(ctx context.Context, name string, fn func(*sqlitedb.Tx) error
 		}
 		return fn(tx)
 	})
-	var refused *Refused
-	if errors.As(err, &refused) {
-		details := map[string]any{"change": name}
-		if w.confirm != nil {
-			details["tool"] = w.tool
-		} else {
-			need := make([]string, 0, len(w.need))
-			for _, p := range w.need {
-				need = append(need, p.String())
-			}
-			details["permissions"] = need
-		}
-		// After the rollback: the audit log has a transaction of its own.
-		s.Audit.Emit(ctx, audit.Event{Action: "change.refused", Outcome: audit.OutcomeDenied, Reason: refused.Reason,
-			Details: details})
-	}
+	// After the rollback: the audit log has a transaction of its own.
+	s.RecordRefusal(ctx, name, err)
 	return err
+}
+
+// RecordRefusal records err in the audit log when it refuses the change name
+// to the caller ctx marks with ForCaller or ForClient. Tx does so itself; this
+// is for a caller refused before the change reaches Tx.
+func (s *Store) RecordRefusal(ctx context.Context, name string, err error) {
+	w, _ := ctx.Value(writerKey{}).(writer)
+	var refused *Refused
+	if !w.caller || !errors.As(err, &refused) {
+		return
+	}
+	details := map[string]any{"change": name}
+	if w.confirm != nil {
+		details["tool"] = w.tool
+	} else {
+		need := make([]string, 0, len(w.need))
+		for _, p := range w.need {
+			need = append(need, p.String())
+		}
+		details["permissions"] = need
+	}
+	s.Audit.Emit(ctx, audit.Event{Action: "change.refused", Outcome: audit.OutcomeDenied, Reason: refused.Reason,
+		Details: details})
 }
 
 func (s *Store) confirm(ctx context.Context, tx *sqlitedb.Tx, w writer) error {

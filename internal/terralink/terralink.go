@@ -59,7 +59,7 @@ type Hooks struct {
 // Services are what the Link's handlers call.
 type Services struct {
 	Store *store.Store
-	// Access confirms the caller of an operation that only reads.
+	// Access confirms the caller of an operation once its request has arrived.
 	Access    *identity.Store
 	Catalog   *catalog.Catalog
 	Clients   *clients.Service
@@ -69,8 +69,8 @@ type Services struct {
 	Log       *slog.Logger
 	// Allow checks the caller's permission and returns the context of the
 	// operation's writes; nil: the signed-in principal's, who also needs
-	// terralink:manage, both confirmed again by each write (store.Store.Tx)
-	// and, for an operation that only reads, by Access before it answers.
+	// terralink:manage, both confirmed by Access before the operation answers
+	// and again by each write (store.Store.Tx).
 	Allow func(ctx context.Context, perm rbac.Permission) (context.Context, error)
 }
 
@@ -177,14 +177,17 @@ func (h *handlers) allow(ctx context.Context, perm rbac.Permission) (context.Con
 	if err := allow(ctx, perm); err != nil {
 		return ctx, err
 	}
-	// A write confirms the caller in its own transaction. What only reads has
-	// none, so the access as stored is confirmed here.
-	if perm.Action == identity.CalendarsRead.Action {
-		if err := h.confirm(ctx, identity.Terralink, perm); err != nil {
-			return ctx, h.fail(ctx, "confirm the caller", err, nil)
+	writes := store.ForCaller(ctx, identity.Terralink, perm)
+	// The access as stored is confirmed before the operation answers anything:
+	// reading has no write transaction, and a write is looked up and checked
+	// before it gets to its own, which confirms the caller again.
+	if err := h.confirm(ctx, identity.Terralink, perm); err != nil {
+		if perm.Action != identity.CalendarsRead.Action {
+			h.s.Store.RecordRefusal(writes, "terralink.request", err)
 		}
+		return ctx, h.fail(ctx, "confirm the caller", err, nil)
 	}
-	return store.ForCaller(ctx, identity.Terralink, perm), nil
+	return writes, nil
 }
 
 // confirm checks, as stored now, that the caller holds every permission in

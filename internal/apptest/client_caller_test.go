@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -35,6 +36,10 @@ type faults struct {
 	refuse bool
 	lose   string
 	made   bool
+	// passed is how many of those changes are answered before one is lost. late,
+	// when set, is given a change that is not made, to make it later.
+	passed int
+	late   func(send func())
 	// status, when set, answers those changes in place of losing the answer.
 	// After such an answer the provider answers no reads when blind is set.
 	status      int
@@ -88,6 +93,10 @@ func (f *faults) send(r *http.Request, do func(*http.Request) (*http.Response, e
 	f.set(func() {
 		f.writes++
 		refuse, lose, made, status = f.refuse, r.Method == f.lose, f.made, f.status
+		if lose && f.passed > 0 {
+			f.passed--
+			lose = false
+		}
 		f.down = f.down || lose && f.blind
 		if lose {
 			f.hidden = append(f.hidden, f.hides...)
@@ -99,6 +108,19 @@ func (f *faults) send(r *http.Request, do func(*http.Request) (*http.Response, e
 	reset := errors.New("the connection was reset")
 	var res *http.Response
 	var err error
+	if lose && !made && f.late != nil {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			return nil, err
+		}
+		f.late(func() {
+			again := r.Clone(context.Background())
+			again.Body = io.NopCloser(bytes.NewReader(body))
+			if res, err := do(again); err == nil {
+				_ = res.Body.Close()
+			}
+		})
+	}
 	switch {
 	case refuse:
 		res = answer(http.StatusBadRequest)
@@ -206,6 +228,9 @@ func (g *googleEvents) answer(r *http.Request, body map[string]any) (int, any) {
 	}
 	if id != "" && events[id] == nil {
 		return fail(http.StatusNotFound)
+	}
+	if match := r.Header.Get("If-Match"); match != "" && match != events[id]["etag"] {
+		return fail(http.StatusPreconditionFailed)
 	}
 	switch r.Method {
 	case http.MethodPost:

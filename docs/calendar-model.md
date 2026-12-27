@@ -206,8 +206,9 @@ Recurring events cannot be moved to another calendar.
 
 An update creates the tail as a new series with the changes (and the tail's
 rule unless the client gave a new one). A delete ends the head and creates
-nothing. The two provider calls are not atomic: if creating the tail fails,
-the series has ended early and the error says so.
+nothing. The two provider calls are not atomic: when the second is missing,
+Chronicle makes it later or says what is missing; see
+[changes in two steps](mcp.md#changes-in-two-steps).
 
 ### By provider
 
@@ -217,7 +218,7 @@ the series has ended early and the error says so.
 | `entire_series` delete | `DELETE` the master (`If-Match` when the target is the master); already gone counts as done. | `DELETE` the object with `If-Match`; already gone counts as done. |
 | `this_occurrence` update | `PATCH` the instance `<series id>_<recurrence key>` (Google's deterministic instance ID), or the override object itself with its ETag. | Update the existing override, or add one copied from the master (without `RRULE`/`RDATE`/`EXDATE`) with a `RECURRENCE-ID` in the form of the master's `DTSTART`; `PUT` with `If-Match`. |
 | `this_occurrence` delete | `PATCH` the instance to `status: cancelled`. | Remove the override and add an `EXDATE` to the master, bump `SEQUENCE`; `PUT` with `If-Match`. |
-| `this_and_future` update | `PATCH` the master's recurrence to the head, then insert a new event with the tail. | Write the head into the master, drop overrides at or after the cut, `PUT`; then create a new object with UID `<new id>@chronicle` for the tail. |
+| `this_and_future` update | `PATCH` the master's recurrence to the head (`If-Match` its ETag), then insert a new event with the tail. | Write the head into the master, drop overrides at or after the cut, `PUT`; then create a new object with UID `<new id>@chronicle` for the tail. |
 | `this_and_future` delete | `PATCH` the master's recurrence to the head. | Write the head and drop later overrides, `PUT`. |
 
 An answer of "not found" to the delete of an event or a whole series does not

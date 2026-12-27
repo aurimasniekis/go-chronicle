@@ -65,6 +65,11 @@ generated from Conventional Commits by the release workflow.
   answer was lost follows the same rule.
 - An update, a response or a delete of occurrences whose answer was lost ends `failed` an hour after the last attempt
   when the provider cannot tell what became of the event.
+- An update of this and future occurrences ends as `applied` only when the old series has ended and its new part is
+  there. When only the first step was made, Chronicle creates the new part, or ends the change as `failed` and says that
+  the series ends early and its new part is missing. A person's retry creates the missing part once.
+- An update, a response or a delete of occurrences whose answer was lost, or that the provider answered with an error, is
+  `applied` only when the event has what the change writes. When someone else changed the event instead, it is `stale`.
 - In a move, an event counts as gone only when Google has it as cancelled or its calendar can be read without it. While
   a calendar of an unfinished move cannot be read, the move stays `applying`; an hour after the last attempt it ends
   `failed`, says that the event may be in both calendars, and can be retried.

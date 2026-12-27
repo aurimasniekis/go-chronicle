@@ -327,6 +327,33 @@ func TestUpdateSendsOnlyChangesWithIfMatch(t *testing.T) {
 	}
 }
 
+// Ending a series before an occurrence sends only its recurrence, and only for
+// the series as it was read.
+func TestEndSeriesIsConditional(t *testing.T) {
+	f, c := newFake(t)
+	start := time.Date(2026, 3, 12, 10, 0, 0, 0, time.UTC)
+	f.put("ev", map[string]any{"summary": "Weekly", "start": timed(start), "end": timed(start.Add(time.Hour)), "recurrence": []any{"RRULE:FREQ=WEEKLY;COUNT=5"}})
+	obj, err := c.Get(t.Context(), "primary", "ev")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := provider.Mutation{Op: "delete", CalendarID: "primary", Target: obj, Scope: calendar.ScopeThisAndFuture, Before: &obj.Events[0],
+		RecurrenceID: calendar.RecurrenceKey(start.AddDate(0, 0, 14), false), Zone: time.UTC}
+	res, err := c.Apply(t.Context(), m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := f.patches[0]; len(p) != 1 || p["recurrence"] == nil {
+		t.Errorf("patch sent %v, want only the recurrence", p)
+	}
+	if occ, err := calendar.Expand(&res.Objects[0].Events[0], nil, start, start.AddDate(1, 0, 0), time.UTC); err != nil || len(occ) != 2 {
+		t.Errorf("%d occurrences left, %v", len(occ), err)
+	}
+	if _, err := c.Apply(t.Context(), m); provider.KindOf(err) != provider.KindConflict {
+		t.Errorf("a stale ETag gave %v, want a conflict", err)
+	}
+}
+
 func TestErrorClassification(t *testing.T) {
 	f, c := newFake(t)
 	f.fail, f.failBody = 429, "rateLimitExceeded"

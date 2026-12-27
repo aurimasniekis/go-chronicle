@@ -261,9 +261,18 @@ pending ──approve──▶ approved ──▶ applying ──▶ applied
 - **Uncertain results.** A change execution row is written before the
   provider is called. If the answer is lost, the proposal stays `applying`
   and the reconciler asks the provider: creates are looked up by their
-  stable new ID; a move is looked up there and at the original; other changes
-  compare the provider's current ETag with the stored one and either retry,
-  mark the proposal applied, or mark it stale.
+  stable new ID; a move is looked up there and at the original; a change of
+  this and future occurrences at the old series and its new part; other
+  changes at the event. The proposal is applied only when the provider shows
+  everything the change writes. It is written again when nothing has written to
+  the event since, and ends `stale` when someone changed it. While the provider
+  cannot tell, the reconciler asks again for an hour, then the proposal ends
+  `failed`. See [below](#changes-in-two-steps) for changes with two steps.
+- **Answers with an error.** A provider can make a change and still answer with
+  an error. After a conflict, a "not found" or a server error, Chronicle looks
+  at the event: a change that is there is applied. After a server error that
+  leaves open whether the change follows, the reason says to check the event. A
+  person's retry looks first, too.
 - **Expiry.** Pending proposals expire after **Settings → Approvals → Expire
   hours** (default 72; 0 = never), and, with *Expire past* (default on), once
   the start time stored with the proposal has passed.
@@ -327,6 +336,24 @@ of reach leaves it unknown.
   nothing. A person's retry of a failed move writes the event to the target
   calendar unless the copy is there or was deleted at Google. It makes no second
   copy.
+
+#### Changes in two steps
+
+An update or a response for this and future occurrences first ends the old
+series, then creates its new part. Chronicle asks for both by the same rule:
+
+| Old series | New part | The change ends |
+| --- | --- | --- |
+| ended, or gone | there | `applied` |
+| ended, otherwise untouched | missing | Chronicle creates the new part. If the client may not write any more, or the provider refuses, `failed`: the series ends early and its new part is missing |
+| ended, and changed by someone | missing | `failed`, with the same reason |
+| goes on | there | `stale`: someone changed the old series, and both are there |
+| goes on | missing | written again when nothing wrote to the series since; otherwise `stale` or `failed`: the series is not divided |
+| gone | missing | `stale` |
+| either unknown | | asked again for an hour, then `failed`: the series may end early without its new part |
+
+A person's retry of a failed change creates only what is missing. It leaves the
+old series as it is and makes no second copy.
 
 A provider also answers "not found" to the delete of an event, or of a whole
 series, in a calendar that cannot be read. Chronicle then asks whether the event

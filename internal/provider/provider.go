@@ -103,6 +103,8 @@ type Mutation struct {
 	// RecurrenceID selects one occurrence of a series (canonical key).
 	RecurrenceID string
 	// Scope is a calendar.Scope* constant for occurrences of a series.
+	// this_and_future is a scope of deletes only: it ends the series before
+	// the occurrence. To change those occurrences, a create follows it.
 	Scope string
 	// Before is the current state of what is changed: the series master
 	// for entire_series and this_and_future, the occurrence for

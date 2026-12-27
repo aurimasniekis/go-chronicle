@@ -348,50 +348,24 @@ func (c *Client) update(ctx context.Context, m provider.Mutation) (provider.Resu
 			return provider.Result{}, err
 		}
 		return c.result(ev)
-	case calendar.ScopeThisAndFuture:
-		return c.splitSeries(ctx, m, seriesID)
 	}
 	return provider.Result{}, provider.Errorf(provider.KindUnsupported, "recurrence scope %q", m.Scope)
 }
 
-// splitSeries ends the series before the occurrence and, for an update,
-// starts a new series from it with the changes. The two calls are not
-// atomic: if the second fails, the series has ended early and the error says
-// so.
-func (c *Client) splitSeries(ctx context.Context, m provider.Mutation, seriesID string) (provider.Result, error) {
-	if _, err := calendar.ParseRecurrenceKey(m.RecurrenceID); err != nil {
-		return provider.Result{}, provider.Errorf(provider.KindInvalid, "recurrence ID %q", m.RecurrenceID)
+// endSeries ends the series before the occurrence.
+func (c *Client) endSeries(ctx context.Context, m provider.Mutation) (provider.Result, error) {
+	if len(m.Target.Events) == 0 {
+		return provider.Result{}, provider.Errorf(provider.KindInvalid, "the series is not in the event")
 	}
-	master, err := c.Get(ctx, m.CalendarID, seriesID)
-	if err != nil {
-		return provider.Result{}, err
-	}
-	cur := master.Events[0]
-	ended, tail, err := calendar.SplitRecurrence(&cur, m.RecurrenceID, m.Zone)
+	head, _, err := calendar.SplitRecurrence(&m.Target.Events[0], m.RecurrenceID, m.Zone)
 	if err != nil {
 		return provider.Result{}, provider.Errorf(provider.KindInvalid, "%v", err)
 	}
-	p := &gcal.Event{Recurrence: ended}
-	ev, err := c.patch(ctx, m, master.Ref, master.ETag, p)
+	ev, err := c.patch(ctx, m, m.Target.Ref, m.Target.ETag, &gcal.Event{Recurrence: head})
 	if err != nil {
 		return provider.Result{}, err
 	}
-	res, err := c.result(ev)
-	if err != nil || m.Op == "delete" {
-		return res, err
-	}
-	next := m.After.Clone()
-	next.RecurrenceID, next.UID, next.ProviderID = "", "", ""
-	if len(next.Recurrence) == 0 || slices.Equal(next.Recurrence, cur.Recurrence) || (m.Before != nil && slices.Equal(next.Recurrence, m.Before.Recurrence)) {
-		next.Recurrence = tail
-	}
-	more, err := c.create(ctx, provider.Mutation{CalendarID: m.CalendarID, After: next, NewID: m.NewID, SendUpdates: m.SendUpdates, Zone: m.Zone})
-	if err != nil {
-		return res, fmt.Errorf("the series now ends before the change, but its new part could not be created: %w", err)
-	}
-	res.Objects = append(res.Objects, more.Objects...)
-	res.UID = more.UID
-	return res, nil
+	return c.result(ev)
 }
 
 func (c *Client) delete(ctx context.Context, m provider.Mutation) (provider.Result, error) {
@@ -423,7 +397,7 @@ func (c *Client) delete(ctx context.Context, m provider.Mutation) (provider.Resu
 		}
 		return c.result(ev)
 	case calendar.ScopeThisAndFuture:
-		return c.splitSeries(ctx, m, seriesID)
+		return c.endSeries(ctx, m)
 	}
 	return provider.Result{}, provider.Errorf(provider.KindUnsupported, "recurrence scope %q", m.Scope)
 }

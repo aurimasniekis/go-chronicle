@@ -74,6 +74,8 @@ type Store struct {
 	// ErrUnnamed; tests fail there. Set it before serving.
 	Unnamed  func(change string)
 	recorder *changefeed.Recorder
+	// log gets the error of each write that names no caller.
+	log *slog.Logger
 }
 
 // Open opens the database at path, creating it and its directory, and brings
@@ -111,7 +113,7 @@ func New(ctx context.Context, db *sqlitedb.DB, kek keyring.KeyWrapper, log *slog
 	bus := pubsub.New[changefeed.Change]()
 	return &Store{
 		DB: db, Keys: keys, Chain: chain, Audit: audit.New(chain, audit.WithLogger(log)),
-		Changes: bus, recorder: changefeed.NewRecorder(bus),
+		Changes: bus, recorder: changefeed.NewRecorder(bus), log: log,
 	}, nil
 }
 

@@ -91,12 +91,15 @@ func (s *Store) Exec(ctx context.Context, name, query string, args ...any) error
 }
 
 // Tx runs fn in one write transaction, as sqlitedb.DB.Tx does. A write without
-// a mark is refused (ErrUnnamed). For a write marked with ForCaller or
+// a mark is logged as an error and refused (ErrUnnamed). For a write marked with ForCaller or
 // ForClient it first confirms the caller, in the same transaction. A refusal,
 // also one fn returns, rolls back and is recorded in the audit log.
 func (s *Store) Tx(ctx context.Context, name string, fn func(*sqlitedb.Tx) error) error {
 	w, _ := ctx.Value(writerKey{}).(writer)
 	if !w.named {
+		if s.log != nil {
+			s.log.Error("write names no caller", "change", name)
+		}
 		if s.Unnamed != nil {
 			s.Unnamed(name)
 		}

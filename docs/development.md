@@ -116,7 +116,9 @@ Both suites skip unless `CHRONICLE_TEST_CALDAV_URL` is set.
   every operation; its Google half runs without a CalDAV server.
   `terralink_caller_test.go` does the same for every TerraLink resource, and
   `jobs_test.go` runs the background jobs with no request behind them. A write
-  that names no caller fails a test.
+  that names no caller fails a test and is logged as an error.
+  `TestWritesGoThroughTheStore` (`internal/store/caller_test.go`) fails on any
+  use of the writer connection outside the files it lists, each with a reason.
 
 ### Web
 

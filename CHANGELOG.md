@@ -12,6 +12,8 @@ generated from Conventional Commits by the release workflow.
 - Linking a single sign-on identity needs the second factor when two-factor is on. A link that cannot start (rate
   limited, or the provider unavailable) answers 429 or 503 with a problem document.
 - Resetting a user's two-factor as an administrator signs that user out everywhere.
+- Issuing, renaming, expiring or revoking an MCP client token, and deleting a client, takes effect only together with
+  its audit entry; if the entry cannot be written, the request fails and changes nothing.
 
 ## [0.2.1] - 2026-12-26
 

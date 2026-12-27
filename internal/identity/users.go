@@ -207,7 +207,7 @@ func (s *Users) Create(ctx context.Context, in UserInput) (User, error) {
 	if err != nil {
 		return User{}, err
 	}
-	return u, s.engine.Reload(ctx)
+	return u, s.reload(ctx)
 }
 
 // Update replaces what an administrator controls on an account. A new
@@ -255,21 +255,31 @@ func (s *Users) Update(ctx context.Context, id string, in UserInput, match func(
 	if err != nil {
 		return User{}, err
 	}
-	return u, s.engine.Reload(ctx)
+	return u, s.reload(ctx)
 }
 
-// ResetTwoFactor turns a user's second factor off, for a lost device.
+// ResetTwoFactor turns a user's second factor off, for a lost device. The
+// user's sessions end with it, and the reset is stored with its audit entry.
 func (s *Users) ResetTwoFactor(ctx context.Context, id string) error {
-	u, err := s.Get(ctx, id)
-	if err != nil {
-		return err
-	}
-	if err := s.store.DisableTOTP(ctx, id); err != nil {
-		return err
-	}
 	return s.store.db.Tx(ctx, "user.reset_two_factor", func(tx *sqlitedb.Tx) error {
+		u, err := getUser(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		if err := disableTOTPTx(ctx, tx, id); err != nil {
+			return err
+		}
+		if _, err := s.sessions.RevokeUserTx(ctx, tx, id, "", "two-factor reset by an administrator"); err != nil {
+			return err
+		}
 		return s.record(ctx, tx, "reset_two_factor", u, nil)
 	})
+}
+
+// reload re-reads the grants once a change is stored. It runs even when the
+// caller has gone: the change is already stored, and the grants must follow it.
+func (s *Users) reload(ctx context.Context) error {
+	return s.engine.Reload(context.WithoutCancel(ctx))
 }
 
 // Delete removes an account, its sessions and its API tokens.
@@ -304,5 +314,5 @@ func (s *Users) Delete(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	return s.engine.Reload(ctx)
+	return s.reload(ctx)
 }

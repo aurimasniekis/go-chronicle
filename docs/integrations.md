@@ -629,8 +629,10 @@ The audit log records `login` (outcome success, denied with reason
 `sso_unknown_identity` or `sso_jit_<rule>`, or failure with `sso_refused`;
 details `method: oidc` and the issuer), `user.signup` for a JIT account,
 `identity.link`, `identity.unlink` and `session.reauth`. An entry of a
-change made with an API token has `via` set to `token <id>`; a change made
-with a session, and a sign-in, has an empty `via`. A link or account change
-that the account check refuses is audited with the reason `account_changed`.
+change made with an API token has `via` set to `token <id>`. Entries for
+changes to one's own account, such as `identity.link` and `identity.unlink`,
+have `via` set to `session` and `run` set to the session's ID. A link or
+account change that the account check refuses is audited with the reason
+`account_changed`.
 
 <!-- #endregion sso -->

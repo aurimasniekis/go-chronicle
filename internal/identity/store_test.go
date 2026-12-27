@@ -31,8 +31,8 @@ type seeder struct {
 }
 
 func (s seeder) Add(u webapi.User) {
-	err := s.db.Tx(context.Background(), "seed", func(tx *sqlitedb.Tx) error {
-		_, err := tx.ExecContext(context.Background(), `INSERT INTO users
+	err := s.db.Tx(store.OwnWork(context.Background()), "seed", func(tx *sqlitedb.Tx) error {
+		_, err := tx.ExecContext(store.OwnWork(context.Background()), `INSERT INTO users
 			(id, username, display_name, password_hash, totp_secret, totp_enabled, totp_last_step, created_at, updated_at)
 			VALUES (?, ?, ?, ?, ?, ?, ?, 1, 1)`,
 			u.ID, u.Username, u.DisplayName, u.PasswordHash, u.TOTPSecret, u.TOTPEnabled, u.TOTPLastStep)
@@ -95,7 +95,7 @@ func newFixtureWithLoader(t *testing.T, wrap func(rbac.GrantLoader) rbac.GrantLo
 	if wrap != nil {
 		loader = wrap(st)
 	}
-	engine, err := rbac.New(t.Context(), identity.Policy(), loader)
+	engine, err := rbac.New(own(t), identity.Policy(), loader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +119,7 @@ const goodPassword = "a long enough password"
 func anyVersion(identity.User) error { return nil }
 
 func TestLastAdministratorIsKept(t *testing.T) {
-	f, ctx := newFixture(t), t.Context()
+	f, ctx := newFixture(t), own(t)
 	admin, err := f.users.Create(ctx, identity.UserInput{Username: " Admin ", Roles: []rbac.Role{identity.RoleAdmin}, Password: goodPassword})
 	if err != nil {
 		t.Fatal(err)
@@ -148,7 +148,7 @@ func TestLastAdministratorIsKept(t *testing.T) {
 }
 
 func TestDisabledUserLosesAccess(t *testing.T) {
-	f, ctx := newFixture(t), t.Context()
+	f, ctx := newFixture(t), own(t)
 	for _, in := range []identity.UserInput{
 		{Username: "root", Roles: []rbac.Role{identity.RoleAdmin}, Password: goodPassword},
 		{Username: "eve", Roles: []rbac.Role{identity.RoleManager}, Password: goodPassword},
@@ -177,7 +177,7 @@ func TestDisabledUserLosesAccess(t *testing.T) {
 }
 
 func TestRolesOnlyGrow(t *testing.T) {
-	f, ctx := newFixture(t), t.Context()
+	f, ctx := newFixture(t), own(t)
 	ids := map[rbac.Role]string{}
 	for _, r := range identity.Policy().Order {
 		u, err := f.users.Create(ctx, identity.UserInput{Username: string(r), Roles: []rbac.Role{r}})
@@ -203,7 +203,7 @@ func TestRolesOnlyGrow(t *testing.T) {
 }
 
 func TestDeletedUserLosesTokens(t *testing.T) {
-	f, ctx := newFixture(t), t.Context()
+	f, ctx := newFixture(t), own(t)
 	var ids []string
 	for _, name := range []string{"root", "other"} {
 		u, err := f.users.Create(ctx, identity.UserInput{Username: name, Roles: []rbac.Role{identity.RoleAdmin}})
@@ -223,3 +223,6 @@ func TestDeletedUserLosesTokens(t *testing.T) {
 		t.Error("the token of a deleted user still works")
 	}
 }
+
+// own is the context of the test's own writes.
+func own(t testing.TB) context.Context { return store.OwnWork(t.Context()) }

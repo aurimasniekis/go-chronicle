@@ -222,7 +222,7 @@ func TestGoogleConnectWithClientAndMove(t *testing.T) {
 	if r := f.revocations(); len(r) != 1 || r[0] != "refresh-c2" {
 		t.Fatalf("revoked %v, want the work client's token", r)
 	}
-	if err := s.Connector.Test(t.Context(), moved.ID); err != nil {
+	if err := s.Connector.Test(app.System(t.Context(), "test"), moved.ID); err != nil {
 		t.Fatal(err)
 	}
 	if x := f.lastToken(); x.Get("grant_type") != "refresh_token" || x.Get("refresh_token") != "refresh-c3" || x.Get("client_id") != defaultClientID {
@@ -335,7 +335,7 @@ func TestGoogleConfigClientDropped(t *testing.T) {
 	acc := onlyAccount(t, s)
 	s.Reconfigure(func(c *gcfg.Config) { c.Google.Clients = nil })
 	before := f.lastToken()
-	if err := s.Connector.Refresh(t.Context(), acc.ID); err == nil {
+	if err := s.Connector.Refresh(app.System(t.Context(), "test"), acc.ID); err == nil {
 		t.Fatal("an account of a dropped client was refreshed")
 	}
 	if fmt.Sprint(f.lastToken()) != fmt.Sprint(before) {
@@ -354,7 +354,7 @@ func TestGoogleConfigClientDropped(t *testing.T) {
 // the ID is taken.
 func TestGoogleClientIDUniqueUnderConcurrency(t *testing.T) {
 	s := clientsServer(t)
-	ctx := t.Context()
+	ctx := app.System(t.Context(), "test")
 	var wg sync.WaitGroup
 	errs := make([]error, 8)
 	for i := range errs {

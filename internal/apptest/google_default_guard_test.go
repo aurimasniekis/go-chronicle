@@ -7,6 +7,7 @@ import (
 
 	"github.com/aurimasniekis/go-x/apperr"
 
+	"github.com/aurimasniekis/go-chronicle/internal/app"
 	"github.com/aurimasniekis/go-chronicle/internal/apptest"
 	"github.com/aurimasniekis/go-chronicle/internal/settings"
 )
@@ -68,7 +69,7 @@ func TestDefaultGoogleClientIDClashesWithConfigClient(t *testing.T) {
 
 	var out map[string]any
 	putGoogle(t, s.Admin(), 422, map[string]any{"client_id": workID, "client_secret": defSecret, "write": true, "push": true}, &out)
-	_, err := settings.Put(t.Context(), s.Store, settings.Google{ClientID: workID, ClientSecret: defSecret}, nil)
+	_, err := settings.Put(app.System(t.Context(), "test"), s.Store, settings.Google{ClientID: workID, ClientSecret: defSecret}, nil)
 	wantCode(t, err, apperr.CodeInvalid, "work")
 
 	settings.SetOverrides(s.Store, settings.Overrides{GoogleClients: []settings.GoogleClientOverride{{Name: "work", ClientID: defID, ClientSecret: workSecret}}})

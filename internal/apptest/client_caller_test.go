@@ -21,6 +21,8 @@ import (
 	"github.com/aurimasniekis/go-x/audit"
 	"github.com/aurimasniekis/go-x/auditchain"
 	"github.com/aurimasniekis/go-x/sqlitedb"
+
+	gcfg "github.com/aurimasniekis/go-chronicle/internal/config"
 )
 
 // faults come between Chronicle and a calendar provider, and count the
@@ -353,12 +355,12 @@ var providers = map[string]func(a *agency) (names [2]string){
 	},
 }
 
-func newAgency(t *testing.T, provider string) *agency {
+func newAgency(t *testing.T, provider string, configure ...func(*gcfg.Config)) *agency {
 	t.Helper()
 	if provider == "CalDAV" {
 		caldavURL(t)
 	}
-	a := &agency{desk: newDesk(t)}
+	a := &agency{desk: newDesk(t, configure...)}
 	names := providers[provider](a)
 	a.names = names
 	var list struct{ Items []calendarDoc }

@@ -373,7 +373,7 @@ func TestAccountPolicy(t *testing.T) {
 	s := apptest.New(t)
 	calendars(t, s)
 	h := harness(t, s)
-	ctx := t.Context()
+	ctx := app.System(t.Context(), "test")
 	work := must(s.Catalog.Calendar(ctx, "work"))
 
 	st := h.Create("account", map[string]any{"account": work.AccountSlug, "policy": "read_only",
@@ -432,7 +432,7 @@ func TestMCPClient(t *testing.T) {
 	s := apptest.New(t)
 	calendars(t, s)
 	h := harness(t, s)
-	ctx := t.Context()
+	ctx := app.System(t.Context(), "test")
 	work := must(s.Catalog.Calendar(ctx, "work"))
 
 	// Two grants of one calendar are refused before anything is made.
@@ -519,7 +519,7 @@ func TestWebhook(t *testing.T) {
 	s := apptest.New(t)
 	calendars(t, s)
 	h := harness(t, s)
-	ctx := t.Context()
+	ctx := app.System(t.Context(), "test")
 	work := must(s.Catalog.Calendar(ctx, "work"))
 	cfg := map[string]any{"name": "Automation", "url": "https://hooks.example.com/chronicle", "calendars": []any{"work"}, "event_types": []any{"event.*"}}
 	st := h.Create("webhook", cfg)
@@ -549,7 +549,7 @@ func TestWebhook(t *testing.T) {
 func TestSettings(t *testing.T) {
 	s := apptest.New(t)
 	h := harness(t, s)
-	ctx := t.Context()
+	ctx := app.System(t.Context(), "test")
 	values := `{"timezone": "Europe/Vilnius", "workday_start": "08:30"}`
 	st := h.Create("settings", map[string]any{"section": "general", "values": values})
 	eff, _ := st.Values["effective"].(string)
@@ -751,7 +751,7 @@ func TestGoogleClientResource(t *testing.T) {
 		c.Google.Clients = []gcfg.GoogleClient{{Name: "cfg", ClientID: "9999-cfg.apps.googleusercontent.com", ClientSecret: config.NewSecret("GOCSPX-cfg")}}
 	})
 	h := harness(t, s)
-	ctx := t.Context()
+	ctx := app.System(t.Context(), "test")
 	const id = "1234-abc.apps.googleusercontent.com"
 
 	// A new client needs its secret, and the secret stays out of state.

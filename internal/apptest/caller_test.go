@@ -134,7 +134,7 @@ type desk struct {
 	callers int
 }
 
-func newDesk(t *testing.T) *desk {
+func newDesk(t *testing.T, configure ...func(*gcfg.Config)) *desk {
 	t.Helper()
 	d := &desk{t: t, google: &writableGoogle{oauthGoogle: newOAuthGoogle(t)}, dav: newDAVServer(t), hooks: &receiver{}}
 	d.Server = apptest.NewWith(t, func(o *app.Options) {
@@ -142,9 +142,9 @@ func newDesk(t *testing.T) *desk {
 			d.google.use(c)
 			c.GoogleHTTP = &http.Client{Transport: d.google}
 		}
-	}, func(c *gcfg.Config) {
+	}, append([]func(*gcfg.Config){func(c *gcfg.Config) {
 		c.Google = gcfg.Google{ClientID: defaultClientID, ClientSecret: config.NewSecret(defaultSecret)}
-	})
+	}}, configure...)...)
 	d.Webhooks.Client = &http.Client{Transport: d.hooks}
 	d.admin = d.Admin()
 	d.change("/api/v1/settings/google", map[string]any{"write": true})

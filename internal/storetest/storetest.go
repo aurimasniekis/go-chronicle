@@ -40,13 +40,21 @@ var template = sqlitetest.NewTemplate(func(ctx context.Context, db *sqlitedb.DB)
 //nolint:gochecknoglobals // constant list
 var setupTx = []string{"sqlstore.install", "sqlkeystore.install"}
 
-// Open returns an empty, migrated store that is closed with the test.
+// Open returns an empty, migrated store that is closed with the test. A write
+// that names no caller fails the test.
 func Open(tb testing.TB, opts ...sqlitetest.Option) *store.Store {
 	tb.Helper()
+	return OpenLogged(tb, slog.New(slog.DiscardHandler), opts...)
+}
+
+// OpenLogged is Open with the store's log going to log.
+func OpenLogged(tb testing.TB, log *slog.Logger, opts ...sqlitetest.Option) *store.Store {
+	tb.Helper()
 	opts = append([]sqlitetest.Option{sqlitetest.Exempt(setupTx...)}, opts...)
-	s, err := store.New(tb.Context(), template.Open(tb, opts...), wrapper(), slog.New(slog.DiscardHandler))
+	s, err := store.New(tb.Context(), template.Open(tb, opts...), wrapper(), log)
 	if err != nil {
 		tb.Fatal(err)
 	}
+	s.Unnamed = func(change string) { tb.Errorf("the write %q names no caller", change) }
 	return s
 }

@@ -36,7 +36,7 @@ func newFixture(t *testing.T) fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	created, err := svc.Create(t.Context(), clients.Input{Name: "Assistant", Enabled: true})
+	created, err := svc.Create(own(t), clients.Input{Name: "Assistant", Enabled: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,7 +50,7 @@ func newFixture(t *testing.T) fixture {
 
 func (f fixture) exec(t *testing.T, query string, args ...any) {
 	t.Helper()
-	if _, err := f.db.Write().ExecContext(t.Context(), query, args...); err != nil {
+	if _, err := f.db.Write().ExecContext(own(t), query, args...); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -58,7 +58,7 @@ func (f fixture) exec(t *testing.T, query string, args ...any) {
 // proposal is the status of the proposal the client has waiting.
 func (f fixture) proposal(t *testing.T) (status string) {
 	t.Helper()
-	if err := f.db.Write().QueryRowContext(t.Context(), `SELECT status FROM proposals`).Scan(&status); err != nil {
+	if err := f.db.Write().QueryRowContext(own(t), `SELECT status FROM proposals`).Scan(&status); err != nil {
 		t.Fatal(err)
 	}
 	return status
@@ -68,7 +68,7 @@ func (f fixture) proposal(t *testing.T) (status string) {
 // each.
 func tokenChanges(t *testing.T, f fixture) map[string]func() error {
 	t.Helper()
-	ctx, id, tokenID := t.Context(), f.client.ID, f.client.Tokens[0].ID
+	ctx, id, tokenID := own(t), f.client.ID, f.client.Tokens[0].ID
 	name, days := "laptop", 30
 	return map[string]func() error{
 		"mcp_client.issue_token": func() error {
@@ -94,7 +94,7 @@ func TestTokenChangesAreAudited(t *testing.T) {
 			if err := tokenChanges(t, f)[action](); err != nil {
 				t.Fatal(err)
 			}
-			events, err := f.db.Chain.Query(t.Context(), auditchain.Filter{Action: action})
+			events, err := f.db.Chain.Query(own(t), auditchain.Filter{Action: action})
 			if err != nil || len(events) != 1 {
 				t.Fatalf("audit log: %d entries, %v", len(events), err)
 			}
@@ -114,7 +114,7 @@ func TestTokenChangesAreAudited(t *testing.T) {
 func TestTokenChangesNeedTheirAuditEntry(t *testing.T) {
 	for _, action := range []string{"mcp_client.issue_token", "mcp_client.update_token", "mcp_client.revoke_token", "mcp_client.delete"} {
 		t.Run(action, func(t *testing.T) {
-			f, ctx := newFixture(t), t.Context()
+			f, ctx := newFixture(t), own(t)
 			err := f.db.Tx(ctx, "test.audit_down", func(tx *sqlitedb.Tx) error {
 				_, err := tx.ExecContext(ctx, `CREATE TRIGGER audit_down BEFORE INSERT ON audit_events BEGIN SELECT RAISE(ABORT, 'audit is unavailable'); END`)
 				return err
@@ -152,7 +152,7 @@ func TestTokenChangesNeedTheirAuditEntry(t *testing.T) {
 func (f fixture) between(t *testing.T, write func(), change func(*sqlitedb.Tx) error) {
 	t.Helper()
 	done := make(chan struct{})
-	err := f.db.DB.Tx(t.Context(), "test.hold", func(tx *sqlitedb.Tx) error {
+	err := f.db.DB.Tx(own(t), "test.hold", func(tx *sqlitedb.Tx) error {
 		go func() {
 			defer close(done)
 			write()
@@ -172,7 +172,7 @@ func (f fixture) between(t *testing.T, write func(), change func(*sqlitedb.Tx) e
 
 // Deleting a client revokes a token issued while the delete is on its way.
 func TestDeleteRevokesATokenIssuedMeanwhile(t *testing.T) {
-	f, ctx := newFixture(t), t.Context()
+	f, ctx := newFixture(t), own(t)
 	tokens, err := token.NewManager[clients.Scope](token.MustFormat("chronicle", "mcp"),
 		sqlstore.Tokens[clients.Scope](f.db.DB, sqlstore.WithTables(store.MCPTables)), token.WithHasher(f.db.Keys.Hasher(store.KeyMCPToken)),
 		token.WithNeverExpires(true))
@@ -199,16 +199,16 @@ func TestDeleteRevokesATokenIssuedMeanwhile(t *testing.T) {
 func TestIssueForAClientDeletedMeanwhile(t *testing.T) {
 	f := newFixture(t)
 	f.between(t, func() {
-		raw, tok, err := f.clients.IssueToken(t.Context(), f.client.ID, "second", 0)
+		raw, tok, err := f.clients.IssueToken(own(t), f.client.ID, "second", 0)
 		if apperr.CodeOf(err) != apperr.CodeNotFound || raw != "" || tok.ID != "" {
 			t.Errorf("issued %+v, %v", tok, err)
 		}
 	}, func(tx *sqlitedb.Tx) error {
-		_, err := tx.ExecContext(t.Context(), `DELETE FROM mcp_clients`)
+		_, err := tx.ExecContext(own(t), `DELETE FROM mcp_clients`)
 		return err
 	})
 	var count int
-	if err := f.db.Read().QueryRowContext(t.Context(), `SELECT count(*) FROM mcp_auth_tokens`).Scan(&count); err != nil || count != 1 {
+	if err := f.db.Read().QueryRowContext(own(t), `SELECT count(*) FROM mcp_auth_tokens`).Scan(&count); err != nil || count != 1 {
 		t.Errorf("%d tokens, want the first alone: %v", count, err)
 	}
 }
@@ -216,7 +216,7 @@ func TestIssueForAClientDeletedMeanwhile(t *testing.T) {
 // A token works for the client with its owner's ID alone, not for one whose
 // slug is that ID. An ID names its client before a slug does.
 func TestClientWhoseSlugIsAnotherID(t *testing.T) {
-	f, ctx := newFixture(t), t.Context()
+	f, ctx := newFixture(t), own(t)
 	if _, err := f.clients.Create(ctx, clients.Input{Name: "Other", Slug: f.client.ID, Enabled: true}); err != nil {
 		t.Fatal(err)
 	}
@@ -237,13 +237,16 @@ func TestClientWhoseSlugIsAnotherID(t *testing.T) {
 func TestUpdateTokenAnswersWhatIsStored(t *testing.T) {
 	f, name := newFixture(t), "laptop"
 	f.between(t, func() {
-		tok, err := f.clients.UpdateToken(t.Context(), f.client.ID, f.client.Tokens[0].ID, clients.TokenChange{Name: &name})
+		tok, err := f.clients.UpdateToken(own(t), f.client.ID, f.client.Tokens[0].ID, clients.TokenChange{Name: &name})
 		if err != nil || tok.Name != name {
 			t.Errorf("answered %+v, %v", tok, err)
 		}
 	}, func(*sqlitedb.Tx) error { return f.db.Read().Close() })
 	var stored string
-	if err := f.db.Write().QueryRowContext(t.Context(), `SELECT name FROM mcp_auth_tokens`).Scan(&stored); err != nil || stored != name {
+	if err := f.db.Write().QueryRowContext(own(t), `SELECT name FROM mcp_auth_tokens`).Scan(&stored); err != nil || stored != name {
 		t.Errorf("stored %q, %v", stored, err)
 	}
 }
+
+// own is the context of the test's own writes.
+func own(t testing.TB) context.Context { return store.OwnWork(t.Context()) }

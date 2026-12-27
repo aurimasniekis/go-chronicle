@@ -62,7 +62,7 @@ flowchart LR
 | `cmd/chronicle` | CLI: `serve`, `create-admin`, `backup`, `config`, `openapi`, `version`, `healthcheck`. |
 | `internal/config` | Bootstrap configuration (YAML, `CHRONICLE_*` environment, flags). |
 | `internal/app` | Wiring, HTTP routes and middleware, background jobs, retention. |
-| `internal/store` | Opens SQLite, runs migrations, loads the keyring, audit chain, change feed and outbox tables. Its write transaction confirms the access of the caller a write is made for. |
+| `internal/store` | Opens SQLite, runs migrations, loads the keyring, audit chain, change feed and outbox tables. Its write transaction confirms the access of the caller a write is made for, and refuses a write that names no one: every context says whose it is (`ForCaller`, `ForClient`, `ForSignIn` or `OwnWork`). |
 | `internal/settings` | Runtime settings sections stored in the `settings` table. |
 | `internal/identity` | People, roles and permissions (RBAC). |
 | `internal/catalog` | Accounts and calendars: what providers list and what administrators configure. |

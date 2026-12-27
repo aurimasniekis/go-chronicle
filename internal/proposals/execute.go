@@ -938,6 +938,7 @@ func (s *Service) retryApply(ctx context.Context, p Proposal, found held) error 
 // expires undecided ones and marks pending ones stale when their event
 // changes. It returns when ctx ends.
 func (s *Service) Run(ctx context.Context) error {
+	ctx = store.OwnWork(ctx)
 	t := time.NewTicker(30 * time.Second)
 	defer t.Stop()
 	for {

@@ -114,6 +114,9 @@ Both suites skip unless `CHRONICLE_TEST_CALDAV_URL` is set.
   (401 without or with a bad token, `tools/list`, `tools/call`).
   `client_caller_test.go` changes a client's access right before a write, for
   every operation; its Google half runs without a CalDAV server.
+  `terralink_caller_test.go` does the same for every TerraLink resource, and
+  `jobs_test.go` runs the background jobs with no request behind them. A write
+  that names no caller fails a test.
 
 ### Web
 

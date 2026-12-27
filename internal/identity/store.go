@@ -20,7 +20,8 @@ import (
 )
 
 // Store keeps users in SQLite. It implements webapi.UserStore and
-// rbac.GrantLoader. A disabled user is invisible to both, so sessions and API
+// rbac.GrantLoader, and the writes of those are the sign-in routes'
+// (store.ForSignIn). A disabled user is invisible to both, so sessions and API
 // tokens of that user stop working at once.
 type Store struct {
 	db *store.Store
@@ -73,7 +74,7 @@ func (st *Store) UserByIdentity(ctx context.Context, issuer, subject string) (we
 // CreateFederated implements webapi.UserStore.
 func (st *Store) CreateFederated(ctx context.Context, c oidc.Claims) (webapi.User, error) {
 	var id string
-	err := st.db.Tx(ctx, "user.create_federated", func(tx *sqlitedb.Tx) error {
+	err := st.db.Tx(store.ForSignIn(ctx), "user.create_federated", func(tx *sqlitedb.Tx) error {
 		err := tx.QueryRowContext(ctx, `SELECT user_id FROM user_identities WHERE issuer = ? AND subject = ?`, c.Issuer, c.Subject).Scan(&id)
 		if !errors.Is(err, sql.ErrNoRows) {
 			return err // nil: another first sign-in linked it already
@@ -106,7 +107,7 @@ func (st *Store) CreateFederated(ctx context.Context, c oidc.Claims) (webapi.Use
 // live and the account as the request relied on: it runs first, in the same
 // transaction, and a refusal stores nothing.
 func (st *Store) accountTx(ctx context.Context, name, userID string, write func(*sqlitedb.Tx) error) error {
-	return st.db.Tx(ctx, name, func(tx *sqlitedb.Tx) error {
+	return st.db.Tx(store.ForSignIn(ctx), name, func(tx *sqlitedb.Tx) error {
 		if check, ok := webapi.ChangeCheckFrom(ctx); ok {
 			if err := runChangeCheck(ctx, tx, check, userID); err != nil {
 				return err
@@ -187,7 +188,7 @@ func (st *Store) Identities(ctx context.Context, userID string) ([]webapi.Identi
 
 func (st *Store) swap(ctx context.Context, name, query string, args ...any) (bool, error) {
 	var ok bool
-	err := st.db.Tx(ctx, name, func(tx *sqlitedb.Tx) (err error) {
+	err := st.db.Tx(store.ForSignIn(ctx), name, func(tx *sqlitedb.Tx) (err error) {
 		ok, err = store.Changed(ctx, tx, query, args...)
 		return err
 	})

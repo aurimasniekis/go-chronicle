@@ -44,10 +44,10 @@ func TestSignInOverlappingAccountChange(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
 			// Another administrator, so alice may be disabled.
-			if _, err := f.users.Create(t.Context(), identity.UserInput{Username: "admin", Password: goodPassword, Roles: []rbac.Role{identity.RoleAdmin}}); err != nil {
+			if _, err := f.users.Create(own(t), identity.UserInput{Username: "admin", Password: goodPassword, Roles: []rbac.Role{identity.RoleAdmin}}); err != nil {
 				t.Fatal(err)
 			}
-			u, err := f.users.Create(t.Context(), identity.UserInput{Username: "alice", Password: goodPassword, Roles: []rbac.Role{identity.RoleViewer}})
+			u, err := f.users.Create(own(t), identity.UserInput{Username: "alice", Password: goodPassword, Roles: []rbac.Role{identity.RoleViewer}})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -56,7 +56,7 @@ func TestSignInOverlappingAccountChange(t *testing.T) {
 				users.change = func() {
 					in := *tc.change
 					in.Username, in.Roles = u.Username, u.Roles
-					if _, err := f.users.Update(t.Context(), u.ID, in, anyVersion); err != nil {
+					if _, err := f.users.Update(own(t), u.ID, in, anyVersion); err != nil {
 						t.Error(err)
 					}
 				}
@@ -69,7 +69,7 @@ func TestSignInOverlappingAccountChange(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "http://chronicle.test/auth/login",
+			r := httptest.NewRequestWithContext(own(t), http.MethodPost, "http://chronicle.test/auth/login",
 				strings.NewReader(`{"username":"alice","password":"`+goodPassword+`"}`))
 			r.Header.Set("Content-Type", "application/json")
 			r.Header.Set("Origin", "http://chronicle.test")
@@ -79,7 +79,7 @@ func TestSignInOverlappingAccountChange(t *testing.T) {
 			if w.Code != tc.status {
 				t.Fatalf("sign-in: got %d, want %d: %s", w.Code, tc.status, w.Body)
 			}
-			live, err := f.sessions.List(t.Context(), u.ID)
+			live, err := f.sessions.List(own(t), u.ID)
 			if err != nil {
 				t.Fatal(err)
 			}

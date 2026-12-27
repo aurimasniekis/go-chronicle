@@ -7,6 +7,7 @@ import (
 	"github.com/aurimasniekis/go-x/apperr"
 	"github.com/aurimasniekis/go-x/config"
 
+	"github.com/aurimasniekis/go-chronicle/internal/app"
 	"github.com/aurimasniekis/go-chronicle/internal/apptest"
 	"github.com/aurimasniekis/go-chronicle/internal/catalog"
 	gcfg "github.com/aurimasniekis/go-chronicle/internal/config"
@@ -42,7 +43,7 @@ func clientsServer(t *testing.T) *apptest.Server {
 
 func connectAccount(t *testing.T, s *apptest.Server, identity, client string) {
 	t.Helper()
-	if _, _, err := s.Catalog.CreateAccount(t.Context(), catalog.NewAccount{Provider: "google", Name: identity, Identity: identity,
+	if _, _, err := s.Catalog.CreateAccount(app.System(t.Context(), "test"), catalog.NewAccount{Provider: "google", Name: identity, Identity: identity,
 		Email: identity, Credentials: []byte(`{"refresh_token":"r"}`), GoogleClient: client}); err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +69,7 @@ func TestGoogleClientListAndManaged(t *testing.T) {
 
 func TestGoogleClientConfigManagedIsRefused(t *testing.T) {
 	s := clientsServer(t)
-	ctx := t.Context()
+	ctx := app.System(t.Context(), "test")
 	_, err := settings.PutGoogleClient(ctx, s.Store, settings.GoogleClientInput{Name: "work", ClientID: labID, ClientSecret: labSecret}, nil)
 	wantCode(t, err, apperr.CodeInvalid, "google.clients")
 	if strings.Contains(err.Error(), workSecret) || strings.Contains(err.Error(), labSecret) {
@@ -82,7 +83,7 @@ func TestGoogleClientConfigManagedIsRefused(t *testing.T) {
 
 func TestGoogleClientStoredSealedAndNeverReturned(t *testing.T) {
 	s := clientsServer(t)
-	ctx := t.Context()
+	ctx := app.System(t.Context(), "test")
 	v, err := settings.PutGoogleClient(ctx, s.Store, settings.GoogleClientInput{Name: "lab", Label: "Lab", ClientID: labID, ClientSecret: labSecret}, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -131,7 +132,7 @@ func TestGoogleClientStoredSealedAndNeverReturned(t *testing.T) {
 
 func TestGoogleClientRulesWhileInUse(t *testing.T) {
 	s := clientsServer(t)
-	ctx := t.Context()
+	ctx := app.System(t.Context(), "test")
 	in := settings.GoogleClientInput{Name: "lab", ClientID: labID, ClientSecret: labSecret}
 	if _, err := settings.PutGoogleClient(ctx, s.Store, in, nil); err != nil {
 		t.Fatal(err)
@@ -158,7 +159,7 @@ func TestGoogleClientRulesWhileInUse(t *testing.T) {
 
 func TestGoogleClientValidation(t *testing.T) {
 	s := clientsServer(t)
-	ctx := t.Context()
+	ctx := app.System(t.Context(), "test")
 	for name, in := range map[string]settings.GoogleClientInput{
 		"bad name":        {Name: "Lab Org", ClientID: labID, ClientSecret: "s"},
 		"bad suffix":      {Name: "lab", ClientID: "x", ClientSecret: "s"},
@@ -182,7 +183,7 @@ func TestGoogleClientValidation(t *testing.T) {
 // again when the configuration drops it.
 func TestGoogleClientNameClash(t *testing.T) {
 	s := apptest.New(t)
-	ctx := t.Context()
+	ctx := app.System(t.Context(), "test")
 	if _, err := settings.PutGoogleClient(ctx, s.Store, settings.GoogleClientInput{Name: "work", Label: "Stored", ClientID: labID, ClientSecret: labSecret}, nil); err != nil {
 		t.Fatal(err)
 	}

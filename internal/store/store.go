@@ -70,7 +70,10 @@ type Store struct {
 	// needs the permissions, reading through tx alone. It returns a *Refused
 	// when not. Set it before serving; see ForCaller.
 	Authorize func(ctx context.Context, tx *sqlitedb.Tx, need []rbac.Permission) error
-	recorder  *changefeed.Recorder
+	// Unnamed, when set, is told the name of each write refused with
+	// ErrUnnamed; tests fail there. Set it before serving.
+	Unnamed  func(change string)
+	recorder *changefeed.Recorder
 }
 
 // Open opens the database at path, creating it and its directory, and brings

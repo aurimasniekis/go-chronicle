@@ -793,13 +793,15 @@ func (s *Service) AccessTo(ctx context.Context, c Client, ref string) (Access, e
 
 // Touch counts a request of a client.
 func (s *Service) Touch(ctx context.Context, clientID string) {
-	_, _ = s.st.Write().ExecContext(ctx, `UPDATE mcp_clients SET last_used_at = ?, request_count = request_count + 1 WHERE id = ?`, time.Now().UnixMilli(), clientID)
+	// Counting is the server's own work, also for a call the client may not make.
+	_ = s.st.Exec(store.OwnWork(ctx), "mcp_client.used", `UPDATE mcp_clients SET last_used_at = ?, request_count = request_count + 1 WHERE id = ?`,
+		time.Now().UnixMilli(), clientID)
 }
 
 // Log records one tool call (without arguments: they may hold event
 // content).
 func (s *Service) Log(ctx context.Context, clientID, tool, outcome string, status int, dur time.Duration, requestID string) {
-	_, _ = s.st.Write().ExecContext(ctx, `INSERT INTO mcp_requests (at, client_id, tool, outcome, status, duration_ms, request_id) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+	_ = s.st.Exec(store.OwnWork(ctx), "mcp_request.log", `INSERT INTO mcp_requests (at, client_id, tool, outcome, status, duration_ms, request_id) VALUES (?, ?, ?, ?, ?, ?, ?)`,
 		time.Now().UnixMilli(), clientID, tool, outcome, status, dur.Milliseconds(), requestID)
 }
 

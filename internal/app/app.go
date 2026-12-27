@@ -313,9 +313,10 @@ func (a *App) URL() string { return a.cfg.PublicURL() }
 // Log is the server's logger.
 func (a *App) Log() *slog.Logger { return a.log }
 
-// System returns ctx with Chronicle itself as the audit actor.
+// System returns ctx with Chronicle itself as the audit actor, whose writes are
+// the server's own work.
 func System(ctx context.Context, name string) context.Context {
-	return store.WithActor(ctx, audit.Actor{Kind: "system", ID: name, Name: name})
+	return store.OwnWork(store.WithActor(ctx, audit.Actor{Kind: "system", ID: name, Name: name}))
 }
 
 func (a *App) routes(info buildinfo.Info) error {
@@ -540,8 +541,10 @@ func (a *App) housekeeping(ctx context.Context) error {
 	return errors.Join(err, lerr)
 }
 
-// Retain removes what retention says is due (every 10 minutes).
+// Retain removes what retention says is due (every 10 minutes), as the server's
+// own work.
 func (a *App) Retain(ctx context.Context) error {
+	ctx = store.OwnWork(ctx)
 	keep, err := settings.Get[settings.Retention](ctx, a.Store.Read())
 	if err != nil {
 		return err
@@ -551,7 +554,7 @@ func (a *App) Retain(ctx context.Context) error {
 	var errs []error
 	exec := func(cond bool, q string, args ...any) {
 		if cond {
-			if _, err := a.Store.Write().ExecContext(ctx, q, args...); err != nil {
+			if err := a.Store.Exec(ctx, "retention", q, args...); err != nil {
 				errs = append(errs, err)
 			}
 		}

@@ -309,7 +309,8 @@ func (w *Webhooks) Update(ctx context.Context, ref string, in WebhookInput, chec
 		if !ok {
 			return apperr.New(apperr.CodeConflict, "the webhook changed meanwhile; reload and try again")
 		}
-		if cur.Enabled && !in.Enabled {
+		// Turned off or on: nothing that was waiting before is sent.
+		if cur.Enabled != in.Enabled {
 			if err := dropQueued(ctx, tx, cur.ID); err != nil {
 				return err
 			}
@@ -327,8 +328,8 @@ func (w *Webhooks) Update(ctx context.Context, ref string, in WebhookInput, chec
 // turned off.
 const errDisabled = "the webhook is disabled"
 
-// dropQueued stops the deliveries a webhook that is turned off has waiting, so
-// turning it on again does not send them.
+// dropQueued stops the deliveries a webhook has waiting when it is turned off
+// or on, so none from before is sent afterwards.
 func dropQueued(ctx context.Context, tx *sqlitedb.Tx, webhookID string) error {
 	_, err := tx.ExecContext(ctx, `UPDATE webhook_deliveries SET status = 'dead', last_error = ?
 		WHERE webhook_id = ? AND status IN ('pending', 'failed')`, errDisabled, webhookID)
@@ -529,6 +530,7 @@ func (w *Webhooks) Run(ctx context.Context) {
 }
 
 func (w *Webhooks) round(ctx context.Context) {
+	ctx = store.OwnWork(ctx)
 	rows, err := w.st.Read().QueryContext(ctx, `SELECT id FROM webhook_deliveries WHERE status IN ('pending', 'failed') AND next_attempt_at <= ?
 		ORDER BY next_attempt_at LIMIT 50`, time.Now().UnixMilli())
 	ids, err := store.Collect(rows, err, func(r *sql.Rows) (string, error) {
@@ -568,9 +570,8 @@ func (w *Webhooks) deliver(ctx context.Context, id string) (bool, error) {
 	if !enabled {
 		// Turned off after the delivery was queued: nothing is sent, and the
 		// delivery stops instead of being retried.
-		_, err := w.st.Write().ExecContext(ctx, `UPDATE webhook_deliveries SET status = 'dead', last_error = ?
+		return false, w.st.Exec(ctx, "webhook.drop", `UPDATE webhook_deliveries SET status = 'dead', last_error = ?
 			WHERE id = ? AND status IN ('pending', 'failed')`, errDisabled, id)
-		return false, err
 	}
 	secret, err := w.st.Keys.Open(store.KeySecret, secretContext(hookID), sealed)
 	if err != nil {

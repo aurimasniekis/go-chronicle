@@ -107,7 +107,7 @@ type browser struct {
 
 func (b *browser) do(method, path, body string) *httptest.ResponseRecorder {
 	b.t.Helper()
-	r := httptest.NewRequestWithContext(b.t.Context(), method, origin+path, strings.NewReader(body))
+	r := httptest.NewRequestWithContext(own(b.t), method, origin+path, strings.NewReader(body))
 	if body != "" {
 		r.Header.Set("Content-Type", "application/json")
 	}
@@ -150,18 +150,18 @@ func (f fixture) account(t *testing.T, userID string) account {
 	t.Helper()
 	// Read the row itself: the store's lookups do not show a disabled account.
 	var a account
-	err := f.db.Read().QueryRowContext(t.Context(), `SELECT password_hash, totp_secret, totp_enabled FROM users WHERE id = ?`, userID).
+	err := f.db.Read().QueryRowContext(own(t), `SELECT password_hash, totp_secret, totp_enabled FROM users WHERE id = ?`, userID).
 		Scan(&a.user.PasswordHash, &a.user.TOTPSecret, &a.user.TOTPEnabled)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if a.codes, err = f.store.UnusedRecoveryCodes(t.Context(), userID); err != nil {
+	if a.codes, err = f.store.UnusedRecoveryCodes(own(t), userID); err != nil {
 		t.Fatal(err)
 	}
-	if a.identities, err = f.store.Identities(t.Context(), userID); err != nil {
+	if a.identities, err = f.store.Identities(own(t), userID); err != nil {
 		t.Fatal(err)
 	}
-	if a.tokens, err = f.tokens.List(t.Context(), token.Filter{OwnerID: userID, IncludeRevoked: true}); err != nil {
+	if a.tokens, err = f.tokens.List(own(t), token.Filter{OwnerID: userID, IncludeRevoked: true}); err != nil {
 		t.Fatal(err)
 	}
 	return a
@@ -202,7 +202,7 @@ func TestAccountChangeAfterAccessEnded(t *testing.T) {
 			URL string `json:"url"`
 		}
 		b.want(http.StatusOK, http.MethodPost, "/auth/sso/porch/link", "", &start)
-		return idp.Authorize(t.Context(), start.URL).RequestURI()
+		return idp.Authorize(own(t), start.URL).RequestURI()
 	}
 
 	for _, write := range []struct {
@@ -263,14 +263,14 @@ func TestAccountChangeAfterAccessEnded(t *testing.T) {
 		}{
 			{"no change", nil},
 			{"session ended", func(t *testing.T, f fixture, userID string) {
-				if _, err := f.sessions.RevokeUser(t.Context(), userID, "", "test"); err != nil {
+				if _, err := f.sessions.RevokeUser(own(t), userID, "", "test"); err != nil {
 					t.Error(err)
 				}
 			}},
 			// The flag alone, so the session is still there to be asked about.
 			{"account disabled", func(t *testing.T, f fixture, userID string) {
-				err := f.db.Tx(t.Context(), "test.disable", func(tx *sqlitedb.Tx) error {
-					_, err := tx.ExecContext(t.Context(), `UPDATE users SET disabled = 1 WHERE id = ?`, userID)
+				err := f.db.Tx(own(t), "test.disable", func(tx *sqlitedb.Tx) error {
+					_, err := tx.ExecContext(own(t), `UPDATE users SET disabled = 1 WHERE id = ?`, userID)
 					return err
 				})
 				if err != nil {
@@ -280,7 +280,7 @@ func TestAccountChangeAfterAccessEnded(t *testing.T) {
 		} {
 			t.Run(write.name+"/"+lost.name, func(t *testing.T) {
 				f := newFixture(t)
-				u, err := f.users.Create(t.Context(), identity.UserInput{Username: "alice", Password: goodPassword, Roles: []rbac.Role{identity.RoleAdmin}})
+				u, err := f.users.Create(own(t), identity.UserInput{Username: "alice", Password: goodPassword, Roles: []rbac.Role{identity.RoleAdmin}})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -345,7 +345,7 @@ func TestAccountChangeAfterAccessEnded(t *testing.T) {
 				if !reflect.DeepEqual(after, before) {
 					t.Errorf("a refused change was stored:\n%+v\nwas\n%+v", after, before)
 				}
-				entries, err := f.log.Query(t.Context(), auditchain.Filter{Action: write.action, Outcome: audit.OutcomeFailure})
+				entries, err := f.log.Query(own(t), auditchain.Filter{Action: write.action, Outcome: audit.OutcomeFailure})
 				if err != nil {
 					t.Fatal(err)
 				}

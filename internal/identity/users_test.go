@@ -19,7 +19,7 @@ import (
 // createWithTwoFactor makes an account with a second factor and one signed-in session.
 func createWithTwoFactor(t *testing.T, f fixture) identity.User {
 	t.Helper()
-	ctx := t.Context()
+	ctx := own(t)
 	u, err := f.users.Create(ctx, identity.UserInput{Username: "alice", Password: goodPassword, Roles: []rbac.Role{identity.RoleViewer}})
 	if err != nil {
 		t.Fatal(err)
@@ -40,7 +40,7 @@ func createWithTwoFactor(t *testing.T, f fixture) identity.User {
 // A two-factor reset turns the second factor off, ends the user's sessions and
 // is audited.
 func TestTwoFactorResetEndsSessions(t *testing.T) {
-	f, ctx := newFixture(t), t.Context()
+	f, ctx := newFixture(t), own(t)
 	u := createWithTwoFactor(t, f)
 	if live, err := f.sessions.List(ctx, u.ID); err != nil || len(live) != 1 {
 		t.Fatalf("before the reset: %d sessions, %v", len(live), err)
@@ -71,7 +71,7 @@ func TestTwoFactorResetEndsSessions(t *testing.T) {
 // The reset and its audit entry are one change: when the entry cannot be
 // written, the second factor and the sessions stay as they were.
 func TestTwoFactorResetNeedsItsAuditEntry(t *testing.T) {
-	f, ctx := newFixture(t), t.Context()
+	f, ctx := newFixture(t), own(t)
 	u := createWithTwoFactor(t, f)
 	err := f.db.Tx(ctx, "test.audit_down", func(tx *sqlitedb.Tx) error {
 		_, err := tx.ExecContext(ctx, `CREATE TRIGGER audit_down BEFORE INSERT ON audit_events BEGIN SELECT RAISE(ABORT, 'audit is unavailable'); END`)
@@ -120,11 +120,11 @@ func TestGrantsReloadWhenCallerIsGone(t *testing.T) {
 	})
 	// armed returns a caller context that ends at the next grant load.
 	armed := func() context.Context {
-		ctx, leave := context.WithCancel(t.Context())
+		ctx, leave := context.WithCancel(own(t))
 		loader.leave = leave
 		return ctx
 	}
-	if _, err := f.users.Create(t.Context(), identity.UserInput{Username: "root", Password: goodPassword, Roles: []rbac.Role{identity.RoleAdmin}}); err != nil {
+	if _, err := f.users.Create(own(t), identity.UserInput{Username: "root", Password: goodPassword, Roles: []rbac.Role{identity.RoleAdmin}}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -143,7 +143,7 @@ func TestGrantsReloadWhenCallerIsGone(t *testing.T) {
 		t.Error("a demoted administrator keeps its grants")
 	}
 
-	carol, err := f.users.Create(t.Context(), identity.UserInput{Username: "carol", Password: goodPassword, Roles: []rbac.Role{identity.RoleAdmin}})
+	carol, err := f.users.Create(own(t), identity.UserInput{Username: "carol", Password: goodPassword, Roles: []rbac.Role{identity.RoleAdmin}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -178,7 +178,7 @@ func TestGrantsReloadAfterAReadError(t *testing.T) {
 	})
 	admin := func(name string) identity.User {
 		t.Helper()
-		u, err := f.users.Create(t.Context(), identity.UserInput{Username: name, Password: goodPassword, Roles: []rbac.Role{identity.RoleAdmin}})
+		u, err := f.users.Create(own(t), identity.UserInput{Username: name, Password: goodPassword, Roles: []rbac.Role{identity.RoleAdmin}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -187,7 +187,7 @@ func TestGrantsReloadAfterAReadError(t *testing.T) {
 	admin("root")
 	bob, carol, dave := admin("bob"), admin("carol"), admin("dave")
 
-	ctx, stop := context.WithCancel(t.Context())
+	ctx, stop := context.WithCancel(own(t))
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -202,14 +202,14 @@ func TestGrantsReloadAfterAReadError(t *testing.T) {
 		do func(id string) error
 	}{
 		"demote": {bob.ID, func(id string) error {
-			_, err := f.users.Update(t.Context(), id, identity.UserInput{Username: "bob", Roles: []rbac.Role{identity.RoleViewer}}, anyVersion)
+			_, err := f.users.Update(own(t), id, identity.UserInput{Username: "bob", Roles: []rbac.Role{identity.RoleViewer}}, anyVersion)
 			return err
 		}},
 		"disable": {carol.ID, func(id string) error {
-			_, err := f.users.Update(t.Context(), id, identity.UserInput{Username: "carol", Roles: []rbac.Role{identity.RoleAdmin}, Disabled: true}, anyVersion)
+			_, err := f.users.Update(own(t), id, identity.UserInput{Username: "carol", Roles: []rbac.Role{identity.RoleAdmin}, Disabled: true}, anyVersion)
 			return err
 		}},
-		"delete": {dave.ID, func(id string) error { return f.users.Delete(t.Context(), id) }},
+		"delete": {dave.ID, func(id string) error { return f.users.Delete(own(t), id) }},
 	} {
 		loader.left.Store(3) // the change's own and two more
 		if err := change.do(change.id); !errors.Is(err, rbac.ErrLoad) {

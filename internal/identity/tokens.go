@@ -9,6 +9,8 @@ import (
 	"github.com/aurimasniekis/go-x/auth/token"
 	"github.com/aurimasniekis/go-x/auth/webapi"
 	"github.com/aurimasniekis/go-x/sqlitedb"
+
+	"github.com/aurimasniekis/go-chronicle/internal/store"
 )
 
 // TokenStore keeps people's API tokens. A token a signed-in user creates or
@@ -44,7 +46,7 @@ func (s TokenStore) Revoke(ctx context.Context, id string, at time.Time) error {
 	if !ok {
 		return s.TokenStore.Revoke(ctx, id, at)
 	}
-	return s.users.db.Tx(ctx, "token.revoke", func(tx *sqlitedb.Tx) error {
+	return s.users.db.Tx(store.ForSignIn(ctx), "token.revoke", func(tx *sqlitedb.Tx) error {
 		r, err := s.GetTx(ctx, tx, id)
 		if err != nil {
 			return err

@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/aurimasniekis/go-x/apperr"
 	"github.com/aurimasniekis/go-x/audit"
@@ -14,7 +15,9 @@ type writerKey struct{}
 
 // writer says whose the writes of a context are.
 type writer struct {
-	// caller is false for the server's own work.
+	// named is true for every mark; the zero writer names no one.
+	named bool
+	// caller is true for a write that Tx confirms first.
 	caller bool
 	need   []rbac.Permission
 	// tool and confirm are set for an MCP client.
@@ -24,10 +27,10 @@ type writer struct {
 
 // ForCaller marks the writes made with ctx as those of the person or API token
 // of the request, who must hold every permission in need. Tx confirms that
-// inside the transaction. A later ForCaller, ForClient or OwnWork replaces the
-// mark.
+// inside the transaction. Every write is marked, with ForCaller, ForClient,
+// ForSignIn or OwnWork; a later mark replaces an earlier one.
 func ForCaller(ctx context.Context, need ...rbac.Permission) context.Context {
-	return context.WithValue(ctx, writerKey{}, writer{caller: true, need: need})
+	return context.WithValue(ctx, writerKey{}, writer{named: true, caller: true, need: need})
 }
 
 // ForClient marks the writes made with ctx as those of the MCP client of the
@@ -35,14 +38,26 @@ func ForCaller(ctx context.Context, need ...rbac.Permission) context.Context {
 // of Authorize; it reads through tx alone and returns a *Refused when the
 // client may not write.
 func ForClient(ctx context.Context, tool string, confirm func(ctx context.Context, tx *sqlitedb.Tx) error) context.Context {
-	return context.WithValue(ctx, writerKey{}, writer{caller: true, tool: tool, confirm: confirm})
+	return context.WithValue(ctx, writerKey{}, writer{named: true, caller: true, tool: tool, confirm: confirm})
 }
 
-// OwnWork marks the writes made with ctx as the server's own: what follows
-// from a change that is stored, and goes on whoever asked for it. The actor
-// recorded in the audit log stays.
+// ForSignIn marks the writes made with ctx as those of the sign-in and account
+// routes (go-x auth/webapi). A visitor may not be signed in yet, so those
+// routes check who asks themselves, and their account changes carry webapi's
+// check into the transaction. It keeps a mark ctx already has.
+func ForSignIn(ctx context.Context) context.Context {
+	if w, _ := ctx.Value(writerKey{}).(writer); w.named {
+		return ctx
+	}
+	return context.WithValue(ctx, writerKey{}, writer{named: true})
+}
+
+// OwnWork marks the writes made with ctx as the server's own: background jobs,
+// start-up and commands of the binary, and what follows from a change that is
+// stored and goes on whoever asked for it. The actor recorded in the audit log
+// stays.
 func OwnWork(ctx context.Context) context.Context {
-	return context.WithValue(ctx, writerKey{}, writer{})
+	return context.WithValue(ctx, writerKey{}, writer{named: true})
 }
 
 // Refused is the error of a write whose caller may not make it. It unwraps to
@@ -61,14 +76,32 @@ func (r *Refused) Unwrap() error { return r.Answer }
 // IsRefused reports whether err is a Refused.
 func IsRefused(err error) bool { return errors.As(err, new(*Refused)) }
 
+// ErrUnnamed is the error of a write whose context carries no mark. It is a
+// mistake in Chronicle, not of a caller, and nothing is stored.
+var ErrUnnamed = errors.New("the write names no caller")
+
 var errNoAuthorize = errors.New("store: a caller's write cannot be confirmed: Authorize is not set")
 
-// Tx runs fn in one write transaction, as sqlitedb.DB.Tx does. For a write
-// marked with ForCaller or ForClient it first confirms the caller, in the same
-// transaction. A refusal, also one fn returns, rolls back and is recorded in
-// the audit log.
+// Exec runs one statement in a Tx of its own.
+func (s *Store) Exec(ctx context.Context, name, query string, args ...any) error {
+	return s.Tx(ctx, name, func(tx *sqlitedb.Tx) error {
+		_, err := tx.ExecContext(ctx, query, args...)
+		return err
+	})
+}
+
+// Tx runs fn in one write transaction, as sqlitedb.DB.Tx does. A write without
+// a mark is refused (ErrUnnamed). For a write marked with ForCaller or
+// ForClient it first confirms the caller, in the same transaction. A refusal,
+// also one fn returns, rolls back and is recorded in the audit log.
 func (s *Store) Tx(ctx context.Context, name string, fn func(*sqlitedb.Tx) error) error {
 	w, _ := ctx.Value(writerKey{}).(writer)
+	if !w.named {
+		if s.Unnamed != nil {
+			s.Unnamed(name)
+		}
+		return fmt.Errorf("store: %s: %w", name, ErrUnnamed)
+	}
 	if !w.caller {
 		return s.DB.Tx(ctx, name, fn)
 	}

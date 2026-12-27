@@ -137,6 +137,7 @@ func clientOf(acc catalog.Account) string {
 // through another client; the old channel is stopped), and
 // closes those of calendars that should no longer be watched.
 func (s *Service) Reconcile(ctx context.Context) error {
+	ctx = store.OwnWork(ctx)
 	cfg, err := settings.Effective[settings.Google](ctx, s.st)
 	if err != nil {
 		return err
@@ -207,7 +208,7 @@ func (s *Service) Reconcile(ctx context.Context) error {
 				s.stop(ctx, *acc, ch)
 			}
 		}
-		if _, err := s.st.Write().ExecContext(ctx, `DELETE FROM google_channels WHERE calendar_id = ? AND channel_id = ?`, id, ch.channelID); err != nil {
+		if err := s.st.Exec(ctx, "google-push.close", `DELETE FROM google_channels WHERE calendar_id = ? AND channel_id = ?`, id, ch.channelID); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -311,12 +312,14 @@ func (s *Service) Handler() http.Handler {
 		}
 		// "sync" only confirms that the channel works.
 		if r.Header.Get("X-Goog-Resource-State") != "sync" {
-			if err := s.cat.RequestSync(r.Context(), calID); err != nil {
+			// The channel token is checked: asking for a sync is the server's own work.
+			ctx := store.OwnWork(r.Context())
+			if err := s.cat.RequestSync(ctx, calID); err != nil {
 				s.Log.Warn("google push: requesting a sync failed", "calendar", calID, "error", err)
 				w.WriteHeader(http.StatusServiceUnavailable)
 				return
 			}
-			_, _ = s.st.Write().ExecContext(r.Context(), `UPDATE google_channels SET notified_at = ? WHERE channel_id = ?`, s.Now().UnixMilli(), id)
+			_ = s.st.Exec(ctx, "google-push.notified", `UPDATE google_channels SET notified_at = ? WHERE channel_id = ?`, s.Now().UnixMilli(), id)
 			if s.Synced != nil {
 				s.Synced()
 			}

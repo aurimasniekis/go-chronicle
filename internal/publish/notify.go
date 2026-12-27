@@ -55,8 +55,9 @@ func (n *Notifier) Run(ctx context.Context) {
 	}
 }
 
-// Tick plans and fires once.
+// Tick plans and fires once, as the server's own work.
 func (n *Notifier) Tick(ctx context.Context) error {
+	ctx = store.OwnWork(ctx)
 	if err := n.plan(ctx); err != nil {
 		return err
 	}

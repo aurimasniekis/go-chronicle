@@ -40,7 +40,8 @@ type Server struct {
 	handler atomic.Pointer[http.Handler]
 }
 
-// New starts a server on an empty data directory. It stops with the test.
+// New starts a server on an empty data directory. It stops with the test. A
+// write that names no caller fails the test.
 // configure functions change the configuration before the server starts.
 func New(tb testing.TB, configure ...func(*config.Config)) *Server {
 	tb.Helper()
@@ -93,6 +94,7 @@ func (s *Server) open() error {
 		return err
 	}
 	s.App = a
+	a.Store.Unnamed = func(change string) { s.tb.Errorf("the write %q names no caller", change) }
 	h := a.Handler()
 	s.handler.Store(&h)
 	return nil

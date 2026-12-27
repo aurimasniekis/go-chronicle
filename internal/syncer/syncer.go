@@ -94,6 +94,7 @@ func (s *Syncer) Run(ctx context.Context) {
 }
 
 func (s *Syncer) rediscover(ctx context.Context) {
+	ctx = store.OwnWork(ctx)
 	accs, err := s.cat.Accounts(ctx)
 	if err != nil {
 		return
@@ -168,8 +169,9 @@ type state struct {
 	failures    int
 }
 
-// Calendar synchronizes one calendar now.
+// Calendar synchronizes one calendar now. Its writes are the server's own work.
 func (s *Syncer) Calendar(ctx context.Context, calendarID string) error {
+	ctx = store.OwnWork(ctx)
 	cal, err := s.cat.Calendar(ctx, calendarID)
 	if err != nil {
 		return err
@@ -328,6 +330,7 @@ func (s *Syncer) failed(ctx context.Context, cal catalog.Calendar, acc catalog.A
 
 // RollWindow expands series again for the current window.
 func (s *Syncer) RollWindow(ctx context.Context) error {
+	ctx = store.OwnWork(ctx)
 	cfg, err := settings.Get[settings.Sync](ctx, s.st.Read())
 	if err != nil {
 		return err

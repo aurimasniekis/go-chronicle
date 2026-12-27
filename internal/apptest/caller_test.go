@@ -570,7 +570,6 @@ func (d *desk) clientToken() string {
 func TestChangesNeedAccessAtTheWrite(t *testing.T) {
 	for _, op := range operations {
 		t.Run(op.name, func(t *testing.T) {
-			t.Parallel()
 			d := newDesk(t)
 			r := op.prepare(d)
 			for _, by := range []struct {
@@ -685,7 +684,6 @@ func TestAccessEndsDuringAProviderRequest(t *testing.T) {
 		accounts := func(d *desk) string { return d.contents()["accounts"] }
 
 		t.Run("Google/"+l.name, func(t *testing.T) {
-			t.Parallel()
 			d := newDesk(t)
 			c := d.caller()
 			var start struct {
@@ -704,7 +702,6 @@ func TestAccessEndsDuringAProviderRequest(t *testing.T) {
 			}
 		})
 		t.Run("CalDAV/"+l.name, func(t *testing.T) {
-			t.Parallel()
 			d := newDesk(t)
 			c := d.caller()
 			body := map[string]string{"name": "Home", "url": d.dav.URL + "/", "username": "alice", "password": "made-up"}
@@ -715,7 +712,6 @@ func TestAccessEndsDuringAProviderRequest(t *testing.T) {
 			}
 		})
 		t.Run("CalDAV password/"+l.name, func(t *testing.T) {
-			t.Parallel()
 			d := newDesk(t)
 			c := d.caller()
 			p := "/api/v1/accounts/" + d.create("/api/v1/accounts/caldav", map[string]string{"name": "Home", "url": d.dav.URL + "/", "username": "alice", "password": "made-up"})

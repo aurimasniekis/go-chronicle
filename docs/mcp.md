@@ -261,8 +261,7 @@ pending ──approve──▶ approved ──▶ applying ──▶ applied
 - **Uncertain results.** A change execution row is written before the
   provider is called. If the answer is lost, the proposal stays `applying`
   and the reconciler asks the provider: creates are looked up by their
-  stable new ID; a move is looked up there and, when its copy exists, at the
-  original; other changes compare the provider's current ETag with the
+  stable new ID; a move is looked up there and at the original; other changes compare the provider's current ETag with the
   stored one and either retry, mark the proposal applied, or mark it stale.
 - **Expiry.** Pending proposals expire after **Settings → Approvals → Expire
   hours** (default 72; 0 = never), and, with *Expire past* (default on), once
@@ -297,8 +296,17 @@ gone. Writing again counts as a new write, so the second check applies. A move
 stopped with the copy made and the original in place leaves the event in both
 calendars; the reason names them, so that a person can delete the extra copy.
 Where Chronicle has not asked the providers, the reason says that the event may
-be in both calendars. A move whose copy was deleted at Google ends `stale`,
-with the original in place.
+be in both calendars. A move whose copy was deleted at Google ends `stale`, or
+`withdrawn` with the client off, with the original in place.
+
+A provider can carry out a step of a move and still answer with an error, so
+after an error answer Chronicle asks what both calendars hold. Original gone
+and copy there is `applied`. Both there ends `failed` or `stale` and names both
+calendars and the extra copy. When the provider cannot tell, the reason says
+that the event may be in both calendars: check them. A half-done move whose
+original changed, or whose calendar Chronicle cannot write to, names both
+calendars and the extra copy too. An unfinished move whose original and copy are
+both gone writes nothing and ends `stale`.
 
 <!-- #endregion outcomes -->
 

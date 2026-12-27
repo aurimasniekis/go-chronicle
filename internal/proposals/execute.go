@@ -65,16 +65,23 @@ func (s *Service) execute(ctx context.Context, id string, found moveCopy) (Propo
 	}
 	pl, err := s.plan(ctx, p.Request, p.Proposed)
 	if err != nil {
-		if apperr.CodeOf(err) == apperr.CodeNotFound {
-			return s.finish(ctx, p, Stale, "the event no longer exists", nil)
+		if apperr.CodeOf(err) != apperr.CodeNotFound {
+			return s.abandon(ctx, p, Failed, err.Error(), found)
 		}
-		return s.finish(ctx, p, Failed, err.Error(), nil)
+		left, err := s.left(ctx, s.st.Read(), p, found)
+		if err != nil {
+			return p, err
+		}
+		if left != "" {
+			return s.finish(ctx, p, Stale, fmt.Sprintf("the event no longer exists in %s; check %s for a copy", p.Calendar, p.Target), nil)
+		}
+		return s.finish(ctx, p, Stale, "the event no longer exists", nil)
 	}
 	if pl.before != nil && calendar.ContentHash(pl.before) != p.baseHash {
-		return s.finish(ctx, p, Stale, "the event changed after the proposal was made", nil)
+		return s.abandon(ctx, p, Stale, "the event changed after the proposal was made", found)
 	}
 	if !pl.cal.Writable() || p.Operation == OpMove && !pl.target.Writable() {
-		return s.finish(ctx, p, Failed, "Chronicle cannot write to this calendar", nil)
+		return s.abandon(ctx, p, Failed, "Chronicle cannot write to this calendar", found)
 	}
 	execID, err := s.begin(ctx, p, pl, found)
 	if err != nil {
@@ -85,6 +92,47 @@ func (s *Service) execute(ctx context.Context, id string, found moveCopy) (Propo
 	}
 	res, err := s.call(ctx, p, pl)
 	return s.complete(ctx, p, pl, execID, res, err)
+}
+
+// abandon ends a change that is not going to be written, saying what an earlier
+// attempt of a move left behind.
+func (s *Service) abandon(ctx context.Context, p Proposal, to Status, reason string, found moveCopy) (Proposal, error) {
+	left, err := s.left(ctx, s.st.Read(), p, found)
+	if err != nil {
+		return p, err
+	}
+	if left != "" {
+		reason += "; " + left
+	}
+	return s.finish(ctx, p, to, reason, nil)
+}
+
+// left tells where the event of an unfinished move is, when an attempt has or
+// may have made the copy; else "".
+func (s *Service) left(ctx context.Context, q interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}, p Proposal, found moveCopy) (string, error) {
+	if p.Operation != OpMove || found == copyNone {
+		return "", nil
+	}
+	if found == copyBoth {
+		return inBoth(p.Calendar, p.Target), nil
+	}
+	var tried bool
+	if err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM change_executions WHERE proposal_id = ?)`, p.ID).Scan(&tried); err != nil || !tried {
+		return "", err
+	}
+	return mayBeInBoth(p.Calendar, p.Target), nil
+}
+
+// inBoth and mayBeInBoth say where the event of a move is. Only what the
+// providers were seen to hold suggests deleting anything.
+func inBoth(from, to string) string {
+	return fmt.Sprintf("the event is in both calendars: the original stays in %s, and the extra copy in %s can be deleted", from, to)
+}
+
+func mayBeInBoth(from, to string) string {
+	return fmt.Sprintf("the event may be in both calendars: check %s and %s", from, to)
 }
 
 // lock holds the calendars p changes until the returned function is called. A
@@ -161,20 +209,12 @@ func (s *Service) stopped(ctx context.Context, tx *sqlitedb.Tx, p Proposal, pl *
 		}
 		ended = &clients.Ended{Reason: "calendar_access", Message: "the calendar's policy does not approve it: " + d.Reason}
 	}
-	kept := "nothing changed"
-	if p.Operation == OpMove {
-		switch found {
-		case copyBoth:
-			kept = fmt.Sprintf("the event is in both calendars: the original stays in %s, and the extra copy in %s can be deleted", pl.cal.Alias, pl.target.Alias)
-		case copyUnknown:
-			var tried bool
-			if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM change_executions WHERE proposal_id = ?)`, p.ID).Scan(&tried); err != nil {
-				return nil, err
-			}
-			if tried {
-				kept = fmt.Sprintf("the event may be in both calendars: check %s and %s", pl.cal.Alias, pl.target.Alias)
-			}
-		}
+	kept, err := s.left(ctx, tx, p, found)
+	if err != nil {
+		return nil, err
+	}
+	if kept == "" {
+		kept = "nothing changed"
 	}
 	return &clients.Ended{Reason: ended.Reason, Message: ended.Message + "; " + kept}, nil
 }
@@ -239,7 +279,7 @@ func (s *Service) move(ctx context.Context, src provider.Provider, p Proposal, p
 	m.After = nil
 	removed, err := src.Apply(ctx, m)
 	if err != nil {
-		return created, fmt.Errorf("the event was copied to %s, but the original could not be deleted: %w", pl.target.Alias, err)
+		return created, err // complete finds out where the event is
 	}
 	created.Deleted = append(created.Deleted, removed.Deleted...)
 	created.Objects = append(created.Objects, removed.Objects...)
@@ -261,18 +301,16 @@ func (s *Service) complete(ctx context.Context, p Proposal, pl *plan, execID str
 		if status == Stale {
 			msg = "the event changed at the provider: " + msg
 		}
+		if p.Operation == OpMove && status != Applying {
+			return s.failedMove(ctx, p, pl, execID, res, status, msg)
+		}
 		// A move whose copy succeeded keeps the copy.
 		if len(res.Objects) > 0 {
 			if err := s.store(ctx, p, pl, res, nil); err != nil {
 				s.log.Warn("storing the result of a failed change", "proposal", p.ID, "error", err)
 			}
 		}
-		err := s.st.Tx(ctx, "proposal.execution", func(tx *sqlitedb.Tx) error {
-			_, err := tx.ExecContext(ctx, `UPDATE change_executions SET state = ?, error = ?, finished_at = ? WHERE id = ?`, state, msg,
-				tx.NowMillis(), execID)
-			return err
-		})
-		if err != nil {
+		if err := s.endExecution(ctx, execID, state, msg); err != nil {
 			return p, err
 		}
 		if status == Applying {
@@ -311,6 +349,104 @@ func (s *Service) complete(ctx context.Context, p Proposal, pl *plan, execID str
 		return p, err
 	}
 	return s.Get(ctx, p.ID)
+}
+
+func (s *Service) endExecution(ctx context.Context, execID, state, msg string) error {
+	return s.st.Tx(ctx, "proposal.execution", func(tx *sqlitedb.Tx) error {
+		_, err := tx.ExecContext(ctx, `UPDATE change_executions SET state = ?, error = ?, finished_at = ? WHERE id = ?`, state, msg,
+			tx.NowMillis(), execID)
+		return err
+	})
+}
+
+// failedMove finishes a move that a provider answered with an error. The
+// provider may have carried out the request all the same, so the proposal ends
+// by what both calendars are found to hold.
+func (s *Service) failedMove(ctx context.Context, p Proposal, pl *plan, execID string, res provider.Result, status Status, msg string) (Proposal, error) {
+	look, cancel := context.WithTimeout(ctx, applyTimeout)
+	defer cancel()
+	original, copied, lookErr := s.look(look, p, pl.cal, pl.target, pl.object.Ref)
+	switch {
+	case lookErr != nil:
+		s.log.Warn("finding out where the event of a failed move is", "proposal", p.ID, "error", lookErr)
+		msg += "; " + mayBeInBoth(pl.cal.Alias, pl.target.Alias)
+		if len(res.Objects) > 0 {
+			copied = &res.Objects[0]
+		}
+	case !original && copied != nil:
+		if err := s.moved(ctx, p, pl.cal, pl.target, pl.object.Ref, *copied); err != nil {
+			return p, err
+		}
+		return s.Get(ctx, p.ID)
+	case !original:
+		msg += "; " + inNeither(pl.cal.Alias, pl.target.Alias)
+	case copied != nil:
+		msg += "; " + inBoth(pl.cal.Alias, pl.target.Alias)
+	}
+	if copied != nil {
+		if err := s.storeCopy(ctx, p, pl.target, *copied); err != nil {
+			s.log.Warn("storing the copy of a failed move", "proposal", p.ID, "error", err)
+		}
+	}
+	if err := s.endExecution(ctx, execID, "failed", msg); err != nil {
+		return p, err
+	}
+	return s.finish(ctx, p, status, msg, nil)
+}
+
+func inNeither(from, to string) string {
+	return fmt.Sprintf("the event is in neither calendar: not in %s and not in %s", from, to)
+}
+
+// look asks the providers what a move has left of the event: whether the
+// original is there, and the copy, nil when there is none. It asks them about
+// both, as a sync may have stored either of them or not.
+func (s *Service) look(ctx context.Context, p Proposal, cal, target catalog.Calendar, ref string) (original bool, copied *provider.Object, err error) {
+	src, err := s.provider(ctx, cal)
+	if err != nil {
+		return false, nil, err
+	}
+	dst := src
+	if target.AccountID != cal.AccountID {
+		if dst, err = s.provider(ctx, target); err != nil {
+			return false, nil, err
+		}
+	}
+	if copied, err = dst.Find(ctx, target.ProviderID, NewID(p.ID)); err != nil {
+		return false, nil, err
+	}
+	if copied != nil {
+		if gone, err := s.deleted(ctx, target, copied); err != nil {
+			return false, nil, err
+		} else if gone {
+			copied = nil
+		}
+	}
+	obj, err := src.Get(ctx, cal.ProviderID, ref)
+	if provider.KindOf(err) == provider.KindNotFound {
+		return false, copied, nil
+	}
+	if err != nil {
+		return false, nil, err
+	}
+	gone, err := s.deleted(ctx, cal, obj)
+	return !gone, copied, err
+}
+
+// moved marks a move applied: the copy is there and the original is gone.
+func (s *Service) moved(ctx context.Context, p Proposal, cal, target catalog.Calendar, ref string, copied provider.Object) error {
+	return s.resolved(ctx, p, target, copied, func(tx *sqlitedb.Tx, opts eventstore.Options) error {
+		_, err := s.events.Remove(ctx, tx, cal, ref, opts)
+		return err
+	})
+}
+
+func (s *Service) storeCopy(ctx context.Context, p Proposal, target catalog.Calendar, copied provider.Object) error {
+	return s.st.Tx(ctx, "proposal.copy", func(tx *sqlitedb.Tx) error {
+		_, err := s.events.Put(ctx, tx, target, copied, eventstore.Options{Emit: true,
+			Origin: eventstore.Origin{ClientID: p.ClientID, ProposalID: p.ID}, Window: s.Window()})
+		return err
+	})
 }
 
 // applied moves an applying proposal to applied.
@@ -471,7 +607,11 @@ func (s *Service) findOut(ctx context.Context, p Proposal) (again bool, found mo
 	}
 	cal, err := s.cat.Calendar(ctx, p.CalendarID)
 	if err != nil {
-		_, err = s.finish(ctx, p, Failed, "the calendar no longer exists", nil)
+		reason := "the calendar no longer exists"
+		if p.Operation == OpMove && p.Target != "" {
+			reason += fmt.Sprintf("; check %s for a copy", p.Target)
+		}
+		_, err = s.finish(ctx, p, Failed, reason, nil)
 		return false, copyUnknown, err
 	}
 	prov, err := s.provider(ctx, cal)
@@ -492,7 +632,7 @@ func (s *Service) findOut(ctx context.Context, p Proposal) (again bool, found mo
 		}
 		return true, copyUnknown, nil
 	case OpMove:
-		return s.findMove(ctx, p, cal, prov)
+		return s.findMove(ctx, p, cal)
 	default:
 		// The change was conditional on the ETag: if the stored state no
 		// longer matches, the provider has something new, which the next
@@ -517,60 +657,33 @@ func (s *Service) findOut(ctx context.Context, p Proposal) (again bool, found mo
 }
 
 // findMove is findOut for a move. With the copy made and the original gone, the
-// move is complete. It asks the providers about both, as a sync may have stored
-// either of them or not.
-func (s *Service) findMove(ctx context.Context, p Proposal, cal catalog.Calendar, src provider.Provider) (again bool, found moveCopy, err error) {
+// move is complete. With the event in neither calendar there is nothing to
+// write: someone deleted it.
+func (s *Service) findMove(ctx context.Context, p Proposal, cal catalog.Calendar) (again bool, found moveCopy, err error) {
 	target, err := s.cat.Calendar(ctx, p.TargetID)
 	if err != nil {
-		_, err = s.finish(ctx, p, Failed, "the target calendar no longer exists", nil)
+		_, err = s.finish(ctx, p, Failed, fmt.Sprintf("the target calendar no longer exists; check %s for the event", cal.Alias), nil)
 		return false, copyUnknown, err
-	}
-	dst := src
-	if target.AccountID != cal.AccountID {
-		if dst, err = s.provider(ctx, target); err != nil {
-			return false, copyUnknown, err
-		}
-	}
-	copied, err := dst.Find(ctx, target.ProviderID, NewID(p.ID))
-	if err != nil {
-		return false, copyUnknown, err
-	}
-	if copied != nil {
-		if gone, err := s.deleted(ctx, target, copied); err != nil {
-			return false, copyUnknown, err
-		} else if gone {
-			copied = nil
-		}
-	}
-	if copied == nil {
-		return true, copyNone, nil
 	}
 	var ref string
 	if err := s.st.Read().QueryRowContext(ctx, `SELECT provider_ref FROM change_executions WHERE proposal_id = ? ORDER BY started_at DESC LIMIT 1`,
 		p.ID).Scan(&ref); err != nil {
 		return false, copyUnknown, err
 	}
-	original, err := src.Get(ctx, cal.ProviderID, ref)
-	gone := provider.KindOf(err) == provider.KindNotFound
-	if err == nil {
-		gone, err = s.deleted(ctx, cal, original)
-	} else if gone {
-		err = nil
-	}
-	if err != nil {
+	original, copied, err := s.look(ctx, p, cal, target, ref)
+	switch {
+	case err != nil:
 		return false, copyUnknown, err
-	}
-	if gone {
-		return false, copyUnknown, s.resolved(ctx, p, target, *copied, func(tx *sqlitedb.Tx, opts eventstore.Options) error {
-			_, err := s.events.Remove(ctx, tx, cal, ref, opts)
-			return err
-		})
+	case copied == nil && original:
+		return true, copyNone, nil
+	case copied == nil:
+		_, err = s.finish(ctx, p, Stale, inNeither(cal.Alias, target.Alias), nil)
+		return false, copyUnknown, err
+	case !original:
+		return false, copyUnknown, s.moved(ctx, p, cal, target, ref, *copied)
 	}
 	// Both exist: store the copy and retry the (conditional) delete.
-	err = s.st.Tx(ctx, "proposal.reconcile", func(tx *sqlitedb.Tx) error {
-		_, err := s.events.Put(ctx, tx, target, *copied, eventstore.Options{Emit: true, Origin: eventstore.Origin{ClientID: p.ClientID, ProposalID: p.ID}, Window: s.Window()})
-		return err
-	})
+	err = s.storeCopy(ctx, p, target, *copied)
 	return err == nil, copyBoth, err
 }
 
@@ -627,6 +740,13 @@ func (s *Service) resolvedDelete(ctx context.Context, p Proposal, cal catalog.Ca
 
 // retryApply puts an applying proposal back to approved and runs it again.
 func (s *Service) retryApply(ctx context.Context, p Proposal, found moveCopy) error {
+	why := "the provider has no trace of the change"
+	if p.Operation == OpMove {
+		why = "the target calendar has no copy"
+		if found == copyBoth {
+			why = "the copy is made and the original is still there"
+		}
+	}
 	err := s.st.Tx(ctx, "proposal.retry", func(tx *sqlitedb.Tx) error {
 		cur, err := s.get(ctx, tx, p.ID)
 		if err != nil {
@@ -642,7 +762,7 @@ func (s *Service) retryApply(ctx context.Context, p Proposal, found moveCopy) er
 		if err := s.transition(ctx, tx, cur, Approved, ""); err != nil {
 			return err
 		}
-		return s.history(ctx, tx, p.ID, "retrying", System, map[string]any{"reason": "the provider has no trace of the change"})
+		return s.history(ctx, tx, p.ID, "retrying", System, map[string]any{"reason": why})
 	})
 	if err != nil {
 		return err

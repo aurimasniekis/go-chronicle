@@ -42,7 +42,12 @@ generated from Conventional Commits by the release workflow.
   person approved, or retried after it failed, is written.
 - A change whose outcome at the provider is unknown is written again when the provider has no trace of it, while other
   work on that calendar goes on.
-- A move whose copy is deleted at Google before the move finishes keeps the original.
+- A move whose copy is deleted at Google before the original is deleted keeps the original.
+- When a calendar provider answers a move with an error, Chronicle asks what both calendars hold. A move whose copy is
+  there and original gone is `applied`; one that leaves both names the calendars and the extra copy; when the provider
+  cannot tell, the reason says that the event may be in both calendars. A half-done move whose original changed, or
+  whose calendar takes no changes, names both calendars too. An unfinished move whose original and copy are both gone
+  writes nothing and ends `stale`.
 - Deleting an MCP client revokes every token it has at that moment, and a token is issued only for a client that exists
   when the token is stored.
 - When reading the roles fails after an account changed, Chronicle tries again until the permissions in use follow the

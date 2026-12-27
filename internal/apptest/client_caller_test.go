@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"net/http/httputil"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -32,6 +33,10 @@ type faults struct {
 	refuse bool
 	lose   string
 	made   bool
+	// status, when set, answers those changes in place of losing the answer.
+	// After such an answer the provider answers no reads when blind is set.
+	status      int
+	blind, down bool
 	// hold is a method whose next answer waits for release, after telling held.
 	hold          string
 	held, release chan struct{}
@@ -44,14 +49,24 @@ func (f *faults) set(change func()) {
 }
 
 func (f *faults) send(r *http.Request, do func(*http.Request) (*http.Response, error)) (*http.Response, error) {
+	answer := func(status int) *http.Response {
+		return &http.Response{StatusCode: status, Header: http.Header{}, Body: http.NoBody, Request: r}
+	}
 	if !slices.Contains([]string{http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete}, r.Method) {
+		var down bool
+		f.set(func() { down = f.down })
+		if down && r.Method == http.MethodGet {
+			return answer(http.StatusServiceUnavailable), nil
+		}
 		return do(r)
 	}
 	var refuse, lose, made bool
+	var status int
 	var held, release chan struct{}
 	f.set(func() {
 		f.writes++
-		refuse, lose, made = f.refuse, r.Method == f.lose, f.made
+		refuse, lose, made, status = f.refuse, r.Method == f.lose, f.made, f.status
+		f.down = f.down || lose && f.blind
 		if r.Method == f.hold {
 			held, release, f.hold = f.held, f.release, ""
 		}
@@ -61,7 +76,9 @@ func (f *faults) send(r *http.Request, do func(*http.Request) (*http.Response, e
 	var err error
 	switch {
 	case refuse:
-		res = &http.Response{StatusCode: http.StatusBadRequest, Header: http.Header{}, Body: http.NoBody, Request: r}
+		res = answer(http.StatusBadRequest)
+	case lose && !made && status != 0:
+		return answer(status), nil
 	case lose && !made:
 		return nil, reset
 	default:
@@ -73,6 +90,9 @@ func (f *faults) send(r *http.Request, do func(*http.Request) (*http.Response, e
 	}
 	if lose && err == nil {
 		_ = res.Body.Close()
+		if status != 0 {
+			return answer(status), nil
+		}
 		return nil, reset
 	}
 	return res, err
@@ -210,6 +230,10 @@ type agency struct {
 	wire   *faults
 	// post is the method that creates an event at the provider.
 	post string
+	// retitle changes the first calendar's event at the provider, drop
+	// deletes the events of a calendar there.
+	retitle func()
+	drop    func(calendar int)
 }
 
 // providers are the two ways to set up an agency.
@@ -227,6 +251,15 @@ var providers = map[string]func(a *agency) (names [2]string){
 		g := d.google.events
 		a.state, a.wire, a.post = g.state, &g.faults, http.MethodPost
 		a.events = func() [2]int { return [2]int{g.live(firstGoogle), g.live(secondGoogle)} }
+		a.retitle = func() {
+			g.set(func() {
+				e := g.calendars[firstGoogle]["meeting"]
+				e["summary"], e["etag"] = "Renamed", "\"renamed\""
+			})
+		}
+		a.drop = func(calendar int) {
+			g.set(func() { clear(g.calendars[[2]string{firstGoogle, secondGoogle}[calendar]]) })
+		}
 		return [2]string{firstGoogle, secondGoogle}
 	},
 	"CalDAV": func(a *agency) [2]string {
@@ -257,6 +290,24 @@ var providers = map[string]func(a *agency) (names [2]string){
 			return b
 		}
 		a.state = func() string { return report(urls[0]) + report(urls[1]) }
+		a.retitle = func() {
+			if st, b := dav(d.t, "PUT", urls[0]+"meeting.ics", strings.Replace(event, "SUMMARY:Meeting", "SUMMARY:Renamed", 1),
+				map[string]string{"Content-Type": "text/calendar"}); st/100 != 2 {
+				d.t.Fatalf("PUT: %d %s", st, b)
+			}
+		}
+		a.drop = func(calendar int) {
+			for _, m := range regexp.MustCompile(`>([^<>]+\.ics)<`).FindAllStringSubmatch(report(urls[calendar]), -1) {
+				u, err := url.Parse(urls[calendar])
+				if err != nil {
+					d.t.Fatal(err)
+				}
+				u.Path, u.RawPath = "", ""
+				if st, b := dav(d.t, "DELETE", u.String()+m[1], "", nil); st/100 != 2 {
+					d.t.Fatalf("DELETE: %d %s", st, b)
+				}
+			}
+		}
 		a.events = func() [2]int {
 			return [2]int{strings.Count(report(urls[0]), "BEGIN:VEVENT"), strings.Count(report(urls[1]), "BEGIN:VEVENT")}
 		}
@@ -1029,5 +1080,174 @@ func TestReconcilerLeavesAFinishedProposal(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// The texts that tell where the event of a move is.
+func (a *agency) inBoth() string {
+	return fmt.Sprintf("the event is in both calendars: the original stays in %s, and the extra copy in %s can be deleted", a.aliases[0], a.aliases[1])
+}
+
+func (a *agency) mayBeInBoth() string {
+	return fmt.Sprintf("the event may be in both calendars: check %s and %s", a.aliases[0], a.aliases[1])
+}
+
+// A provider may carry out a request of a move and still answer with an error.
+// The proposal ends by what the calendars hold.
+func TestMoveAnsweredWithAnError(t *testing.T) {
+	for provider := range providers {
+		for _, tc := range []struct {
+			name, step  string
+			status      int
+			made, blind bool
+			// what the proposal ends as, with what in its reason, and how many
+			// events are left in each calendar.
+			want, says string
+			events     [2]int
+		}{
+			{name: "delete made, 502", step: "delete", status: 502, made: true, want: "applied", events: [2]int{0, 1}},
+			{name: "delete made, 504", step: "delete", status: 504, made: true, want: "applied", events: [2]int{0, 1}},
+			{name: "delete made, 412", step: "delete", status: 412, made: true, want: "applied", events: [2]int{0, 1}},
+			{name: "delete not made, 502", step: "delete", status: 502, want: "failed", says: "both", events: [2]int{1, 1}},
+			{name: "delete not made, 412", step: "delete", status: 412, want: "stale", says: "both", events: [2]int{1, 1}},
+			{name: "copy made, 502", step: "copy", status: 502, made: true, want: "failed", says: "both", events: [2]int{1, 1}},
+			{name: "copy made, 504", step: "copy", status: 504, made: true, want: "failed", says: "both", events: [2]int{1, 1}},
+			{name: "copy not made, 502", step: "copy", status: 502, want: "failed", events: [2]int{1, 0}},
+			{name: "delete made, 502, no reads", step: "delete", status: 502, made: true, blind: true, want: "failed", says: "may", events: [2]int{0, 1}},
+			{name: "copy made, 502, no reads", step: "copy", status: 502, made: true, blind: true, want: "failed", says: "may", events: [2]int{1, 1}},
+		} {
+			t.Run(provider+"/"+tc.name, func(t *testing.T) {
+				a := newAgency(t, provider)
+				step := http.MethodDelete
+				if tc.step == "copy" {
+					step = a.post
+				}
+				a.wire.set(func() { a.wire.lose, a.wire.status, a.wire.made, a.wire.blind = step, tc.status, tc.made, tc.blind })
+				id := a.http(a.agent(), a.call("move")).change(t).Proposal.ID
+				a.wire.set(func() { a.wire.lose, a.wire.down = "", false })
+				p := a.stored(id)
+				if p.Status != tc.want {
+					t.Errorf("stored %+v, want %s", p, tc.want)
+				}
+				both, may := strings.Contains(p.LastError, a.inBoth()), strings.Contains(p.LastError, a.mayBeInBoth())
+				if both != (tc.says == "both") || may != (tc.says == "may") || tc.says != "both" && strings.Contains(p.LastError, "can be deleted") {
+					t.Errorf("reason %q", p.LastError)
+				}
+				if got := a.events(); got != tc.events {
+					t.Errorf("events %v, want %v", got, tc.events)
+				}
+			})
+		}
+	}
+}
+
+// A half-done move that is not finished, because its original changed or its
+// calendar takes no changes, names both calendars and the extra copy.
+func TestHalfDoneMoveThatCannotBeFinished(t *testing.T) {
+	for provider := range providers {
+		for _, disabled := range []bool{false, true} {
+			for _, tc := range []struct{ name, status, reason string }{
+				{"original changed", "stale", "the event changed after the proposal was made"},
+				{"read-only calendar", "failed", "Chronicle cannot write to this calendar"},
+			} {
+				t.Run(fmt.Sprintf("%s/%s, client off %t", provider, tc.name, disabled), func(t *testing.T) {
+					a := newAgency(t, provider)
+					by, id := a.lostMove(http.MethodDelete, false)
+					if tc.name == "original changed" {
+						a.retitle()
+						a.sync(0)
+					} else if _, err := a.Store.Write().ExecContext(t.Context(), `UPDATE calendars SET capabilities = json_set(capabilities, '$.write', json('false'))
+						WHERE id = ?`, a.calendars[1]); err != nil {
+						t.Fatal(err)
+					}
+					if disabled {
+						a.disable(by)
+					}
+					writes := a.writes()
+					if p := a.settle(id); p.Status != tc.status || p.LastError != tc.reason+"; "+a.inBoth() {
+						t.Errorf("%+v", p)
+					}
+					if got := a.events(); got != [2]int{1, 1} || a.writes() != writes {
+						t.Errorf("events %v, %d writes after %d", got, a.writes(), writes)
+					}
+				})
+			}
+		}
+	}
+}
+
+// A person who retries a failed half-done move of a changed event is told that
+// it may be in both calendars.
+func TestRetryOfAHalfDoneMoveOfAChangedEvent(t *testing.T) {
+	for provider := range providers {
+		t.Run(provider, func(t *testing.T) {
+			a := newAgency(t, provider)
+			a.wire.set(func() { a.wire.lose, a.wire.status = http.MethodDelete, http.StatusBadGateway })
+			id := a.http(a.agent(), a.call("move")).change(t).Proposal.ID
+			a.wire.set(func() { a.wire.lose = "" })
+			a.retitle()
+			a.sync(0)
+			a.admin.Want(http.StatusOK, "POST", "/api/v1/proposals/"+id+"/retry", nil, nil)
+			if p := a.stored(id); p.Status != "stale" || p.LastError != "the event changed after the proposal was made; "+a.mayBeInBoth() {
+				t.Errorf("%+v", p)
+			}
+		})
+	}
+}
+
+// A move whose original and copy are both gone writes nothing and says so.
+func TestMoveWithTheEventInNeitherCalendar(t *testing.T) {
+	for provider := range providers {
+		for _, tc := range []struct{ disabled, synced bool }{{}, {disabled: true}, {synced: true}, {true, true}} {
+			t.Run(fmt.Sprintf("%s/client off %t, synced %t", provider, tc.disabled, tc.synced), func(t *testing.T) {
+				a := newAgency(t, provider)
+				by, id := a.lostMove(http.MethodDelete, true)
+				a.drop(1)
+				if tc.synced {
+					a.sync(0)
+					a.sync(1)
+				}
+				if tc.disabled {
+					a.disable(by)
+				}
+				writes := a.writes()
+				want := fmt.Sprintf("the event is in neither calendar: not in %s and not in %s", a.aliases[0], a.aliases[1])
+				if p := a.settle(id); p.Status != "stale" || p.LastError != want {
+					t.Errorf("stored %+v, want %q", p, want)
+				}
+				if got := a.events(); got != [2]int{} || a.writes() != writes {
+					t.Errorf("events %v, %d writes after %d", got, a.writes(), writes)
+				}
+			})
+		}
+	}
+}
+
+// The history of a move that is written again says what the calendars held.
+func TestHistoryOfAMoveWrittenAgain(t *testing.T) {
+	for _, tc := range []struct {
+		name, step, reason string
+	}{
+		{"no copy", "copy", "the target calendar has no copy"},
+		{"copy made", "delete", "the copy is made and the original is still there"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := newAgency(t, "Google")
+			step := http.MethodDelete
+			if tc.step == "copy" {
+				step = a.post
+			}
+			_, id := a.lostMove(step, false)
+			if p := a.settle(id); p.Status != "applied" {
+				t.Fatalf("%+v", p)
+			}
+			var details string
+			if err := a.Store.Read().QueryRowContext(t.Context(), `SELECT details FROM proposal_history WHERE proposal_id = ? AND action = 'retrying'`, id).Scan(&details); err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(details, tc.reason) {
+				t.Errorf("history says %s", details)
+			}
+		})
 	}
 }

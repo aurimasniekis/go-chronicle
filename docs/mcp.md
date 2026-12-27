@@ -261,8 +261,9 @@ pending ──approve──▶ approved ──▶ applying ──▶ applied
 - **Uncertain results.** A change execution row is written before the
   provider is called. If the answer is lost, the proposal stays `applying`
   and the reconciler asks the provider: creates are looked up by their
-  stable new ID; a move is looked up there and at the original; other changes compare the provider's current ETag with the
-  stored one and either retry, mark the proposal applied, or mark it stale.
+  stable new ID; a move is looked up there and at the original; other changes
+  compare the provider's current ETag with the stored one and either retry,
+  mark the proposal applied, or mark it stale.
 - **Expiry.** Pending proposals expire after **Settings → Approvals → Expire
   hours** (default 72; 0 = never), and, with *Expire past* (default on), once
   the start time stored with the proposal has passed.

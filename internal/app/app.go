@@ -352,7 +352,7 @@ func (a *App) routes(info buildinfo.Info) error {
 	authed := a.authenticate(api)
 
 	link, err := terralink.New(terralink.Services{
-		Store: a.Store, Catalog: a.Catalog, Clients: a.Clients, Webhooks: a.Webhooks, Publisher: a.Publisher, Log: a.log,
+		Store: a.Store, Access: a.access, Catalog: a.Catalog, Clients: a.Clients, Webhooks: a.Webhooks, Publisher: a.Publisher, Log: a.log,
 		Hooks: terralink.Hooks{Calendars: func() { a.Syncer.Wake(); a.Push.Wake() }, Providers: func() { a.Connector.InvalidateAll(); a.Push.Wake() },
 			Pulse: a.Pulse.Reconfigured, Sync: a.Syncer.Wake},
 	})

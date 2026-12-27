@@ -331,6 +331,49 @@ func TestEndedStreamSendsNoMore(t *testing.T) {
 	}
 }
 
+// slowClient takes a while to receive the first change, during which access
+// is taken away.
+type slowClient struct {
+	*httptest.ResponseRecorder
+	first func()
+}
+
+func (w *slowClient) Write(b []byte) (int, error) {
+	n, err := w.ResponseRecorder.Write(b)
+	if w.first != nil && bytes.Contains(w.Body.Bytes(), []byte("event: change")) {
+		w.first()
+		w.first = nil
+	}
+	return n, err
+}
+
+// One reading of the access serves the changes of a batch for a second only.
+func TestSlowChangeStreamReadsAccessAgain(t *testing.T) {
+	d := streamServer(t, recheckNever)
+	m := d.member()
+	ids := make([]string, 50)
+	for i := range ids {
+		ids[i] = "probe"
+	}
+	notify(t, d.Server, "calendar", ids...)
+	// Ends the request if the stream does not end by itself.
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	r := httptest.NewRequestWithContext(ctx, http.MethodGet, "/api/v1/changes?after=0", nil)
+	r.Header.Set("Authorization", "Bearer "+issueToken(m.browser))
+	w := &slowClient{httptest.NewRecorder(), func() {
+		d.sqlDo(`UPDATE auth_api_tokens SET revoked_at = 1 WHERE owner_id = ?`, m.id)
+		// Longer than one reading serves, and no more than the test needs.
+		time.Sleep(1200 * time.Millisecond)
+	}}
+
+	d.Handler().ServeHTTP(w, r)
+
+	if n := bytes.Count(w.Body.Bytes(), []byte("event: change")); w.Code != http.StatusOK || n != 1 {
+		t.Errorf("answered %d with %d changes, want 1", w.Code, n)
+	}
+}
+
 func TestChangeStreamWithAccessThatCannotBeRead(t *testing.T) {
 	d := streamServer(t, recheckNever)
 	m := d.member()

@@ -30,6 +30,7 @@ generated from Conventional Commits by the release workflow.
 - The live update stream sends a change only to a caller who may see it at that moment. It ends when the session or API
   token does, or the account is disabled or deleted: at once, or within 30 seconds. An MCP listen request ends in the
   same way with its client or token. Clients reconnect and resume after the last change they received.
+- Every Terraform operation confirms the API token's access, as stored, before it answers.
 - A password sign-in that overlaps a password reset or a disable of the account is refused and leaves no session.
 - Linking a single sign-on identity needs the second factor when two-factor is on. A link that cannot start (rate
   limited, or the provider unavailable) answers 429 or 503 with a problem document.

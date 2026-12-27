@@ -514,8 +514,10 @@ func (a *App) Run(ctx context.Context) error {
 	}
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
-	go func() { _ = jobs.Periodic(ctx, "housekeeping", housekeeping, a.housekeeping) }()
-	go func() { _ = jobs.Periodic(ctx, "retention", 10*time.Minute, a.Retain) }()
+	go func() {
+		_ = jobs.Periodic(ctx, "housekeeping", housekeeping, a.housekeeping, jobs.PeriodicLogger(a.log))
+	}()
+	go func() { _ = jobs.Periodic(ctx, "retention", 10*time.Minute, a.Retain, jobs.PeriodicLogger(a.log)) }()
 	go func() { _ = a.Relay.Run(ctx) }()
 	go a.Webhooks.Run(ctx)
 	go a.Notifier.Run(ctx)

@@ -16,6 +16,7 @@ import (
 
 	"github.com/aurimasniekis/go-x/audit"
 	"github.com/aurimasniekis/go-x/auditchain"
+	"github.com/aurimasniekis/go-x/auth/rbac"
 	"github.com/aurimasniekis/go-x/auth/sqlstore"
 	"github.com/aurimasniekis/go-x/changefeed"
 	"github.com/aurimasniekis/go-x/keyring"
@@ -65,6 +66,10 @@ type Store struct {
 	// Overrides are the settings the configuration fixes (see
 	// settings.Overrides); the settings package owns the type.
 	Overrides any
+	// Authorize confirms that the caller of ctx may still make a write that
+	// needs the permissions, reading through tx alone. It returns a *Refused
+	// when not. Set it before serving; see ForCaller.
+	Authorize func(ctx context.Context, tx *sqlitedb.Tx, need []rbac.Permission) error
 	recorder  *changefeed.Recorder
 }
 

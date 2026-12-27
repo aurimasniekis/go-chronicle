@@ -16,6 +16,8 @@ import (
 	"github.com/aurimasniekis/go-x/auth/webapi"
 	"github.com/aurimasniekis/go-x/humakit"
 	"github.com/aurimasniekis/go-x/mcpserver"
+
+	"github.com/aurimasniekis/go-chronicle/internal/store"
 )
 
 // Prefix is the path of the API.
@@ -50,6 +52,18 @@ func (r Rule) Check(ctx context.Context) error {
 	}
 }
 
+// caller marks the writes made with ctx as the caller's: each one confirms
+// the rule again inside its transaction (store.Store.Tx).
+func (r Rule) caller(ctx context.Context) context.Context {
+	switch {
+	case r.public:
+		return ctx
+	case r.signedIn:
+		return store.ForCaller(ctx)
+	}
+	return store.ForCaller(ctx, r.perm)
+}
+
 // Guard applies the rule to a plain handler, for streams and downloads.
 func (r Rule) Guard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
@@ -57,7 +71,7 @@ func (r Rule) Guard(next http.Handler) http.Handler {
 			_ = apperr.WriteProblem(w, req, err)
 			return
 		}
-		next.ServeHTTP(w, req)
+		next.ServeHTTP(w, req.WithContext(r.caller(req.Context())))
 	})
 }
 
@@ -101,7 +115,7 @@ func Add[I, O any](ops *Operations, op huma.Operation, rule Rule, h func(context
 	}
 	ops.register = append(ops.register, func(api huma.API) {
 		huma.Register(api, op, func(ctx context.Context, in *I) (*O, error) {
-			out, err := h(ctx, in)
+			out, err := h(rule.caller(ctx), in)
 			if err != nil {
 				return nil, humakit.Problem(err)
 			}

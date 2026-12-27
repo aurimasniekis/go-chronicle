@@ -2,7 +2,11 @@ package identity_test
 
 import (
 	"context"
+	"errors"
+	"log/slog"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/aurimasniekis/go-x/auditchain"
 	"github.com/aurimasniekis/go-x/auth/rbac"
@@ -148,5 +152,74 @@ func TestGrantsReloadWhenCallerIsGone(t *testing.T) {
 	}
 	if f.engine.Allowed(carol.ID, identity.Domain, identity.UsersManage) {
 		t.Error("a deleted administrator keeps its grants")
+	}
+}
+
+// failingLoads fails the next loads of the grants.
+type failingLoads struct {
+	rbac.GrantLoader
+	left atomic.Int32
+}
+
+func (l *failingLoads) LoadGrants(ctx context.Context) ([]rbac.Grant, error) {
+	if l.left.Add(-1) >= 0 {
+		return nil, errors.New("the disk is unhappy")
+	}
+	return l.GrantLoader.LoadGrants(ctx)
+}
+
+// When reading the roles fails after a change, it is tried again until the
+// grants follow what is stored, without another change.
+func TestGrantsReloadAfterAReadError(t *testing.T) {
+	loader := &failingLoads{}
+	f := newFixtureWithLoader(t, func(l rbac.GrantLoader) rbac.GrantLoader {
+		loader.GrantLoader = l
+		return loader
+	})
+	admin := func(name string) identity.User {
+		t.Helper()
+		u, err := f.users.Create(t.Context(), identity.UserInput{Username: name, Password: goodPassword, Roles: []rbac.Role{identity.RoleAdmin}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return u
+	}
+	admin("root")
+	bob, carol, dave := admin("bob"), admin("carol"), admin("dave")
+
+	ctx, stop := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		f.users.Run(ctx, slog.New(slog.DiscardHandler))
+	}()
+	defer func() {
+		stop()
+		<-done
+	}()
+	for name, change := range map[string]struct {
+		id string
+		do func(id string) error
+	}{
+		"demote": {bob.ID, func(id string) error {
+			_, err := f.users.Update(t.Context(), id, identity.UserInput{Username: "bob", Roles: []rbac.Role{identity.RoleViewer}}, anyVersion)
+			return err
+		}},
+		"disable": {carol.ID, func(id string) error {
+			_, err := f.users.Update(t.Context(), id, identity.UserInput{Username: "carol", Roles: []rbac.Role{identity.RoleAdmin}, Disabled: true}, anyVersion)
+			return err
+		}},
+		"delete": {dave.ID, func(id string) error { return f.users.Delete(t.Context(), id) }},
+	} {
+		loader.left.Store(3) // the change's own and two more
+		if err := change.do(change.id); !errors.Is(err, rbac.ErrLoad) {
+			t.Fatalf("%s: got %v, want the failed load", name, err)
+		}
+		for deadline := time.Now().Add(10 * time.Second); f.engine.Allowed(change.id, identity.Domain, identity.UsersManage); {
+			if time.Now().After(deadline) {
+				t.Fatalf("%s: the grants do not follow the stored roles", name)
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
 	}
 }

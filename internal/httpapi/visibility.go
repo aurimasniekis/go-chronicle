@@ -5,12 +5,14 @@ import (
 	"net/http"
 	"net/url"
 
+	"github.com/aurimasniekis/go-x/apperr"
 	"github.com/aurimasniekis/go-x/auth/rbac"
 	"github.com/aurimasniekis/go-x/auth/session"
 	"github.com/aurimasniekis/go-x/auth/webapi"
 
 	"github.com/aurimasniekis/go-chronicle/internal/connector"
 	"github.com/aurimasniekis/go-chronicle/internal/identity"
+	"github.com/aurimasniekis/go-chronicle/internal/store"
 )
 
 // visibility says which permission shows that a resource of a kind changed.
@@ -61,6 +63,10 @@ func GoogleCallback(conn *connector.Connector) http.Handler {
 		}
 		uid, sid := sessionOf(r.Context())
 		acc, err := conn.FinishGoogle(r.Context(), uid, sid, q.Get("state"), q.Get("code"))
+		if store.IsRefused(err) {
+			_ = apperr.WriteProblem(w, r, err)
+			return
+		}
 		if err != nil {
 			http.Redirect(w, r, dest+"?google_error="+url.QueryEscape(err.Error()), http.StatusSeeOther)
 			return

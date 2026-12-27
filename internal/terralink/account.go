@@ -123,7 +123,8 @@ func (h *accountHandler) policyOf(ctx context.Context, ref string, cfg accountSt
 }
 
 func (h *accountHandler) Create(ctx context.Context, req *link.CreateRequest) (*link.CreateResponse, error) {
-	if err := h.allow(ctx, identity.CalendarsManage); err != nil {
+	ctx, err := h.allow(ctx, identity.CalendarsManage)
+	if err != nil {
 		return nil, err
 	}
 	var cfg accountState
@@ -147,7 +148,8 @@ func (h *accountHandler) Create(ctx context.Context, req *link.CreateRequest) (*
 }
 
 func (h *accountHandler) Read(ctx context.Context, req *link.ReadRequest) (*link.ReadResponse, error) {
-	if err := h.allow(ctx, identity.CalendarsRead); err != nil {
+	ctx, err := h.allow(ctx, identity.CalendarsRead)
+	if err != nil {
 		return nil, err
 	}
 	var prior accountState
@@ -167,7 +169,8 @@ func (h *accountHandler) Read(ctx context.Context, req *link.ReadRequest) (*link
 }
 
 func (h *accountHandler) Update(ctx context.Context, req *link.UpdateRequest) (*link.UpdateResponse, error) {
-	if err := h.allow(ctx, identity.CalendarsManage); err != nil {
+	ctx, err := h.allow(ctx, identity.CalendarsManage)
+	if err != nil {
 		return nil, err
 	}
 	var cfg, prior accountState
@@ -194,7 +197,8 @@ func (h *accountHandler) Update(ctx context.Context, req *link.UpdateRequest) (*
 // Delete hides the account's calendars from clients again; the account
 // itself stays.
 func (h *accountHandler) Delete(ctx context.Context, req *link.DeleteRequest) error {
-	if err := h.allow(ctx, identity.CalendarsManage); err != nil {
+	ctx, err := h.allow(ctx, identity.CalendarsManage)
+	if err != nil {
 		return err
 	}
 	id, _ := req.Prior.String("id")
@@ -213,7 +217,8 @@ func (h *accountHandler) Delete(ctx context.Context, req *link.DeleteRequest) er
 }
 
 func (h *accountHandler) Import(ctx context.Context, req *link.ImportRequest) (*link.ImportResponse, error) {
-	if err := h.allow(ctx, identity.CalendarsRead); err != nil {
+	ctx, err := h.allow(ctx, identity.CalendarsRead)
+	if err != nil {
 		return nil, err
 	}
 	acc, err := h.s.Catalog.Account(ctx, req.ID)

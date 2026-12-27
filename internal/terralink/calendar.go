@@ -14,6 +14,7 @@ import (
 	"github.com/aurimasniekis/go-chronicle/internal/catalog"
 	"github.com/aurimasniekis/go-chronicle/internal/identity"
 	"github.com/aurimasniekis/go-chronicle/internal/policy"
+	"github.com/aurimasniekis/go-chronicle/internal/store"
 )
 
 func levels() []string {
@@ -344,7 +345,8 @@ func (h *calendarHandler) write(ctx context.Context, cur catalog.Calendar, in ca
 }
 
 func (h *calendarHandler) Create(ctx context.Context, req *link.CreateRequest) (*link.CreateResponse, error) {
-	if err := h.allow(ctx, identity.CalendarsManage); err != nil {
+	ctx, err := h.allow(ctx, identity.CalendarsManage)
+	if err != nil {
 		return nil, err
 	}
 	var cfg calendarState
@@ -364,7 +366,8 @@ func (h *calendarHandler) Create(ctx context.Context, req *link.CreateRequest) (
 }
 
 func (h *calendarHandler) Read(ctx context.Context, req *link.ReadRequest) (*link.ReadResponse, error) {
-	if err := h.allow(ctx, identity.CalendarsRead); err != nil {
+	ctx, err := h.allow(ctx, identity.CalendarsRead)
+	if err != nil {
 		return nil, err
 	}
 	var prior calendarState
@@ -384,7 +387,8 @@ func (h *calendarHandler) Read(ctx context.Context, req *link.ReadRequest) (*lin
 }
 
 func (h *calendarHandler) Update(ctx context.Context, req *link.UpdateRequest) (*link.UpdateResponse, error) {
-	if err := h.allow(ctx, identity.CalendarsManage); err != nil {
+	ctx, err := h.allow(ctx, identity.CalendarsManage)
+	if err != nil {
 		return nil, err
 	}
 	var cfg, prior calendarState
@@ -408,7 +412,8 @@ func (h *handlers) policyChanged(ctx context.Context, ch catalog.PolicyChange) {
 		return
 	}
 	cal := ch.Calendar
-	if err := h.s.Store.Tx(ctx, "calendar.policy-event", func(tx *sqlitedb.Tx) error {
+	// The policy is stored: telling about it is the server's own work.
+	if err := h.s.Store.Tx(store.OwnWork(ctx), "calendar.policy-event", func(tx *sqlitedb.Tx) error {
 		return h.s.Publisher.CalendarEvent(ctx, tx, "policy_changed", cal, "policy of "+cal.Name+": "+string(ch.From)+" → "+string(cal.Policy),
 			map[string]any{"from": ch.From, "to": cal.Policy})
 	}); err != nil {
@@ -419,7 +424,8 @@ func (h *handlers) policyChanged(ctx context.Context, ch catalog.PolicyChange) {
 // Delete makes the calendar follow its account's policy again and stops
 // publishing it; the calendar itself stays.
 func (h *calendarHandler) Delete(ctx context.Context, req *link.DeleteRequest) error {
-	if err := h.allow(ctx, identity.CalendarsManage); err != nil {
+	ctx, err := h.allow(ctx, identity.CalendarsManage)
+	if err != nil {
 		return err
 	}
 	id, _ := req.Prior.String("id")
@@ -440,7 +446,8 @@ func (h *calendarHandler) Delete(ctx context.Context, req *link.DeleteRequest) e
 }
 
 func (h *calendarHandler) Import(ctx context.Context, req *link.ImportRequest) (*link.ImportResponse, error) {
-	if err := h.allow(ctx, identity.CalendarsRead); err != nil {
+	ctx, err := h.allow(ctx, identity.CalendarsRead)
+	if err != nil {
 		return nil, err
 	}
 	cal, err := h.s.Catalog.Calendar(ctx, req.ID)
@@ -543,7 +550,8 @@ type calendarItem struct {
 type calendarsSource struct{ *handlers }
 
 func (h *calendarsSource) Read(ctx context.Context, req *link.DataSourceReadRequest) (*link.DataSourceReadResponse, error) {
-	if err := h.allow(ctx, identity.CalendarsRead); err != nil {
+	ctx, err := h.allow(ctx, identity.CalendarsRead)
+	if err != nil {
 		return nil, err
 	}
 	var cfg struct {
@@ -624,7 +632,8 @@ type accountItem struct {
 type accountsSource struct{ *handlers }
 
 func (h *accountsSource) Read(ctx context.Context, _ *link.DataSourceReadRequest) (*link.DataSourceReadResponse, error) {
-	if err := h.allow(ctx, identity.CalendarsRead); err != nil {
+	ctx, err := h.allow(ctx, identity.CalendarsRead)
+	if err != nil {
 		return nil, err
 	}
 	list, err := h.s.Catalog.Accounts(ctx)

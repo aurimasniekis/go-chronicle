@@ -28,8 +28,8 @@ github.com/aurimasniekis/go-x/auth/sqlstore v0.3.0 h1:3S7NxjNA+hnnlVr+wco2i2IIks
 github.com/aurimasniekis/go-x/auth/sqlstore v0.3.0/go.mod h1:3uIC85Vf2L7naEeWkb+ONqJyphJGgWZB5pSnPR5wTFo=
 github.com/aurimasniekis/go-x/auth/token v0.11.0 h1:N9/QqoRWQnAR5nM7Q8yC6/ETY5UQaTJIEJQv4R9iOhc=
 github.com/aurimasniekis/go-x/auth/token v0.11.0/go.mod h1:4UCKoezkUOmjd7E2BAn7p88db5+br/xCD1zxpRhuxNM=
-github.com/aurimasniekis/go-x/auth/webapi v0.6.1 h1:LmkhM6u7ddmoEPpyw5SDxN5Hfk/5wh6jS4Swm/IQuhY=
-github.com/aurimasniekis/go-x/auth/webapi v0.6.1/go.mod h1:1ujWZRWQ+ybtH7jFAT4XL6wQHIGw9qS6E0Mg4tID3D4=
+github.com/aurimasniekis/go-x/auth/webapi v0.7.0 h1:xNsUzmFfGDX94Oayz3bvNh0Tg0dpkZF4vZA/BYRHYOU=
+github.com/aurimasniekis/go-x/auth/webapi v0.7.0/go.mod h1:1ujWZRWQ+ybtH7jFAT4XL6wQHIGw9qS6E0Mg4tID3D4=
 github.com/aurimasniekis/go-x/backoff v0.2.0 h1:yXrxMitNe1Lm8tPmDYpLQiqJZIkCzcKJcxRGCDSGQNY=
 github.com/aurimasniekis/go-x/backoff v0.2.0/go.mod h1:pN8cPaAjmcUgV96HxFhB/tXgDGfi00NQ2KQbvHKs18c=
 github.com/aurimasniekis/go-x/buildinfo v0.1.0 h1:9Iao6zqPo7pBTqsJHmkcP39mtFeZYSFsitxf2ZxhzHw=

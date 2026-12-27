@@ -95,7 +95,7 @@ func services(s *apptest.Server) terralink.Services {
 func harness(t *testing.T, s *apptest.Server) *linktest.Harness {
 	t.Helper()
 	svc := services(s)
-	svc.Allow = func(context.Context, rbac.Permission) error { return nil }
+	svc.Allow = func(ctx context.Context, _ rbac.Permission) (context.Context, error) { return ctx, nil }
 	frozen, err := terralink.New(svc)
 	if err != nil {
 		t.Fatal(err)
@@ -730,7 +730,7 @@ func TestSettingsManagedFieldsPlanNoDifference(t *testing.T) {
 func tryResource(t *testing.T, s *apptest.Server, op, typeID string, prior *linktest.State, importID string) error {
 	t.Helper()
 	svc := services(s)
-	svc.Allow = func(context.Context, rbac.Permission) error { return nil }
+	svc.Allow = func(ctx context.Context, _ rbac.Permission) (context.Context, error) { return ctx, nil }
 	frozen, err := terralink.New(svc)
 	if err != nil {
 		t.Fatal(err)

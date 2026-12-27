@@ -26,9 +26,9 @@ import (
 // applyTimeout bounds one provider call.
 const applyTimeout = 45 * time.Second
 
-// moveGiveUp is how long the reconciler asks where the event of a move is when
-// the providers cannot tell. After it the move ends as failed.
-const moveGiveUp = time.Hour
+// giveUp is how long the reconciler asks where the event of a move or a delete
+// is when the providers cannot tell. After it the change ends as failed.
+const giveUp = time.Hour
 
 // Execute applies an approved proposal and returns it in its new state:
 // applied, stale, failed, or applying when the provider's answer was lost
@@ -283,7 +283,29 @@ func (s *Service) call(ctx context.Context, p Proposal, pl *plan) (provider.Resu
 	case OpMove:
 		return s.move(ctx, prov, p, pl, m)
 	}
-	return prov.Apply(ctx, m)
+	res, err := prov.Apply(ctx, m)
+	if err == nil && res.Missing {
+		// Also the answer for a calendar that cannot be read.
+		if err := deletedNotFound(ctx, prov, pl.cal, res.Deleted[0]); err != nil {
+			return provider.Result{}, err
+		}
+	}
+	return res, err
+}
+
+// deletedNotFound tells what became of a delete that the provider answered with
+// not found. nil: the event is gone. While the provider cannot tell, the outcome
+// is unknown and the reconciler asks again.
+func deletedNotFound(ctx context.Context, prov provider.Provider, cal catalog.Calendar, ref string) error {
+	switch at, _, err := locate(ctx, prov, cal, ref); at {
+	case gone:
+		return nil
+	case there:
+		return provider.Errorf(provider.KindPermanent, "the provider did not find the event to delete; the event is still in %s", cal.Alias)
+	default:
+		return &provider.Error{Kind: provider.KindTransient, Uncertain: true,
+			Msg: "the provider did not find the event and cannot tell whether it is gone", Err: err}
+	}
 }
 
 // move copies the event to the target calendar, then deletes the original.
@@ -674,16 +696,30 @@ func (s *Service) findOut(ctx context.Context, p Proposal) (again bool, found he
 		_, err = s.finish(ctx, p, Failed, "the calendar no longer exists", nil)
 		return false, held{}, err
 	}
+	if p.Operation == OpDelete {
+		ref, scope, started, err := s.lastExecution(ctx, p.ID)
+		if err != nil {
+			return false, held{}, err
+		}
+		// A delete of occurrences changes the event and keeps it.
+		if scope == "" || scope == calendar.ScopeEntireSeries {
+			again, err = s.findDelete(ctx, p, cal, ref, started)
+			return again, held{}, err
+		}
+	}
 	prov, err := s.provider(ctx, cal)
 	if err != nil {
-		return false, held{}, err
+		if p.Operation == OpCreate {
+			return false, held{}, err
+		}
+		return false, held{}, s.cannotTell(ctx, p, cal, err)
 	}
-	ctx, cancel := context.WithTimeout(ctx, applyTimeout)
+	asked, cancel := context.WithTimeout(ctx, applyTimeout)
 	defer cancel()
 	newID := NewID(p.ID)
 	switch p.Operation {
 	case OpCreate:
-		obj, err := prov.Find(ctx, cal.ProviderID, newID)
+		obj, err := prov.Find(asked, cal.ProviderID, newID)
 		if err != nil {
 			return false, held{}, err
 		}
@@ -697,12 +733,10 @@ func (s *Service) findOut(ctx context.Context, p Proposal) (again bool, found he
 		// sync brings. Whether it was our change is told by the content.
 		pl, err := s.plan(ctx, p.Request, p.Proposed)
 		if err == nil && pl.before != nil && calendar.ContentHash(pl.before) == p.baseHash {
-			obj, gerr := prov.Get(ctx, cal.ProviderID, pl.object.Ref)
+			obj, gerr := prov.Get(asked, cal.ProviderID, pl.object.Ref)
 			switch {
-			case provider.KindOf(gerr) == provider.KindNotFound && p.Operation == OpDelete && pl.scope == "":
-				return false, held{}, s.resolvedDelete(ctx, p, cal, pl.object.Ref)
 			case gerr != nil:
-				return false, held{}, gerr
+				return false, held{}, s.cannotTell(ctx, p, cal, gerr)
 			case obj.ETag == pl.object.ETag:
 				return true, held{}, nil
 			default:
@@ -714,10 +748,63 @@ func (s *Service) findOut(ctx context.Context, p Proposal) (again bool, found he
 	}
 }
 
+// cannotTell handles an update, a response or a delete of occurrences whose
+// outcome the provider does not tell: it returns cause to have the reconciler
+// ask again, until giveUp has passed since the last attempt.
+func (s *Service) cannotTell(ctx context.Context, p Proposal, cal catalog.Calendar, cause error) error {
+	_, _, started, err := s.lastExecution(ctx, p.ID)
+	if err != nil {
+		return err
+	}
+	if ctx.Err() != nil || s.Now().Sub(sqlitedb.FromMillis(started)) < giveUp {
+		return cause
+	}
+	return s.endUnfinished(ctx, p, Failed, fmt.Sprintf("the outcome could not be confirmed: %v; check the event in %s", cause, cal.Alias))
+}
+
+// lastExecution tells what the latest attempt to write a proposal asked of the
+// provider, and when it started (in milliseconds).
+func (s *Service) lastExecution(ctx context.Context, proposalID string) (ref, scope string, started int64, err error) {
+	err = s.st.Read().QueryRowContext(ctx, `SELECT provider_ref, coalesce(json_extract(request, '$.scope'), ''), started_at
+		FROM change_executions WHERE proposal_id = ? ORDER BY started_at DESC LIMIT 1`, proposalID).Scan(&ref, &scope, &started)
+	return ref, scope, started, err
+}
+
+// findDelete is findOut for the delete of an event or a whole series. An event
+// that is gone makes it applied. While the provider cannot tell, it asks again,
+// until giveUp has passed since the last attempt.
+func (s *Service) findDelete(ctx context.Context, p Proposal, cal catalog.Calendar, ref string, started int64) (again bool, err error) {
+	asked, cancel := context.WithTimeout(ctx, applyTimeout)
+	defer cancel()
+	var at presence
+	var obj *provider.Object
+	prov, err := s.provider(asked, cal)
+	if err == nil {
+		at, obj, err = locate(asked, prov, cal, ref)
+	}
+	switch at {
+	case gone:
+		return false, s.resolvedDelete(ctx, p, cal, ref)
+	case there:
+		// The delete is conditional on the ETag: it is written again only
+		// when the event is as it was.
+		pl, err := s.plan(ctx, p.Request, p.Proposed)
+		if err == nil && pl.before != nil && calendar.ContentHash(pl.before) == p.baseHash && obj.ETag == pl.object.ETag {
+			return true, nil
+		}
+		return false, s.endUnfinished(ctx, p, Stale, "the event changed and is still in "+cal.Alias)
+	default:
+		if ctx.Err() != nil || s.Now().Sub(sqlitedb.FromMillis(started)) < giveUp {
+			return false, err
+		}
+		return false, s.endUnfinished(ctx, p, Failed, fmt.Sprintf("the outcome could not be confirmed: %v; the event may still be in %s", err, cal.Alias))
+	}
+}
+
 // findMove is findOut for a move. With the copy made and the original gone, the
 // move is complete. With the event in neither calendar there is nothing to
 // write: someone deleted it. While the providers cannot tell, it asks again,
-// until moveGiveUp has passed since the last attempt.
+// until giveUp has passed since the last attempt.
 func (s *Service) findMove(ctx context.Context, p Proposal) (again bool, found held, err error) {
 	cal, err := s.cat.Calendar(ctx, p.CalendarID)
 	if apperr.CodeOf(err) == apperr.CodeNotFound {
@@ -725,35 +812,33 @@ func (s *Service) findMove(ctx context.Context, p Proposal) (again bool, found h
 		if p.Target != "" {
 			reason += fmt.Sprintf("; check %s for a copy", p.Target)
 		}
-		return false, held{}, s.endMove(ctx, p, Failed, reason)
+		return false, held{}, s.endUnfinished(ctx, p, Failed, reason)
 	}
 	if err != nil {
 		return false, held{}, err
 	}
 	target, err := s.cat.Calendar(ctx, p.TargetID)
 	if apperr.CodeOf(err) == apperr.CodeNotFound {
-		return false, held{}, s.endMove(ctx, p, Failed, fmt.Sprintf("the target calendar no longer exists; check %s for the event", cal.Alias))
+		return false, held{}, s.endUnfinished(ctx, p, Failed, fmt.Sprintf("the target calendar no longer exists; check %s for the event", cal.Alias))
 	}
 	if err != nil {
 		return false, held{}, err
 	}
-	var ref string
-	var started int64
-	if err := s.st.Read().QueryRowContext(ctx, `SELECT provider_ref, started_at FROM change_executions WHERE proposal_id = ? ORDER BY started_at DESC LIMIT 1`,
-		p.ID).Scan(&ref, &started); err != nil {
+	ref, _, started, err := s.lastExecution(ctx, p.ID)
+	if err != nil {
 		return false, held{}, err
 	}
 	h := s.look(ctx, p, cal, target, ref)
 	switch {
 	case !h.known():
-		if ctx.Err() != nil || s.Now().Sub(sqlitedb.FromMillis(started)) < moveGiveUp {
+		if ctx.Err() != nil || s.Now().Sub(sqlitedb.FromMillis(started)) < giveUp {
 			return false, held{}, h.err
 		}
-		return false, held{}, s.endMove(ctx, p, Failed, fmt.Sprintf("the outcome could not be confirmed: %v; %s", h.err, mayBeInBoth(cal.Alias, target.Alias)))
+		return false, held{}, s.endUnfinished(ctx, p, Failed, fmt.Sprintf("the outcome could not be confirmed: %v; %s", h.err, mayBeInBoth(cal.Alias, target.Alias)))
 	case h.moved():
 		return false, held{}, s.moved(ctx, p, cal, target, ref, *h.copy)
 	case h.original == gone:
-		return false, held{}, s.endMove(ctx, p, Stale, inNeither(cal.Alias, target.Alias))
+		return false, held{}, s.endUnfinished(ctx, p, Stale, inNeither(cal.Alias, target.Alias))
 	case h.copied == there:
 		// Both exist: store the copy and retry the (conditional) delete.
 		if err := s.storeCopy(ctx, p, target, *h.copy); err != nil {
@@ -763,8 +848,8 @@ func (s *Service) findMove(ctx context.Context, p Proposal) (again bool, found h
 	return true, h, nil
 }
 
-// endMove finishes an applying move together with its open executions.
-func (s *Service) endMove(ctx context.Context, p Proposal, to Status, msg string) error {
+// endUnfinished finishes an applying change together with its open executions.
+func (s *Service) endUnfinished(ctx context.Context, p Proposal, to Status, msg string) error {
 	ctx = context.WithoutCancel(ctx)
 	return s.st.Tx(ctx, "proposal."+string(to), func(tx *sqlitedb.Tx) error {
 		if _, err := tx.ExecContext(ctx, `UPDATE change_executions SET state = 'failed', error = ?, finished_at = ?

@@ -284,9 +284,18 @@ func TestLocateNeedsAReadableCalendar(t *testing.T) {
 	if obj, err := c.Locate(t.Context(), "primary", "kept"); err != nil || obj == nil {
 		t.Errorf("kept, not found once: %v, %v", obj, err)
 	}
-	f.role = "freeBusyReader"
-	if obj, err := c.Locate(t.Context(), "primary", "missing"); err == nil || obj != nil {
-		t.Errorf("with free/busy access: %v, %v", obj, err)
+	for _, role := range []string{"reader", "writer"} {
+		f.role = role
+		if obj, err := c.Locate(t.Context(), "primary", "missing"); err != nil || obj != nil {
+			t.Errorf("as %s: %v, %v", role, obj, err)
+		}
+	}
+	// Roles that cannot read events, or are not known to.
+	for _, role := range []string{"freeBusyReader", "none", "writerWithoutPrivateAccess", ""} {
+		f.role = role
+		if obj, err := c.Locate(t.Context(), "primary", "missing"); err == nil || obj != nil {
+			t.Errorf("with the role %q: %v, %v", role, obj, err)
+		}
 	}
 }
 

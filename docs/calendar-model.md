@@ -214,11 +214,15 @@ the series has ended early and the error says so.
 | Scope | Google (`internal/provider/google`) | CalDAV (`internal/provider/caldav`) |
 | --- | --- | --- |
 | `entire_series` update | `PATCH` the master with only the changed fields, `If-Match` its ETag. | Rewrite the master component's changed properties, `PUT` with `If-Match`. |
-| `entire_series` delete | `DELETE` the master (`If-Match` when the target is the master); already gone counts as done. | `DELETE` the object with `If-Match`; 404 counts as done. |
+| `entire_series` delete | `DELETE` the master (`If-Match` when the target is the master); already gone counts as done. | `DELETE` the object with `If-Match`; already gone counts as done. |
 | `this_occurrence` update | `PATCH` the instance `<series id>_<recurrence key>` (Google's deterministic instance ID), or the override object itself with its ETag. | Update the existing override, or add one copied from the master (without `RRULE`/`RDATE`/`EXDATE`) with a `RECURRENCE-ID` in the form of the master's `DTSTART`; `PUT` with `If-Match`. |
 | `this_occurrence` delete | `PATCH` the instance to `status: cancelled`. | Remove the override and add an `EXDATE` to the master, bump `SEQUENCE`; `PUT` with `If-Match`. |
 | `this_and_future` update | `PATCH` the master's recurrence to the head, then insert a new event with the tail. | Write the head into the master, drop overrides at or after the cut, `PUT`; then create a new object with UID `<new id>@chronicle` for the tail. |
 | `this_and_future` delete | `PATCH` the master's recurrence to the head. | Write the head and drop later overrides, `PUT`. |
+
+An answer of "not found" to the delete of an event or a whole series does not
+show that it is gone, as a calendar that is out of reach answers the same; see
+[deletes](mcp.md#outcomes).
 
 ### Answering invitations
 

@@ -49,6 +49,12 @@ generated from Conventional Commits by the release workflow.
   may be in both calendars. A half-done move whose original changed, or whose calendar takes no changes, names both
   calendars too. An unfinished move that Chronicle finds with original and copy both gone writes nothing and ends
   `stale`.
+- A delete answered with "not found" removes the event only when it is known to be gone: Google has it as cancelled, or
+  its calendar can be read without it. While the calendar cannot be read, the delete stays `applying`; an hour after the
+  last attempt it ends `failed`, says that the event may still be in the calendar, and can be retried. A delete whose
+  answer was lost follows the same rule.
+- An update, a response or a delete of occurrences whose answer was lost ends `failed` an hour after the last attempt
+  when the provider cannot tell what became of the event.
 - In a move, an event counts as gone only when Google has it as cancelled or its calendar can be read without it. While
   a calendar of an unfinished move cannot be read, the move stays `applying`; an hour after the last attempt it ends
   `failed`, says that the event may be in both calendars, and can be retried.

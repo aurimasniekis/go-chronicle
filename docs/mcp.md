@@ -303,8 +303,9 @@ be in both calendars. A move whose copy was deleted at Google ends `stale`, or
 A provider can carry out a step of a move and still answer with an error, so
 after an error answer Chronicle asks what both calendars hold. The original and
 the copy are each there, gone or unknown. An event is gone when Google has it as
-cancelled, or when it is not found while its calendar can be read; a calendar
-that is out of reach leaves it unknown.
+cancelled, or when it is not found while its calendar can be read (at Google, by
+an account with the role `reader`, `writer` or `owner`); a calendar that is out
+of reach leaves it unknown.
 
 | Original | Copy | The move ends |
 | --- | --- | --- |
@@ -326,6 +327,34 @@ that is out of reach leaves it unknown.
   nothing. A person's retry of a failed move writes the event to the target
   calendar unless the copy is there or was deleted at Google. It makes no second
   copy.
+
+A provider also answers "not found" to the delete of an event, or of a whole
+series, in a calendar that cannot be read. Chronicle then asks whether the event
+is there, gone or unknown, and does the same for such a delete whose answer was
+lost:
+
+| Event | The delete ends |
+| --- | --- |
+| gone | `applied` |
+| there | `failed`; the event is still in its calendar. After a lost answer it is written again, or ends `stale` if the event changed |
+| unknown | stays `applying` and Chronicle asks again; an hour after the last attempt it ends `failed`, says that the event may still be in the calendar, and can be retried |
+
+Until the event is known to be gone, the delete does not remove it from
+Chronicle.
+
+An update, a response or a delete of occurrences whose answer was lost stays
+`applying` while the provider cannot tell what became of the event. An hour
+after the last attempt it ends `failed`, says that the outcome could not be
+confirmed, and can be retried. Check the event before you retry it. A retry is
+`stale` when the stored event has changed or the provider refuses the old
+version of it; otherwise the same values are written.
+
+Some CalDAV servers hide a single private event of a shared calendar from an
+account that may not see it: reading it answers "not found" and the calendar's
+listing leaves it out, which looks like a deletion. A delete of such an event
+ends `applied` although the event still exists. A move ends `applied` with the
+copy in the target calendar and the hidden original still in its calendar, so
+the event is in both. A synchronization removes such an event from Chronicle too.
 
 <!-- #endregion outcomes -->
 

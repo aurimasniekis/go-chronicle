@@ -35,22 +35,24 @@ import (
 
 // Webhook is an outbound HTTP destination for events.
 type Webhook struct {
-	ID          string    `json:"id"`
-	Slug        string    `json:"slug"`
-	Name        string    `json:"name"`
-	URL         string    `json:"url"`
-	Enabled     bool      `json:"enabled"`
-	Calendars   []string  `json:"calendars" doc:"Calendar IDs; empty: every calendar that publishes"`
-	EventTypes  []string  `json:"event_types" doc:"Event names or patterns such as event.* or proposal.applied; empty: all"`
-	Privacy     string    `json:"privacy" enum:"busy,basic,full" doc:"Most a delivery reveals; the calendar's own level still applies"`
-	SecretHint  string    `json:"secret_hint"`
-	TimeoutS    int       `json:"timeout_s"`
-	MaxAttempts int       `json:"max_attempts"`
-	LastStatus  string    `json:"last_status"`
-	LastAt      time.Time `json:"last_delivery_at"`
-	CreatedAt   time.Time `json:"created_at"`
-	UpdatedAt   time.Time `json:"updated_at"`
-	Version     int64     `json:"version"`
+	ID            string    `json:"id"`
+	Slug          string    `json:"slug"`
+	Name          string    `json:"name"`
+	URL           string    `json:"url"`
+	Enabled       bool      `json:"enabled"`
+	Calendars     []string  `json:"calendars" doc:"Calendar IDs; empty: every calendar that publishes"`
+	EventTypes    []string  `json:"event_types" doc:"Event names or patterns such as event.* or proposal.applied; empty: all"`
+	Privacy       string    `json:"privacy" enum:"busy,basic,full" doc:"Most a delivery reveals; the calendar's own level still applies"`
+	SecretHint    string    `json:"secret_hint"`
+	TimeoutS      int       `json:"timeout_s"`
+	MaxAttempts   int       `json:"max_attempts"`
+	LastStatus    string    `json:"last_status"`
+	LastAt        time.Time `json:"last_delivery_at"`
+	CreatedBy     string    `json:"created_by" doc:"ID of the user who created it, an API token's owner included; empty when unknown. It is turned off when that account is disabled or deleted."`
+	CreatedByName string    `json:"created_by_name" doc:"Username of the creator; empty when unknown or the account is deleted"`
+	CreatedAt     time.Time `json:"created_at"`
+	UpdatedAt     time.Time `json:"updated_at"`
+	Version       int64     `json:"version"`
 	// ETag is the tag to send as If-Match when changing this version.
 	humakit.ETagField
 }
@@ -112,14 +114,14 @@ func (w *Webhooks) Wake() {
 }
 
 const webhookCols = `id, slug, name, url, enabled, calendars, event_types, privacy, secret_hint, timeout_s, max_attempts, last_status,
-	last_delivery_at, created_at, updated_at, version`
+	last_delivery_at, created_at, updated_at, version, created_by, coalesce((SELECT username FROM users WHERE users.id = created_by), '')`
 
 func scanWebhook(r interface{ Scan(...any) error }) (Webhook, error) {
 	var h Webhook
 	var cals, types string
 	var last, created, updated int64
 	err := r.Scan(&h.ID, &h.Slug, &h.Name, &h.URL, &h.Enabled, &cals, &types, &h.Privacy, &h.SecretHint, &h.TimeoutS, &h.MaxAttempts, &h.LastStatus,
-		&last, &created, &updated, &h.Version)
+		&last, &created, &updated, &h.Version, &h.CreatedBy, &h.CreatedByName)
 	if err != nil {
 		return h, err
 	}
@@ -248,9 +250,9 @@ func (w *Webhooks) Create(ctx context.Context, in WebhookInput) (Webhook, string
 	types, _ := json.Marshal(in.EventTypes)
 	err = w.st.Tx(ctx, "webhook.create", func(tx *sqlitedb.Tx) error {
 		_, err := tx.ExecContext(ctx, `INSERT INTO webhooks (id, slug, name, url, enabled, calendars, event_types, privacy, secret, secret_hint, timeout_s,
-			max_attempts, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			max_attempts, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			id, in.Slug, in.Name, in.URL, in.Enabled, string(cals), string(types), in.Privacy, sealed, secret[len(secret)-4:], in.TimeoutS, in.MaxAttempts,
-			tx.NowMillis(), tx.NowMillis())
+			store.CreatorID(ctx), tx.NowMillis(), tx.NowMillis())
 		if err != nil {
 			if strings.Contains(err.Error(), "UNIQUE") {
 				return apperr.New(apperr.CodeConflict, "the slug %q is taken", in.Slug)
@@ -307,6 +309,11 @@ func (w *Webhooks) Update(ctx context.Context, ref string, in WebhookInput, chec
 		if !ok {
 			return apperr.New(apperr.CodeConflict, "the webhook changed meanwhile; reload and try again")
 		}
+		if cur.Enabled && !in.Enabled {
+			if err := dropQueued(ctx, tx, cur.ID); err != nil {
+				return err
+			}
+		}
 		return w.st.Record(ctx, tx, store.Change{Kind: "webhook", Action: "update", ID: cur.ID, Name: in.Name, Version: cur.Version + 1,
 			Details: map[string]any{"url": redactURL(in.URL), "enabled": in.Enabled, "event_types": in.EventTypes, "privacy": in.Privacy}})
 	})
@@ -314,6 +321,42 @@ func (w *Webhooks) Update(ctx context.Context, ref string, in WebhookInput, chec
 		return cur, err
 	}
 	return w.Get(ctx, cur.ID)
+}
+
+// errDisabled is the last_error of deliveries dropped because their webhook is
+// turned off.
+const errDisabled = "the webhook is disabled"
+
+// dropQueued stops the deliveries a webhook that is turned off has waiting, so
+// turning it on again does not send them.
+func dropQueued(ctx context.Context, tx *sqlitedb.Tx, webhookID string) error {
+	_, err := tx.ExecContext(ctx, `UPDATE webhook_deliveries SET status = 'dead', last_error = ?
+		WHERE webhook_id = ? AND status IN ('pending', 'failed')`, errDisabled, webhookID)
+	return err
+}
+
+// DisableCreatedTx implements identity.Creations: the webhooks a user created
+// receive nothing, queued deliveries included, until someone turns them on
+// again.
+func (w *Webhooks) DisableCreatedTx(ctx context.Context, tx *sqlitedb.Tx, userID, reason string) error {
+	rows, err := tx.QueryContext(ctx, `SELECT id, name, version FROM webhooks WHERE created_by = ? AND enabled = 1 ORDER BY id`, userID)
+	list, err := store.Collect(rows, err, func(r *sql.Rows) (h Webhook, err error) { return h, r.Scan(&h.ID, &h.Name, &h.Version) })
+	if err != nil {
+		return err
+	}
+	for _, h := range list {
+		if _, err := tx.ExecContext(ctx, `UPDATE webhooks SET enabled = 0, updated_at = ?, version = version + 1 WHERE id = ?`, tx.NowMillis(), h.ID); err != nil {
+			return err
+		}
+		if err := dropQueued(ctx, tx, h.ID); err != nil {
+			return err
+		}
+		if err := w.st.Record(ctx, tx, store.Change{Kind: "webhook", Action: "disable", ID: h.ID, Name: h.Name, Version: h.Version + 1,
+			Details: map[string]any{"reason": reason, "created_by": userID}}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // RotateSecret replaces the signing secret and returns the new one.
@@ -505,17 +548,23 @@ func (w *Webhooks) deliver(ctx context.Context, id string) (bool, error) {
 	var attempts, timeout, maxAttempts int
 	var hookURL string
 	var enabled bool
+	// Only a delivery still queued is sent: it may have been dropped or sent
+	// since the caller picked it.
 	err := w.st.Read().QueryRowContext(ctx, `SELECT d.webhook_id, d.event_id, d.event_type, d.payload, d.attempts, h.url, h.secret, h.timeout_s,
-		h.max_attempts, h.enabled FROM webhook_deliveries d JOIN webhooks h ON h.id = d.webhook_id WHERE d.id = ?`, id).
+		h.max_attempts, h.enabled FROM webhook_deliveries d JOIN webhooks h ON h.id = d.webhook_id
+		WHERE d.id = ? AND d.status IN ('pending', 'failed')`, id).
 		Scan(&hookID, &eventID, &eventType, &payload, &attempts, &hookURL, &sealed, &timeout, &maxAttempts, &enabled)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
 	if err != nil {
 		return false, err
 	}
 	if !enabled {
 		// Turned off after the delivery was queued: nothing is sent, and the
 		// delivery stops instead of being retried.
-		_, err := w.st.Write().ExecContext(ctx, `UPDATE webhook_deliveries SET status = 'dead', last_error = 'the webhook is disabled'
-			WHERE id = ? AND status IN ('pending', 'failed')`, id)
+		_, err := w.st.Write().ExecContext(ctx, `UPDATE webhook_deliveries SET status = 'dead', last_error = ?
+			WHERE id = ? AND status IN ('pending', 'failed')`, errDisabled, id)
 		return false, err
 	}
 	secret, err := w.st.Keys.Open(store.KeySecret, secretContext(hookID), sealed)
@@ -582,8 +631,9 @@ func (w *Webhooks) deliver(ctx context.Context, id string) (bool, error) {
 			if len(msg) > 300 {
 				msg = msg[:300]
 			}
+			// A delivery dropped during the attempt is not queued again.
 			if _, err := tx.ExecContext(ctx, `UPDATE webhook_deliveries SET status = ?, attempts = ?, response_status = ?, duration_ms = ?, last_error = ?,
-				next_attempt_at = ? WHERE id = ?`, st, attempts, status, dur, msg, now+backoff.Milliseconds(), id); err != nil {
+				next_attempt_at = ? WHERE id = ? AND status IN ('pending', 'failed')`, st, attempts, status, dur, msg, now+backoff.Milliseconds(), id); err != nil {
 				return err
 			}
 		}

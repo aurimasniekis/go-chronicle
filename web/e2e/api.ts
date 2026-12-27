@@ -9,9 +9,9 @@ export interface Admin {
   update: <T extends object>(path: string, change: (cur: T) => unknown) => Promise<T>
 }
 
-export async function admin(baseURL: string): Promise<Admin> {
+export async function admin(baseURL: string, who: { username: string; password: string } = ADMIN): Promise<Admin> {
   const ctx = await request.newContext({ baseURL, extraHTTPHeaders: { Origin: baseURL } })
-  const login = await ctx.post('/api/v1/auth/login', { data: ADMIN })
+  const login = await ctx.post('/api/v1/auth/login', { data: who })
   if (!login.ok()) throw new Error(`sign-in: ${login.status()} ${await login.text()}`)
   const csrf = ((await login.json()) as { csrf_token: string }).csrf_token
   const call: Admin['call'] = async (method, path, body, ifMatch) => {

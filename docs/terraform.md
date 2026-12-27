@@ -247,6 +247,8 @@ OAuth client secret. Changing the `pulse` section needs `publishing:manage`; the
   error names the field.
 - **Drift.** A change made in the web app or the API shows in the next plan, and `apply` puts the configuration back.
   A client, webhook or settings section removed elsewhere is created again.
+  That covers clients and webhooks turned off because the account that created them, such as the owner of Terraform's
+  API token, was disabled or deleted: `apply` turns them on unless `enabled = false`.
 - **Secrets you give** (Pulse's credentials, Google's client secret) are write-only: `secret_wo` needs Terraform 1.11 or
   later. Terraform sends it and never stores it. Chronicle takes it when the resource is created and whenever
   `secret_version` changes, so raise it to send a new value. Creating a `pulse` or `google` section without

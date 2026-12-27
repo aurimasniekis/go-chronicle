@@ -26,8 +26,9 @@ const (
 	releasedMCPToken = "chronicle_mcp_w_VCA7VcDL6ojfjclUK-6yqumyfKjp-9Mb7paEfKajY"
 )
 
-// A database from the last release opens without changing its rows, ends up
-// with the schema of a new one, and keeps its audit chain and credentials.
+// A database from the last release opens without losing rows, ends up with the
+// schema of a new one, and keeps its audit chain and credentials. MCP clients
+// and webhooks get their creator from its audit log, where it names one.
 func TestUpgradeFromReleasedDatabase(t *testing.T) {
 	var path string
 	var before map[string]int
@@ -37,8 +38,25 @@ func TestUpgradeFromReleasedDatabase(t *testing.T) {
 		before = loadReleasedDatabase(t, path)
 	})
 
+	for name, want := range map[string][2]string{"Fixture agent": {"usr_01mavdrwrtzpxkh8ne3cpykznf", apptest.AdminName}, "Unrecorded agent": {}} {
+		var got createdItem
+		s.WithToken(releasedAPIToken).Want(http.StatusOK, "GET", "/api/v1/mcp-clients/"+strings.ToLower(strings.ReplaceAll(name, " ", "-")), nil, &got)
+		if got.Name != name || !got.Enabled || [2]string{got.CreatedBy, got.CreatedByName} != want {
+			t.Errorf("%s: %+v, want it on and created by %q", name, got, want)
+		}
+	}
+	var hook createdItem
+	s.WithToken(releasedAPIToken).Want(http.StatusOK, "GET", "/api/v1/webhooks/unrecorded-hook", nil, &hook)
+	if !hook.Enabled || hook.CreatedBy != "" {
+		t.Errorf("webhook: %+v, want it on and without a creator", hook)
+	}
+
 	db := openSQLite(t, path)
 	for table, n := range rowCounts(t, db) {
+		if table == "schema_migrations" { // one row more for every migration since
+			delete(before, table)
+			continue
+		}
 		if was, ok := before[table]; ok && n != was {
 			t.Errorf("table %s: %d rows, had %d", table, n, was)
 		}
@@ -90,6 +108,10 @@ func loadReleasedDatabase(t *testing.T, path string) map[string]int {
 		}
 	}
 	exec(releasedDatabase)
+	// Two whose creation the audit log does not hold.
+	exec(`INSERT INTO mcp_clients (id, slug, name, created_at, updated_at) VALUES ('mcp_unrecorded', 'unrecorded-agent', 'Unrecorded agent', 1, 1)`)
+	exec(`INSERT INTO webhooks (id, slug, name, url, secret, created_at, updated_at)
+		VALUES ('whk_unrecorded', 'unrecorded-hook', 'Unrecorded hook', 'https://hooks.example.com/', x'00', 1, 1)`)
 	now, later := time.Now().UnixMilli(), time.Now().Add(time.Hour).UnixMilli()
 	exec(`UPDATE auth_sessions SET auth_at = ?, created_at = ?, last_seen_at = ?, expires_at = ? WHERE revoked_at = 0`, now, now, now, later)
 	exec(`UPDATE auth_api_tokens SET expires_at = ? WHERE expires_at <> 0`, later)

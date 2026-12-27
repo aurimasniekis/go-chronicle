@@ -7,6 +7,8 @@ interface ConfirmDialogProps {
   onOpenChange: (open: boolean) => void
   title: string
   description?: React.ReactNode
+  /** What the action affects, below the description. */
+  children?: React.ReactNode
   confirmLabel: string
   cancelLabel?: string
   tone?: 'default' | 'danger'
@@ -15,7 +17,7 @@ interface ConfirmDialogProps {
 }
 
 /** ConfirmDialog asks before a destructive or irreversible action. Focus starts on the cancel button, so Enter never confirms. */
-export function ConfirmDialog({ open, onOpenChange, title, description, confirmLabel, cancelLabel = 'Cancel', tone = 'default', onConfirm }: ConfirmDialogProps) {
+export function ConfirmDialog({ open, onOpenChange, title, description, confirmLabel, cancelLabel = 'Cancel', tone = 'default', children, onConfirm }: ConfirmDialogProps) {
   const [busy, setBusy] = React.useState(false)
   const cancelRef = React.useRef<HTMLButtonElement>(null)
   const run = async () => {
@@ -38,7 +40,8 @@ export function ConfirmDialog({ open, onOpenChange, title, description, confirmL
           cancelRef.current?.focus()
         }}
       >
-        <DialogFooter className="mt-2">
+        {children}
+        <DialogFooter className={children ? undefined : 'mt-2'}>
           <Button ref={cancelRef} onClick={() => onOpenChange(false)} disabled={busy}>
             {cancelLabel}
           </Button>

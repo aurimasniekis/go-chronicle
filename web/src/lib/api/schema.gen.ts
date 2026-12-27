@@ -1209,7 +1209,7 @@ export interface paths {
         get: operations["get-user"];
         /**
          * Update a user
-         * @description A new password or disabling the account ends its sessions.
+         * @description A new password or disabling the account ends its sessions and revokes its API tokens for good. Disabling it also turns off the MCP clients and webhooks it created (`created_by`); enabling it again leaves them off.
          *
          *     Requires `users:manage`.
          */
@@ -1217,7 +1217,9 @@ export interface paths {
         post?: never;
         /**
          * Delete a user
-         * @description Requires `users:manage`.
+         * @description Ends its sessions, revokes its API tokens and turns off the MCP clients and webhooks it created (`created_by`).
+         *
+         *     Requires `users:manage`.
          */
         delete: operations["delete-user"];
         options?: never;
@@ -1236,7 +1238,7 @@ export interface paths {
         put?: never;
         /**
          * Turn a user's second factor off
-         * @description Ends the user's sessions.
+         * @description Ends the user's sessions and revokes their API tokens for good.
          *
          *     Requires `users:manage`.
          */
@@ -1714,6 +1716,10 @@ export interface components {
             account_grants: components["schemas"]["ClientsAccountGrant"][] | null;
             /** Format: date-time */
             created_at: string;
+            /** @description ID of the user who created it, an API token's owner included; empty when unknown. It is turned off when that account is disabled or deleted. */
+            created_by: string;
+            /** @description Username of the creator; empty when unknown or the account is deleted */
+            created_by_name: string;
             description: string;
             enabled: boolean;
             /** @description Entity tag of this version: send it as If-Match when updating */
@@ -2223,6 +2229,10 @@ export interface components {
             calendars: string[] | null;
             /** Format: date-time */
             created_at: string;
+            /** @description ID of the user who created it, an API token's owner included; empty when unknown. It is turned off when that account is disabled or deleted. */
+            created_by: string;
+            /** @description Username of the creator; empty when unknown or the account is deleted */
+            created_by_name: string;
             enabled: boolean;
             /** @description Entity tag of this version: send it as If-Match when updating */
             etag?: string;

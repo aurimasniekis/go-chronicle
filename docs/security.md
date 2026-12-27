@@ -146,6 +146,9 @@ accepted elsewhere.
   keys; neither is accepted by the other API.
 - Client tokens are shown once, can expire (`ttl_days`), are revoked
   individually, and are all revoked when the client is deleted.
+- A person's API tokens are revoked for good when the account is disabled or
+  deleted, or an administrator resets its password or two-factor. People who
+  change their own password keep theirs.
 - Unknown, revoked, expired and disabled-client tokens all produce the same
   `401`, so a caller cannot tell them apart.
 
@@ -171,6 +174,30 @@ Authentication is go-x `auth/webapi` (`internal/app/app.go`):
   stored in the database.
 - Session cookie `chronicle_session`: `HttpOnly`, `Secure` when the external
   URL is https, 30-day absolute and 7-day idle lifetime.
+
+### When an account's access ends
+
+What an administrator does to an account also ends what works on its behalf
+(`internal/identity/users.go`), in one transaction with the audit entries:
+
+| Change | Sessions | API tokens | MCP clients and webhooks it created |
+| --- | --- | --- | --- |
+| Account disabled or deleted | end | revoked | turned off |
+| Password or two-factor reset by an administrator | end | revoked | unchanged |
+
+- MCP clients and webhooks are turned off at the moment the account is disabled
+  or deleted. Saving an account that is already disabled turns nothing off.
+- Enabling the account again brings none of it back: the user signs in and
+  issues new API tokens, and MCP clients and webhooks stay off until someone
+  turns them on.
+- The creator is the signed-in user, or the owner of the API token used, when
+  the client or webhook was made (Terraform included). It is shown in the web app
+  and as `created_by` and `created_by_name` in the API. Those from before
+  Chronicle stored the creator take it from the audit log; where the log does
+  not tell, the creator is unknown and they keep running.
+- Each one turned off is logged as `mcp_client.disable` or `webhook.disable`.
+- The web app lists what will be turned off before an account is disabled or
+  deleted.
 
 ## CSRF and browser hardening
 

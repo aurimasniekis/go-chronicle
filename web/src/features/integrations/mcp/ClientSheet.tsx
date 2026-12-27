@@ -22,6 +22,7 @@ import type { Calendar } from '@/lib/api/types'
 import { formatCount, formatDate, formatDateTime } from '@/lib/format'
 import { useAppMutation } from '@/lib/mutation'
 import { useCan } from '@/lib/session'
+import { creatorLabel } from '../creator'
 import { ACCESS, ceilingOf, effectiveAccess, toolLabel, type GrantChoice } from './access'
 import { EffectiveBadge, RequestsTable } from './parts'
 import type { McpClient, McpToken } from './queries'
@@ -97,6 +98,7 @@ function Details({ client: c, manage, onDelete }: { client: McpClient; manage: b
           { label: 'Last used', value: set(c.last_used_at) ? <RelativeTime value={c.last_used_at} /> : 'Never' },
           { label: 'Requests', value: formatCount(c.request_count) },
           { label: 'Added', value: formatDateTime(c.created_at) },
+          { label: 'Created by', value: creatorLabel(c) },
           { label: 'ID', value: c.id, mono: true },
         ]}
       />

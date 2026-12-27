@@ -28,6 +28,9 @@ Authorization: Bearer chronicle_mcp_<secret>
 - Unknown, revoked or expired tokens, disabled clients and clients past
   their `expires_at` all get the same `401` (`WWW-Authenticate: Bearer
   realm="chronicle", error="invalid_token"`).
+- A client is turned off when the account that created it is disabled or
+  deleted, and stays off until someone turns it on
+  ([security](security.md#when-an-accounts-access-ends)).
 - Client tokens live in their own tables (`mcp_auth_*`) and are digested
   with their own key: they are never accepted by the admin API, and people's
   API tokens are not accepted here.

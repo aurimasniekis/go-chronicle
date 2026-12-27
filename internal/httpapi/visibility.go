@@ -31,11 +31,11 @@ var visibility = map[string]rbac.Permission{
 	"published_event": identity.PublishingRead,
 }
 
-// MaySee reports whether the caller may learn that a resource of this kind
-// changed. An unknown kind is visible to nobody.
-func MaySee(ctx context.Context, kind string) bool {
+// MaySee reports whether a caller who holds have may learn that a resource of
+// this kind changed. An unknown kind is visible to nobody.
+func MaySee(have []rbac.Permission, kind string) bool {
 	perm, ok := visibility[kind]
-	return ok && Can(perm).Check(ctx) == nil
+	return ok && rbac.Covers(have, []rbac.Permission{perm})
 }
 
 // sessionOf returns the user and browser session of the caller ("" for API

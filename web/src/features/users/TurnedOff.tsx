@@ -43,7 +43,7 @@ export function TurnedOff({ user }: { user: User }) {
     if (items.length === 0) return <Notice>No MCP client or webhook is turned off: none that is on was created by {user.username}.</Notice>
     return (
       <Notice tone="warning">
-        <p>This turns off what {user.username} created. It stays off until someone turns it on:</p>
+        <p>This turns off what {user.username} created ({items.length}). It stays off until someone turns it on:</p>
         {/* eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- a long list scrolls, so it takes the keyboard */}
         <ul aria-label="Turned off" tabIndex={0} className="mt-1 max-h-40 list-disc overflow-y-auto pl-5">
           {items.map((i) => (

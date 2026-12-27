@@ -896,6 +896,16 @@ func (s *Service) liveTx(ctx context.Context, tx *sqlitedb.Tx, clientID, tokenID
 	return c, nil, err
 }
 
+// Live tells why c, as Authenticate returned it, or the token it came with does
+// not work now; nil when both do. It decides as the confirmation of ForCaller.
+func (s *Service) Live(ctx context.Context, c Client) (ended *Ended, err error) {
+	err = s.st.ReadTx(ctx, "mcp_client.live", func(tx *sqlitedb.Tx) error {
+		_, ended, err = s.liveTx(ctx, tx, c.ID, c.tokenID)
+		return err
+	})
+	return ended, err
+}
+
 // ForCaller marks the writes made with ctx as those of c, which called tool.
 // store.Store.Tx then confirms, in the transaction, that the client and its
 // token work and that the client may use the tool.

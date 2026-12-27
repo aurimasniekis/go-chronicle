@@ -2,6 +2,7 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -35,7 +36,6 @@ import (
 	"github.com/aurimasniekis/go-x/metrics"
 	"github.com/aurimasniekis/go-x/outbox"
 	"github.com/aurimasniekis/go-x/ratelimit"
-	"github.com/aurimasniekis/go-x/sse"
 
 	"github.com/aurimasniekis/go-chronicle/internal/agenda"
 	"github.com/aurimasniekis/go-chronicle/internal/catalog"
@@ -87,10 +87,13 @@ type App struct {
 	API      huma.API
 	AgentAPI huma.API
 
-	cfg        config.Config
-	log        *slog.Logger
-	sessions   *session.Manager
-	auth       *webapi.API
+	cfg      config.Config
+	log      *slog.Logger
+	sessions *session.Manager
+	auth     *webapi.API
+	// access and recheck serve requests that stay open (see streams.go).
+	access     *identity.Store
+	recheck    time.Duration
 	health     *health.Checker
 	metrics    *metrics.Metrics
 	handler    http.Handler
@@ -109,6 +112,9 @@ type Options struct {
 	// Connector changes the connector before any service uses it; tests
 	// point it at a fake Google here.
 	Connector func(*connector.Connector)
+	// StreamRecheck replaces how often the access of an open stream is read
+	// again; tests shorten it.
+	StreamRecheck time.Duration
 }
 
 // New opens the database and wires every service. Close releases it.
@@ -143,7 +149,7 @@ func New(ctx context.Context, cfg config.Config, o Options) (*App, error) {
 		o.Log.Info("google client from the configuration", "client", c.Name)
 	}
 	warnGoogleClients(ctx, st, o.Log)
-	a := &App{Store: st, cfg: cfg, log: o.Log}
+	a := &App{Store: st, cfg: cfg, log: o.Log, recheck: cmp.Or(o.StreamRecheck, streamRecheck)}
 	a.Catalog = catalog.New(st)
 	a.Connector = connector.New(st, a.Catalog, cfg.PublicURL(), o.Log)
 	if o.Connector != nil {
@@ -221,6 +227,7 @@ func (a *App) wire(ctx context.Context, o Options) error {
 	users := identity.NewStore(a.Store)
 	users.JITRole = rbac.Role(a.cfg.Auth.OIDC.Role())
 	a.Store.Authorize = users.Authorize
+	a.access = users
 	tokens, err := token.NewManager[webapi.TokenScope](token.MustFormat("chronicle", "at"), users.Tokens(),
 		token.WithHasher(a.Store.Keys.Hasher(store.KeyAPIToken)))
 	if err != nil {
@@ -339,9 +346,7 @@ func (a *App) routes(info buildinfo.Info) error {
 
 	api := http.NewServeMux()
 	a.API = ops.Mount(api, info.Version)
-	api.Handle("GET "+httpapi.Prefix+"/changes", httpapi.SignedIn().Guard(changefeed.Handler(a.Store.Read(), a.Store.Changes,
-		changefeed.WithFilter(func(ctx context.Context, c changefeed.Change) bool { return httpapi.MaySee(ctx, c.Type) }),
-		changefeed.WithGuard(a.streamGuard))))
+	api.Handle("GET "+httpapi.Prefix+"/changes", httpapi.SignedIn().Guard(a.changes()))
 	api.Handle("GET "+connector.CallbackPath, httpapi.GoogleCallback(a.Connector))
 
 	authed := a.authenticate(api)
@@ -463,28 +468,6 @@ func (a *App) auditMeta(next http.Handler) http.Handler {
 			RequestID: httpmw.RequestIDFrom(r.Context()), IP: httpmw.ClientIPFrom(r.Context()), UserAgent: r.UserAgent(), Via: "http",
 		})))
 	})
-}
-
-// streamGuard ends a stream when its session does or the server stops.
-func (a *App) streamGuard(r *http.Request) sse.Guard {
-	s, ok := session.FromContext(r.Context())
-	if !ok { // an API token: checked again when the client reconnects
-		return sse.Guard{}
-	}
-	w := a.sessions.Watch(s)
-	context.AfterFunc(r.Context(), w.Close)
-	return sse.Guard{Signal: w.C, Every: time.Minute, Check: func(ctx context.Context) error {
-		list, err := a.sessions.List(ctx, s.UserID)
-		if err != nil {
-			return err
-		}
-		for _, cur := range list {
-			if cur.ID == s.ID {
-				return nil
-			}
-		}
-		return sse.ErrUnauthenticated
-	}}
 }
 
 // Handler is the whole HTTP application.

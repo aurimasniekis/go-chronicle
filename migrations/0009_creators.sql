@@ -13,3 +13,10 @@ UPDATE mcp_clients SET created_by = coalesce((SELECT max(e.actor_id) FROM audit_
 UPDATE webhooks SET created_by = coalesce((SELECT max(e.actor_id) FROM audit_events e
     WHERE e.target_kind = 'webhook' AND e.target_id = webhooks.id AND e.action = 'webhook.create' AND e.outcome = 'success'
     HAVING count(*) = 1 AND max(e.actor_kind) = 'user'), '');
+
+-- A disabled account holds no API token, and a webhook that is off has no
+-- delivery waiting.
+UPDATE auth_api_tokens SET revoked_at = unixepoch() * 1000
+    WHERE revoked_at = 0 AND owner_id IN (SELECT id FROM users WHERE disabled = 1);
+UPDATE webhook_deliveries SET status = 'dead', last_error = 'the webhook is disabled'
+    WHERE status IN ('pending', 'failed') AND webhook_id IN (SELECT id FROM webhooks WHERE enabled = 0);

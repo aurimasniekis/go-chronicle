@@ -548,9 +548,15 @@ func (w *Webhooks) deliver(ctx context.Context, id string) (bool, error) {
 	var attempts, timeout, maxAttempts int
 	var hookURL string
 	var enabled bool
+	// Only a delivery still queued is sent: it may have been dropped or sent
+	// since the caller picked it.
 	err := w.st.Read().QueryRowContext(ctx, `SELECT d.webhook_id, d.event_id, d.event_type, d.payload, d.attempts, h.url, h.secret, h.timeout_s,
-		h.max_attempts, h.enabled FROM webhook_deliveries d JOIN webhooks h ON h.id = d.webhook_id WHERE d.id = ?`, id).
+		h.max_attempts, h.enabled FROM webhook_deliveries d JOIN webhooks h ON h.id = d.webhook_id
+		WHERE d.id = ? AND d.status IN ('pending', 'failed')`, id).
 		Scan(&hookID, &eventID, &eventType, &payload, &attempts, &hookURL, &sealed, &timeout, &maxAttempts, &enabled)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
 	if err != nil {
 		return false, err
 	}

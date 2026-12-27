@@ -185,6 +185,8 @@ What an administrator does to an account also ends what works on its behalf
 | Account disabled or deleted | end | revoked | turned off |
 | Password or two-factor reset by an administrator | end | revoked | unchanged |
 
+- MCP clients and webhooks are turned off at the moment the account is disabled
+  or deleted. Saving an account that is already disabled turns nothing off.
 - Enabling the account again brings none of it back: the user signs in and
   issues new API tokens, and MCP clients and webhooks stay off until someone
   turns them on.

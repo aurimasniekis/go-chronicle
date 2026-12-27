@@ -1,12 +1,16 @@
 package apptest_test
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/aurimasniekis/go-x/auditchain"
 
@@ -399,5 +403,108 @@ func TestTurnedOffWebhookDropsQueuedDeliveries(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// held is a webhook endpoint that keeps the first request of the named webhook
+// waiting until release is closed.
+type held struct {
+	name     string
+	sending  chan struct{}
+	release  chan struct{}
+	mu       sync.Mutex
+	requests map[string]int
+}
+
+func (h *held) RoundTrip(req *http.Request) (*http.Response, error) {
+	name := strings.TrimPrefix(req.URL.Path, "/")
+	h.mu.Lock()
+	h.requests[name]++
+	first := name == h.name && h.requests[name] == 1
+	h.mu.Unlock()
+	if first {
+		close(h.sending)
+		<-h.release
+	}
+	rec := httptest.NewRecorder()
+	rec.WriteHeader(http.StatusInternalServerError)
+	res := rec.Result()
+	res.Request = req
+	return res, nil
+}
+
+func (h *held) count(name string) int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.requests[name]
+}
+
+// Of the deliveries picked up together, those dropped while an earlier one is
+// being sent do not go out, though the webhook is on again by their turn.
+func TestDeliveriesDroppedDuringARoundAreNotSent(t *testing.T) {
+	for _, way := range []string{"account disabled", "turned off by hand"} {
+		t.Run(way, func(t *testing.T) {
+			o := newOffice(t)
+			hooks := o.items("/api/v1/webhooks")
+			bob, other := hooks["bob"].ID, hooks["admin"].ID
+			r := &held{name: "none", sending: make(chan struct{}), release: make(chan struct{}), requests: map[string]int{}}
+			o.Webhooks.Client = &http.Client{Transport: r}
+			// Two deliveries waiting for bob's webhook, and one of another that
+			// comes after them.
+			for i, id := range []string{bob, bob, other} {
+				var queued struct {
+					ID string `json:"id"`
+				}
+				o.admin.Want(http.StatusOK, "POST", "/api/v1/webhooks/"+id+"/test", nil, &queued)
+				o.exec(t, `UPDATE webhook_deliveries SET next_attempt_at = ? WHERE id = ?`, i+1, queued.ID)
+			}
+			r.name, r.requests = "bob", map[string]int{}
+
+			ctx, cancel := context.WithCancel(t.Context())
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				o.Webhooks.Run(ctx)
+			}()
+			stop := sync.OnceFunc(func() {
+				cancel()
+				<-done
+			})
+			release := sync.OnceFunc(func() { close(r.release) })
+			t.Cleanup(func() {
+				release()
+				stop()
+			})
+			wait := func(what string, ok func() bool) {
+				t.Helper()
+				for range 500 {
+					if ok() {
+						return
+					}
+					time.Sleep(10 * time.Millisecond)
+				}
+				t.Fatalf("%s did not happen", what)
+			}
+			wait("the first request", func() bool { return r.count("bob") == 1 })
+
+			path := "/api/v1/webhooks/" + bob
+			set := func(on bool) {
+				h := o.admin.Want(http.StatusOK, "GET", path, nil, nil)
+				o.admin.Want(http.StatusOK, "PUT", path, hook("bob", on), nil, http.Header{"If-Match": {h.Get("ETag")}})
+			}
+			if way == "account disabled" {
+				o.putBob(http.StatusOK, map[string]any{"disabled": true})
+			} else {
+				set(false)
+			}
+			set(true)
+			release()
+			wait("the delivery of the other webhook", func() bool { return r.count("admin") == 1 })
+			stop()
+
+			if got := r.count("bob"); got != 1 {
+				t.Errorf("%d requests to the webhook, want the one already being sent", got)
+			}
+		})
 	}
 }

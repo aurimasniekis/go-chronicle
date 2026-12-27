@@ -22,18 +22,22 @@ function show(u: User, items: ReturnType<typeof item>[]) {
 }
 
 describe('disabling an account', () => {
-  it('lists the enabled MCP clients and webhooks the user created', () => {
+  it('lists the enabled MCP clients and webhooks the user created', async () => {
     show(user, [item('Mine', 'u1'), item('Off', 'u1', false), item('Other', 'u2'), item('Unknown', '')])
     expect(screen.queryByRole('list', { name: 'Turned off' })).toBeNull()
     fireEvent.click(screen.getByRole('switch', { name: 'May sign in' }))
-    const rows = within(screen.getByRole('list', { name: 'Turned off' })).getAllByRole('listitem')
+    const list = await screen.findByRole('list', { name: 'Turned off' })
+    const rows = within(list).getAllByRole('listitem')
     expect(rows.map((r) => r.textContent)).toEqual(['MCP client Mine', 'Webhook Mine'])
+    // Scrollable by keyboard, and announced.
+    expect(list).toHaveAttribute('tabindex', '0')
+    expect(screen.getByRole('status')).toContainElement(list)
   })
 
-  it('says when nothing is turned off', () => {
+  it('says when nothing is turned off', async () => {
     show(user, [item('Other', 'u2')])
     fireEvent.click(screen.getByRole('switch', { name: 'May sign in' }))
-    expect(screen.getByText(/No MCP client or webhook is turned off/)).toBeInTheDocument()
+    expect(await screen.findByText(/No MCP client or webhook is turned off/)).toBeInTheDocument()
   })
 })
 

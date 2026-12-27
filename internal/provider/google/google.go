@@ -220,8 +220,10 @@ func (c *Client) Locate(ctx context.Context, calendarID, ref string) (*provider.
 		if lerr != nil {
 			return nil, classify(lerr, false)
 		}
-		if list.AccessRole == "none" || list.AccessRole == "freeBusyReader" {
-			return nil, provider.Errorf(provider.KindForbidden, "the account cannot read the events of the calendar")
+		switch list.AccessRole {
+		case "owner", "writer", "reader":
+		default:
+			return nil, provider.Errorf(provider.KindForbidden, "the account may not be able to read the events of the calendar")
 		}
 		// Again, as the calendar may have been out of reach before.
 		if obj, err = c.Get(ctx, calendarID, ref); provider.KindOf(err) == provider.KindNotFound {

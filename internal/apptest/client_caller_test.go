@@ -225,7 +225,7 @@ func (g *googleEvents) answer(r *http.Request, body map[string]any) (int, any) {
 		if id != "" {
 			return http.StatusOK, events[id]
 		}
-		return http.StatusOK, map[string]any{"items": slices.Collect(maps.Values(events)), "nextSyncToken": "next"}
+		return http.StatusOK, map[string]any{"items": slices.Collect(maps.Values(events)), "nextSyncToken": "next", "accessRole": "owner"}
 	}
 	maps.Copy(events[id], body)
 	events[id]["etag"] = fmt.Sprintf("\"%d\"", g.writes)
@@ -258,6 +258,8 @@ type agency struct {
 	// deletes the events of a calendar there.
 	retitle func()
 	drop    func(calendar int)
+	// repeat turns the first calendar's event into a series there.
+	repeat func()
 }
 
 // providers are the two ways to set up an agency.
@@ -279,6 +281,12 @@ var providers = map[string]func(a *agency) (names [2]string){
 			g.set(func() {
 				e := g.calendars[firstGoogle]["meeting"]
 				e["summary"], e["etag"] = "Renamed", "\"renamed\""
+			})
+		}
+		a.repeat = func() {
+			g.set(func() {
+				e := g.calendars[firstGoogle]["meeting"]
+				e["recurrence"], e["etag"] = []any{"RRULE:FREQ=WEEKLY;COUNT=3"}, "\"series\""
 			})
 		}
 		a.drop = func(calendar int) {
@@ -316,6 +324,12 @@ var providers = map[string]func(a *agency) (names [2]string){
 		a.state = func() string { return report(urls[0]) + report(urls[1]) }
 		a.retitle = func() {
 			if st, b := dav(d.t, "PUT", urls[0]+"meeting.ics", strings.Replace(event, "SUMMARY:Meeting", "SUMMARY:Renamed", 1),
+				map[string]string{"Content-Type": "text/calendar"}); st/100 != 2 {
+				d.t.Fatalf("PUT: %d %s", st, b)
+			}
+		}
+		a.repeat = func() {
+			if st, b := dav(d.t, "PUT", urls[0]+"meeting.ics", strings.Replace(event, "END:VEVENT", "RRULE:FREQ=WEEKLY;COUNT=3\r\nEND:VEVENT", 1),
 				map[string]string{"Content-Type": "text/calendar"}); st/100 != 2 {
 				d.t.Fatalf("PUT: %d %s", st, b)
 			}
@@ -1366,6 +1380,14 @@ func TestFailedMoveWithAnUnreadableCalendar(t *testing.T) {
 					if n := a.originals(); n != 1 {
 						t.Errorf("%d originals stored", n)
 					}
+					// Retried while the calendar is still out of reach.
+					a.admin.Want(http.StatusOK, "POST", "/api/v1/proposals/"+id+"/retry", nil, nil)
+					if p := a.stored(id); p.Status != "failed" || !strings.HasSuffix(p.LastError, "; "+a.mayBeInBoth()) {
+						t.Errorf("retried: %+v", p)
+					}
+					if n := a.originals(); n != 1 {
+						t.Errorf("%d originals stored after the retry", n)
+					}
 					a.reveal()
 					if got := a.events(); got != tc.events {
 						t.Errorf("events %v, want %v", got, tc.events)
@@ -1389,9 +1411,6 @@ func TestUnfinishedMoveWithAnUnreadableCalendar(t *testing.T) {
 					name, step string
 					made       bool
 				}{{"original only", "copy", false}, {"both", "delete", false}, {"copy only", "delete", true}} {
-					if disabled && hidden == "source and target" {
-						continue
-					}
 					t.Run(fmt.Sprintf("%s/%s/%s, client off %t", provider, hidden, tc.name, disabled), func(t *testing.T) {
 						a := newAgency(t, provider)
 						step := http.MethodDelete

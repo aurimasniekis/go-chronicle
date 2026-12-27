@@ -333,12 +333,12 @@ type Grants struct {
 
 // Create adds a client and issues its first token.
 func (s *Service) Create(ctx context.Context, in Input) (Created, error) {
-	return s.CreateWith(ctx, in, nil)
+	return s.CreateWith(ctx, in, nil, "")
 }
 
 // CreateWith is Create with the client's grants, when g is not nil, stored in
-// the same transaction.
-func (s *Service) CreateWith(ctx context.Context, in Input, g *Grants) (Created, error) {
+// the same transaction. purpose labels the first token (see NewToken).
+func (s *Service) CreateWith(ctx context.Context, in Input, g *Grants, purpose string) (Created, error) {
 	if err := s.validate(&in); err != nil {
 		return Created{}, err
 	}
@@ -367,7 +367,7 @@ func (s *Service) CreateWith(ctx context.Context, in Input, g *Grants) (Created,
 			}
 			return err
 		}
-		if raw, _, err = s.tokens.IssueTx(ctx, tx, token.IssueInput[Scope]{OwnerID: id, Name: "initial", NeverExpires: true}); err != nil {
+		if raw, _, err = s.tokens.IssueTx(ctx, tx, token.IssueInput[Scope]{OwnerID: id, Name: "initial", Purpose: purpose, NeverExpires: true}); err != nil {
 			return err
 		}
 		if err := s.st.Record(ctx, tx, store.Change{Kind: "mcp_client", Action: "create", ID: id, Name: in.Name, Version: 1,
@@ -389,6 +389,9 @@ func (s *Service) CreateWith(ctx context.Context, in Input, g *Grants) (Created,
 // NewToken asks Update for another token of the client.
 type NewToken struct {
 	Name string
+	// Purpose, when not "", keeps one token of its kind: the client's other
+	// tokens with this purpose are revoked.
+	Purpose string
 	// Replaces is the ID of a token of the client to revoke, "" for none.
 	Replaces string
 }
@@ -464,33 +467,50 @@ func (s *Service) UpdateWith(ctx context.Context, ref string, in Input, check fu
 	return c, issued, nil
 }
 
-// replaceTokenTx issues another token for the client and revokes the one it
-// replaces, both with their audit entries.
+// replaceTokenTx issues another token for the client and revokes the ones it
+// replaces, all with their audit entries.
 func (s *Service) replaceTokenTx(ctx context.Context, tx *sqlitedb.Tx, clientID, clientName string, nt NewToken) (Issued, error) {
-	raw, rec, err := s.tokens.IssueTx(ctx, tx, token.IssueInput[Scope]{OwnerID: clientID, Name: nt.Name, NeverExpires: true})
+	old, err := s.replacedTx(ctx, tx, clientID, nt)
 	if err != nil {
 		return Issued{}, err
 	}
-	issued := Issued{Raw: raw, ID: rec.ID}
+	raw, rec, err := s.tokens.IssueTx(ctx, tx, token.IssueInput[Scope]{OwnerID: clientID, Name: nt.Name, Purpose: nt.Purpose, NeverExpires: true})
+	if err != nil {
+		return Issued{}, err
+	}
 	if err := s.st.Record(ctx, tx, store.Change{Kind: "mcp_client", Action: "issue_token", ID: clientID, Name: clientName,
 		Details: map[string]any{"token": rec.ID, "name": nt.Name}}); err != nil {
 		return Issued{}, err
 	}
-	if nt.Replaces == "" {
-		return issued, nil
+	for _, id := range old {
+		if err := s.tokens.RevokeTx(ctx, tx, id); err != nil {
+			return Issued{}, err
+		}
+		if err := s.st.Record(ctx, tx, store.Change{Kind: "mcp_client", Action: "revoke_token", ID: clientID, Name: clientName,
+			Details: map[string]any{"token": id}}); err != nil {
+			return Issued{}, err
+		}
 	}
-	old, err := s.records.GetTx(ctx, tx, nt.Replaces)
-	switch {
-	case errors.Is(err, token.ErrNotFound) || err == nil && old.OwnerID != clientID:
-		return issued, nil
-	case err != nil:
-		return Issued{}, err
+	return Issued{Raw: raw, ID: rec.ID}, nil
+}
+
+// replacedTx returns the IDs of the client's tokens that are not revoked and
+// that nt replaces: those with its purpose, and the one it names.
+func (s *Service) replacedTx(ctx context.Context, tx *sqlitedb.Tx, clientID string, nt NewToken) ([]string, error) {
+	if nt.Purpose == "" && nt.Replaces == "" {
+		return nil, nil
 	}
-	if err := s.tokens.RevokeTx(ctx, tx, old.ID); err != nil {
-		return Issued{}, err
+	recs, err := s.records.ListTx(ctx, tx, token.Filter{OwnerID: clientID})
+	if err != nil {
+		return nil, err
 	}
-	return issued, s.st.Record(ctx, tx, store.Change{Kind: "mcp_client", Action: "revoke_token", ID: clientID, Name: clientName,
-		Details: map[string]any{"token": old.ID}})
+	var ids []string
+	for _, r := range recs {
+		if !r.Revoked() && (r.ID == nt.Replaces || nt.Purpose != "" && r.Purpose == nt.Purpose) {
+			ids = append(ids, r.ID)
+		}
+	}
+	return ids, nil
 }
 
 // DisableCreatedTx implements identity.Creations: the clients a user created

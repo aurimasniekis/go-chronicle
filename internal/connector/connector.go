@@ -310,19 +310,33 @@ func (c *Connector) Test(ctx context.Context, accountID string) error {
 	return nil
 }
 
-// UpdateCalDAVPassword replaces the stored password after checking it.
-func (c *Connector) UpdateCalDAVPassword(ctx context.Context, acc catalog.Account, password string) error {
-	cl, err := c.caldavClient(ctx, acc.Config.URL, acc.Config.Username, password, acc.Email, "")
+// UpdateCalDAVAccount changes a CalDAV account and its password, checking the
+// password first and storing both in one transaction; check sees the current
+// account. in.Credentials and in.Hint are set from password.
+func (c *Connector) UpdateCalDAVAccount(ctx context.Context, id string, in catalog.AccountUpdate, password string, check func(catalog.Account) error) (catalog.Account, error) {
+	acc, err := c.cat.Account(ctx, id)
 	if err != nil {
-		return apperr.New(apperr.CodeInvalid, "%s", err.Error())
+		return acc, err
+	}
+	if check != nil {
+		if err := check(acc); err != nil {
+			return acc, err
+		}
+	}
+	if acc.Provider != provider.CalDAV {
+		return acc, apperr.New(apperr.CodeInvalid, "only CalDAV accounts have a password; reconnect Google accounts instead")
+	}
+	cl, err := c.caldavClient(ctx, acc.Config.URL, acc.Config.Username, password, strings.TrimSpace(in.Email), "")
+	if err != nil {
+		return acc, apperr.New(apperr.CodeInvalid, "%s", err.Error())
 	}
 	if _, err := cl.Discover(ctx); err != nil {
-		return apperr.New(apperr.CodeInvalid, "the new password does not work: %s", errorMessage(err))
+		return acc, apperr.New(apperr.CodeInvalid, "the new password does not work: %s", errorMessage(err))
 	}
-	_, err = c.cat.UpdateAccount(ctx, acc.ID, catalog.AccountUpdate{Name: acc.Name, Email: acc.Email, Enabled: acc.Enabled,
-		Credentials: []byte(password), Hint: "password for " + acc.Config.Username}, nil)
-	c.Invalidate(acc.ID)
-	return err
+	in.Credentials, in.Hint = []byte(password), "password for "+acc.Config.Username
+	acc, err = c.cat.UpdateAccount(ctx, acc.ID, in, check)
+	c.Invalidate(id)
+	return acc, err
 }
 
 func stateHash(state string) string {

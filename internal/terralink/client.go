@@ -95,6 +95,10 @@ type clientState struct {
 	TokenVersion  *int64            `json:"token_version"`
 }
 
+// tokenPurpose marks the tokens Terraform has issued: a client has one of
+// them at a time.
+const tokenPurpose = "terraform"
+
 // clientApplied is the private state: the token Terraform issued, revoked
 // when it is replaced.
 type clientApplied struct {
@@ -272,7 +276,7 @@ func (h *clientHandler) Create(ctx context.Context, req *link.CreateRequest) (*l
 	if err != nil {
 		return nil, err
 	}
-	created, err := h.s.Clients.CreateWith(ctx, in, &clients.Grants{Calendars: grants, Accounts: accGrants})
+	created, err := h.s.Clients.CreateWith(ctx, in, &clients.Grants{Calendars: grants, Accounts: accGrants}, tokenPurpose)
 	if err != nil {
 		return nil, h.fail(ctx, "create an MCP client", err, clientSchema().Attributes)
 	}
@@ -350,7 +354,7 @@ func (h *clientHandler) Update(ctx context.Context, req *link.UpdateRequest) (*l
 	priv := readClientApplied(req.Private)
 	var nt *clients.NewToken
 	if deref64(cfg.TokenVersion) != deref64(prior.TokenVersion) {
-		nt = &clients.NewToken{Name: "terraform", Replaces: priv.TokenID}
+		nt = &clients.NewToken{Name: "terraform", Purpose: tokenPurpose, Replaces: priv.TokenID}
 	}
 	c, issued, err := h.s.Clients.UpdateWith(ctx, prior.ID, in, nil, &clients.Grants{Calendars: grants, Accounts: accGrants}, nt)
 	if err != nil {

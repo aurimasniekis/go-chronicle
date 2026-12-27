@@ -2,6 +2,7 @@ package apptest_test
 
 import (
 	"context"
+	"net/http"
 	"net/netip"
 	"testing"
 
@@ -141,7 +142,7 @@ func TestAStoredChangeIsAnswered(t *testing.T) {
 	grants := &clients.Grants{Calendars: []clients.GrantInput{{Calendar: calendar, Access: policy.GrantRead}}}
 
 	ctx, request := ends()
-	made, err := d.Clients.CreateWith(ctx, clients.Input{Name: "Agent", Enabled: true}, grants)
+	made, err := d.Clients.CreateWith(ctx, clients.Input{Name: "Agent", Enabled: true}, grants, "")
 	answered("create a client", request, err)
 	if c := made.Client; made.Token == "" || len(c.Grants) != 1 || c.Grants[0].Calendar == "" || len(c.Tokens) != 1 || c.Version != 1 {
 		t.Errorf("created: %+v", c)
@@ -183,5 +184,56 @@ func TestAStoredChangeIsAnswered(t *testing.T) {
 	answered("change a webhook and its secret", request, err)
 	if secret == "" || secret[len(secret)-4:] != w.SecretHint || w.Version != 4 {
 		t.Errorf("rotated: %+v", w)
+	}
+}
+
+// An account's fields and its new password are stored in one transaction: a
+// caller who loses access before any write of it, or whose password is refused,
+// leaves what was there.
+func TestAccountAndPasswordAreStoredTogether(t *testing.T) {
+	d := newDesk(t)
+	p := "/api/v1/accounts/" + d.create("/api/v1/accounts/caldav",
+		map[string]string{"name": "Home", "url": d.dav.URL + "/", "username": "alice", "password": "made-up"})
+	d.admin.Want(http.StatusOK, "PUT", p, map[string]any{"name": "Home", "email": "", "enabled": false}, nil, d.etag(p))
+	stored := func() (name, password string, enabled bool) {
+		t.Helper()
+		err := d.Store.Read().QueryRowContext(t.Context(), `SELECT name, hex(credentials), enabled FROM accounts`).Scan(&name, &password, &enabled)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return name, password, enabled
+	}
+	_, old, _ := stored()
+	body := map[string]any{"name": "Work", "email": "", "enabled": true, "password": "another"}
+
+	authorize := d.Store.Authorize
+	for _, l := range tokenLosses {
+		c, writes := d.caller(), 0
+		d.Store.Authorize = func(ctx context.Context, tx *sqlitedb.Tx, need []rbac.Permission) error {
+			writes++
+			if err := l.apply(ctx, tx, c.id); err != nil {
+				return err
+			}
+			return authorize(ctx, tx, need)
+		}
+		got := send(t.Context(), c.token, request{"PUT", p, body, d.etag(p)})
+		d.Store.Authorize = authorize
+		if name, password, enabled := stored(); got.status != l.status || writes != 1 || name != "Home" || password != old || enabled {
+			t.Errorf("%s: %d %s; %d writes, name %q, enabled %v, password changed %v", l.name, got.status, got.body, writes, name, enabled, password != old)
+		}
+	}
+
+	got := send(t.Context(), d.caller().token, request{"PUT", p, body, d.etag(p)})
+	if name, password, enabled := stored(); got.status != http.StatusOK || name != "Work" || password == old || !enabled {
+		t.Errorf("got %d: %s; name %q, enabled %v, password changed %v", got.status, got.body, name, enabled, password != old)
+	}
+
+	// Only CalDAV accounts have a password.
+	account, _ := d.connected()
+	p = "/api/v1/accounts/" + account
+	before := d.count(`SELECT version FROM accounts WHERE id = ?`, account)
+	got = send(t.Context(), d.admin, request{"PUT", p, body, d.etag(p)})
+	if after := d.count(`SELECT version FROM accounts WHERE id = ?`, account); got.status != http.StatusUnprocessableEntity || after != before {
+		t.Errorf("Google account: %d %s; version %d, was %d", got.status, got.body, after, before)
 	}
 }

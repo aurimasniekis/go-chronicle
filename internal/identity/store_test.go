@@ -46,7 +46,8 @@ func (s seeder) Add(u webapi.User) {
 // The store must keep every promise go-x's sign-in API relies on.
 func TestUserStoreContract(t *testing.T) {
 	webapitest.Run(t, func(t *testing.T) webapitest.Seeder {
-		db := storetest.Open(t)
+		// Seeding is one short insert, which a loaded machine can hold up.
+		db := storetest.Open(t, sqlitetest.Exempt("seed"))
 		return seeder{identity.NewStore(db), db, t}
 	})
 }

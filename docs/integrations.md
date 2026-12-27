@@ -209,7 +209,8 @@ and finds the principal and calendar home. Wrong credentials are reported as
 such and nothing is stored.
 
 To change the password, edit the account (`PUT /api/v1/accounts/{id}`); this
-also clears `needs_reauth`.
+also clears `needs_reauth`. The password is checked first and stored together with the other fields: one that does not
+work changes none of them.
 
 ### Outbound network policy
 

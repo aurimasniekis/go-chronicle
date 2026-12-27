@@ -213,6 +213,8 @@ from `timezone_override`, so discovery never undoes an override.
 | `token` | computed, sensitive | The bearer token Terraform issued for the MCP endpoint. |
 | `token_version` | optional | Raise it to issue a new token; the one Terraform issued before is revoked. |
 
+A create or update stores the client's fields, grants and new token together: one that fails changes none of them.
+
 ### `tl_chronicle_webhook`
 
 `name`, `url` (required); `slug`, `enabled` (default `true`), `calendars` (aliases or IDs; left out: every calendar that

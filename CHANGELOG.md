@@ -21,6 +21,8 @@ generated from Conventional Commits by the release workflow.
 - Disabling or deleting an account turns off the MCP clients and webhooks it created. They stay off when the account is
   enabled again, until someone turns them on. The web app lists them before you confirm.
 - Turning a webhook off or on drops the deliveries still queued for it.
+- A Terraform create or update stores an MCP client's fields, grants and new token together, and a webhook's fields
+  and new secret together. One that is refused or fails changes none of them.
 - A password sign-in that overlaps a password reset or a disable of the account is refused and leaves no session.
 - Linking a single sign-on identity needs the second factor when two-factor is on. A link that cannot start (rate
   limited, or the provider unavailable) answers 429 or 503 with a problem document.

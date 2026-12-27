@@ -126,9 +126,25 @@ func TestWritesGoThroughTheStore(t *testing.T) {
 	}
 }
 
+// Write() counts whatever it is called on; a Write with arguments is another
+// method.
+func TestScanCountsEveryWriteCall(t *testing.T) {
+	u, err := scanUses("x.go", []byte(`package x
+func f() {
+	_ = database.Write()
+	_ = a.b.Write()
+	_, _ = buf.Write(nil)
+	g(s.Write)
+}`))
+	if err != nil || u != (uses{calls: 2, values: 1}) {
+		t.Errorf("%+v, %v", u, err)
+	}
+}
+
 // uses counts the ways a file reaches the writer connection.
 type uses struct {
-	// calls are Write() calls; values are Write taken as a value, which no file may do.
+	// calls are Write() calls, on anything; values are Write taken as a value
+	// of a writer holder, which no file may do.
 	calls, values int
 	// handouts are DB fields of a store or database handed on or assigned, not
 	// only read from; dbTx are DB.Tx calls, which skip the marks.
@@ -169,6 +185,7 @@ func scanUses(path string, src []byte) (uses, error) {
 		return uses{}, err
 	}
 	called := map[*ast.SelectorExpr]bool{}   // the function of a call
+	noArgs := map[*ast.SelectorExpr]bool{}   // the function of a call without arguments
 	readOnly := map[*ast.SelectorExpr]bool{} // a DB field only read from
 	txOn := map[*ast.SelectorExpr]bool{}     // a DB field a Tx is called on
 	var u uses
@@ -177,6 +194,7 @@ func scanUses(path string, src []byte) (uses, error) {
 		case *ast.CallExpr:
 			if sel, ok := n.Fun.(*ast.SelectorExpr); ok {
 				called[sel] = true
+				noArgs[sel] = len(n.Args) == 0
 				if isName(sel.X, "sql") && sel.Sel.Name == "Open" {
 					u.sqlOpen++
 				}
@@ -199,12 +217,10 @@ func scanUses(path string, src []byte) (uses, error) {
 		sel, ok := n.(*ast.SelectorExpr)
 		switch {
 		case !ok:
-		case sel.Sel.Name == "Write" && writerHolders[holder(sel.X)]:
-			if called[sel] {
-				u.calls++
-			} else {
-				u.values++
-			}
+		case sel.Sel.Name == "Write" && noArgs[sel]:
+			u.calls++
+		case sel.Sel.Name == "Write" && !called[sel] && writerHolders[holder(sel.X)]:
+			u.values++
 		case sel.Sel.Name == "DB" && !isName(sel.X, "sqlitedb") && !isName(sel.X, "sql") && !readOnly[sel]:
 			u.handouts++
 			if txOn[sel] {

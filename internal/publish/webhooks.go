@@ -248,6 +248,7 @@ func (w *Webhooks) Create(ctx context.Context, in WebhookInput) (Webhook, string
 	}
 	cals, _ := json.Marshal(in.Calendars)
 	types, _ := json.Marshal(in.EventTypes)
+	var h Webhook
 	err = w.st.Tx(ctx, "webhook.create", func(tx *sqlitedb.Tx) error {
 		_, err := tx.ExecContext(ctx, `INSERT INTO webhooks (id, slug, name, url, enabled, calendars, event_types, privacy, secret, secret_hint, timeout_s,
 			max_attempts, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -259,14 +260,47 @@ func (w *Webhooks) Create(ctx context.Context, in WebhookInput) (Webhook, string
 			}
 			return err
 		}
-		return w.st.Record(ctx, tx, store.Change{Kind: "webhook", Action: "create", ID: id, Name: in.Name, Version: 1,
-			Details: map[string]any{"url": redactURL(in.URL), "event_types": in.EventTypes, "privacy": in.Privacy}})
+		if err := w.st.Record(ctx, tx, store.Change{Kind: "webhook", Action: "create", ID: id, Name: in.Name, Version: 1,
+			Details: map[string]any{"url": redactURL(in.URL), "event_types": in.EventTypes, "privacy": in.Privacy}}); err != nil {
+			return err
+		}
+		h, err = readWebhookTx(ctx, tx, id)
+		return err
 	})
 	if err != nil {
 		return Webhook{}, "", err
 	}
-	h, err := w.Get(ctx, id)
-	return h, secret, err
+	return h, secret, nil
+}
+
+// readWebhookTx reads a webhook as tx stores it. A write answers with it, so
+// that no read after the commit can turn a stored change into an error.
+func readWebhookTx(ctx context.Context, tx *sqlitedb.Tx, id string) (Webhook, error) {
+	return scanWebhook(tx.QueryRowContext(ctx, `SELECT `+webhookCols+` FROM webhooks WHERE id = ?`, id))
+}
+
+// sealedSecret is a new signing secret of a webhook: raw, and as stored.
+type sealedSecret struct {
+	raw    string
+	sealed []byte
+}
+
+func (w *Webhooks) sealSecret(id string) (sealedSecret, error) {
+	raw, err := newSecret()
+	if err != nil {
+		return sealedSecret{}, err
+	}
+	sealed, err := w.st.Keys.Seal(store.KeySecret, secretContext(id), []byte(raw))
+	return sealedSecret{raw, sealed}, err
+}
+
+// rotateTx stores a new signing secret with its audit entry.
+func (w *Webhooks) rotateTx(ctx context.Context, tx *sqlitedb.Tx, id, name string, s sealedSecret) error {
+	if _, err := tx.ExecContext(ctx, `UPDATE webhooks SET secret = ?, secret_hint = ?, updated_at = ?, version = version + 1 WHERE id = ?`,
+		s.sealed, s.raw[len(s.raw)-4:], tx.NowMillis(), id); err != nil {
+		return err
+	}
+	return w.st.Record(ctx, tx, store.Change{Kind: "webhook", Action: "rotate_secret", ID: id, Name: name})
 }
 
 // redactURL keeps the origin and path of a URL for the audit log, not its
@@ -282,20 +316,38 @@ func redactURL(s string) string {
 
 // Update changes a webhook.
 func (w *Webhooks) Update(ctx context.Context, ref string, in WebhookInput, check func(Webhook) error) (Webhook, error) {
+	h, _, err := w.update(ctx, ref, in, check, false)
+	return h, err
+}
+
+// UpdateAndRotate is Update that replaces the signing secret in the same
+// transaction and returns the new one.
+func (w *Webhooks) UpdateAndRotate(ctx context.Context, ref string, in WebhookInput, check func(Webhook) error) (Webhook, string, error) {
+	return w.update(ctx, ref, in, check, true)
+}
+
+func (w *Webhooks) update(ctx context.Context, ref string, in WebhookInput, check func(Webhook) error, rotate bool) (Webhook, string, error) {
 	cur, err := w.Get(ctx, ref)
 	if err != nil {
-		return cur, err
+		return cur, "", err
 	}
 	if check != nil {
 		if err := check(cur); err != nil {
-			return cur, err
+			return cur, "", err
 		}
 	}
 	if err := w.validate(ctx, &in); err != nil {
-		return cur, err
+		return cur, "", err
+	}
+	var secret sealedSecret
+	if rotate {
+		if secret, err = w.sealSecret(cur.ID); err != nil {
+			return cur, "", err
+		}
 	}
 	cals, _ := json.Marshal(in.Calendars)
 	types, _ := json.Marshal(in.EventTypes)
+	var h Webhook
 	err = w.st.Tx(ctx, "webhook.update", func(tx *sqlitedb.Tx) error {
 		ok, err := store.Changed(ctx, tx, `UPDATE webhooks SET slug = ?, name = ?, url = ?, enabled = ?, calendars = ?, event_types = ?, privacy = ?,
 			timeout_s = ?, max_attempts = ?, updated_at = ?, version = version + 1 WHERE id = ? AND version = ?`,
@@ -315,13 +367,22 @@ func (w *Webhooks) Update(ctx context.Context, ref string, in WebhookInput, chec
 				return err
 			}
 		}
-		return w.st.Record(ctx, tx, store.Change{Kind: "webhook", Action: "update", ID: cur.ID, Name: in.Name, Version: cur.Version + 1,
-			Details: map[string]any{"url": redactURL(in.URL), "enabled": in.Enabled, "event_types": in.EventTypes, "privacy": in.Privacy}})
+		if err := w.st.Record(ctx, tx, store.Change{Kind: "webhook", Action: "update", ID: cur.ID, Name: in.Name, Version: cur.Version + 1,
+			Details: map[string]any{"url": redactURL(in.URL), "enabled": in.Enabled, "event_types": in.EventTypes, "privacy": in.Privacy}}); err != nil {
+			return err
+		}
+		if rotate {
+			if err := w.rotateTx(ctx, tx, cur.ID, in.Name, secret); err != nil {
+				return err
+			}
+		}
+		h, err = readWebhookTx(ctx, tx, cur.ID)
+		return err
 	})
 	if err != nil {
-		return cur, err
+		return cur, "", err
 	}
-	return w.Get(ctx, cur.ID)
+	return h, secret.raw, nil
 }
 
 // errDisabled is the last_error of deliveries dropped because their webhook is
@@ -366,25 +427,17 @@ func (w *Webhooks) RotateSecret(ctx context.Context, ref string) (string, error)
 	if err != nil {
 		return "", err
 	}
-	secret, err := newSecret()
-	if err != nil {
-		return "", err
-	}
-	sealed, err := w.st.Keys.Seal(store.KeySecret, secretContext(cur.ID), []byte(secret))
+	secret, err := w.sealSecret(cur.ID)
 	if err != nil {
 		return "", err
 	}
 	err = w.st.Tx(ctx, "webhook.rotate", func(tx *sqlitedb.Tx) error {
-		if _, err := tx.ExecContext(ctx, `UPDATE webhooks SET secret = ?, secret_hint = ?, updated_at = ?, version = version + 1 WHERE id = ?`,
-			sealed, secret[len(secret)-4:], tx.NowMillis(), cur.ID); err != nil {
-			return err
-		}
-		return w.st.Record(ctx, tx, store.Change{Kind: "webhook", Action: "rotate_secret", ID: cur.ID, Name: cur.Name})
+		return w.rotateTx(ctx, tx, cur.ID, cur.Name, secret)
 	})
 	if err != nil {
 		return "", err
 	}
-	return secret, nil
+	return secret.raw, nil
 }
 
 // Delete removes a webhook and its deliveries.

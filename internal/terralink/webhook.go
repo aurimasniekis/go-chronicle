@@ -183,20 +183,17 @@ func (h *webhookHandler) Update(ctx context.Context, req *link.UpdateRequest) (*
 	if in.Slug == "" {
 		in.Slug = deref(prior.Slug)
 	}
-	w, err := h.s.Webhooks.Update(ctx, prior.ID, in, nil)
-	if err != nil {
-		return nil, h.fail(ctx, "change a webhook", err, webhookSchema().Attributes)
-	}
+	var w publish.Webhook
 	secret := prior.Secret
 	if deref64(cfg.SecretVersion) != deref64(prior.SecretVersion) {
-		s, err := h.s.Webhooks.RotateSecret(ctx, w.ID)
-		if err != nil {
-			return nil, h.fail(ctx, "replace a webhook's secret", err, nil)
-		}
-		if w, err = h.s.Webhooks.Get(ctx, w.ID); err != nil {
-			return nil, h.fail(ctx, "read a webhook", err, nil)
-		}
+		var s string
+		w, s, err = h.s.Webhooks.UpdateAndRotate(ctx, prior.ID, in, nil)
 		secret = &s
+	} else {
+		w, err = h.s.Webhooks.Update(ctx, prior.ID, in, nil)
+	}
+	if err != nil {
+		return nil, h.fail(ctx, "change a webhook", err, webhookSchema().Attributes)
 	}
 	return &link.UpdateResponse{State: webhookOf(w, cfg, secret, cals)}, nil
 }

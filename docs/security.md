@@ -217,6 +217,10 @@ to a calendar provider or a webhook. The audit log records `change.refused`
 (outcome denied) with the change, the permissions it needs and the reason:
 `session_ended`, `token_ended`, `account_disabled` or `permission_missing`.
 
+One TerraLink operation on an MCP client stores its fields, its grants and a
+new token in one transaction, and one on a webhook stores its fields and a new
+signing secret in one. A refused or failed operation changes none of them.
+
 Changes of MCP clients are confirmed in the same way (`internal/clients`,
 `internal/proposals`): the client is on and not expired, its token works, it may
 use the tool, and its access to every calendar involved allows the change. The

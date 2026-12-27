@@ -217,6 +217,11 @@ to a calendar provider or a webhook. The audit log records `change.refused`
 (outcome denied) with the change, the permissions it needs and the reason:
 `session_ended`, `token_ended`, `account_disabled` or `permission_missing`.
 
+A TerraLink read, import or data source is confirmed in the same way once the
+request has arrived, before it looks anything up, and is refused with the same
+statuses. The import of a settings section that still has its defaults stores
+them, and that write is confirmed as any other.
+
 One TerraLink operation on an MCP client stores its fields, its grants and a
 new token in one transaction, and one on a webhook stores its fields and a new
 signing secret in one. A refused or failed operation changes none of them. A
@@ -254,8 +259,9 @@ saving does (`internal/app/streams.go`).
 The change stream of the web app (`/api/v1/changes`) reads the access of its
 caller again before it sends what it has read from the change log, so it sends
 a change only to a caller who may see it then, by the roles as stored and the
-scope of an API token. It ends when the session or API token no longer works or
-the account is disabled or deleted:
+scope of an API token. Within one batch of changes, one reading of the access
+serves for up to a second. The stream ends when the session or API token no
+longer works or the account is disabled or deleted:
 
 - at once when the session is signed out or revoked, and with the next change
   to anything,

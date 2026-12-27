@@ -19,6 +19,7 @@ import (
 	"github.com/aurimasniekis/go-x/apperr"
 	"github.com/aurimasniekis/go-x/auth/rbac"
 	"github.com/aurimasniekis/go-x/auth/webapi"
+	"github.com/aurimasniekis/go-x/sqlitedb"
 
 	"github.com/aurimasniekis/terraform-provider-terralink/sdk/gateway"
 	"github.com/aurimasniekis/terraform-provider-terralink/sdk/link"
@@ -57,7 +58,9 @@ type Hooks struct {
 
 // Services are what the Link's handlers call.
 type Services struct {
-	Store     *store.Store
+	Store *store.Store
+	// Access confirms the caller of an operation that only reads.
+	Access    *identity.Store
 	Catalog   *catalog.Catalog
 	Clients   *clients.Service
 	Webhooks  *publish.Webhooks
@@ -66,7 +69,8 @@ type Services struct {
 	Log       *slog.Logger
 	// Allow checks the caller's permission and returns the context of the
 	// operation's writes; nil: the signed-in principal's, who also needs
-	// terralink:manage, both confirmed again by each write (store.Store.Tx).
+	// terralink:manage, both confirmed again by each write (store.Store.Tx)
+	// and, for an operation that only reads, by Access before it answers.
 	Allow func(ctx context.Context, perm rbac.Permission) (context.Context, error)
 }
 
@@ -164,7 +168,8 @@ type resource interface {
 
 type handlers struct{ s Services }
 
-// allow is Services.Allow.
+// allow is Services.Allow. Every handler calls it before it looks anything up,
+// and after the gateway has read the request body, which may take long.
 func (h *handlers) allow(ctx context.Context, perm rbac.Permission) (context.Context, error) {
 	if h.s.Allow != nil {
 		return h.s.Allow(ctx, perm)
@@ -172,7 +177,25 @@ func (h *handlers) allow(ctx context.Context, perm rbac.Permission) (context.Con
 	if err := allow(ctx, perm); err != nil {
 		return ctx, err
 	}
+	// A write confirms the caller in its own transaction. What only reads has
+	// none, so the access as stored is confirmed here.
+	if perm.Action == identity.CalendarsRead.Action {
+		if err := h.confirm(ctx, identity.Terralink, perm); err != nil {
+			return ctx, h.fail(ctx, "confirm the caller", err, nil)
+		}
+	}
 	return store.ForCaller(ctx, identity.Terralink, perm), nil
+}
+
+// confirm checks, as stored now, that the caller holds every permission in
+// need, deciding as for a write.
+func (h *handlers) confirm(ctx context.Context, need ...rbac.Permission) error {
+	if h.s.Access == nil {
+		return errors.New("terralink: the caller cannot be confirmed: Access is not set")
+	}
+	return h.s.Store.ReadTx(ctx, "terralink.access", func(tx *sqlitedb.Tx) error {
+		return h.s.Access.Authorize(ctx, tx, need)
+	})
 }
 
 // allow checks the permission of the signed-in principal, who must also hold

@@ -4,17 +4,17 @@ go 1.27.5
 
 require (
 	github.com/aurimasniekis/go-pulse v0.2.2
-	github.com/aurimasniekis/go-x/apperr v0.2.1
+	github.com/aurimasniekis/go-x/apperr v0.3.0
 	github.com/aurimasniekis/go-x/audit v0.3.0
 	github.com/aurimasniekis/go-x/auditchain v0.2.0
 	github.com/aurimasniekis/go-x/auth/oidc v0.2.0
 	github.com/aurimasniekis/go-x/auth/otp v0.2.0
 	github.com/aurimasniekis/go-x/auth/password v0.1.1
 	github.com/aurimasniekis/go-x/auth/rbac v0.1.0
-	github.com/aurimasniekis/go-x/auth/session v0.4.0
+	github.com/aurimasniekis/go-x/auth/session v0.7.0
 	github.com/aurimasniekis/go-x/auth/sqlstore v0.3.0
-	github.com/aurimasniekis/go-x/auth/token v0.5.0
-	github.com/aurimasniekis/go-x/auth/webapi v0.2.2
+	github.com/aurimasniekis/go-x/auth/token v0.8.0
+	github.com/aurimasniekis/go-x/auth/webapi v0.5.2
 	github.com/aurimasniekis/go-x/buildinfo v0.1.0
 	github.com/aurimasniekis/go-x/changefeed v0.2.0
 	github.com/aurimasniekis/go-x/cli v0.2.0
@@ -34,7 +34,7 @@ require (
 	github.com/aurimasniekis/go-x/pubsub v0.1.0
 	github.com/aurimasniekis/go-x/ratelimit v0.3.0
 	github.com/aurimasniekis/go-x/spa v0.2.0
-	github.com/aurimasniekis/go-x/sqlitedb v0.3.0
+	github.com/aurimasniekis/go-x/sqlitedb v0.3.1
 	github.com/aurimasniekis/go-x/sqlkeystore v0.2.0
 	github.com/aurimasniekis/go-x/sqlmigrate v0.3.0
 	github.com/aurimasniekis/go-x/sse v0.1.0
@@ -101,7 +101,7 @@ require (
 	go.opentelemetry.io/otel/metric v1.48.0 // indirect
 	go.opentelemetry.io/otel/trace v1.48.0 // indirect
 	go.yaml.in/yaml/v3 v3.0.6 // indirect
-	golang.org/x/crypto v0.61.0 // indirect
+	golang.org/x/crypto v0.62.0 // indirect
 	golang.org/x/net v0.65.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.51.0 // indirect

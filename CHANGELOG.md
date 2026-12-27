@@ -6,6 +6,12 @@ generated from Conventional Commits by the release workflow.
 
 ## [Unreleased]
 
+### Changed
+
+- A password sign-in that overlaps a password reset or a disable of the account is refused and leaves no session.
+- Linking a single sign-on identity needs the second factor when two-factor is on. A link that cannot start (rate
+  limited, or the provider unavailable) answers 429 or 503 with a problem document.
+
 ## [0.2.1] - 2026-12-26
 
 ### Changed

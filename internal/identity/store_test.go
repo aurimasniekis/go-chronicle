@@ -59,11 +59,13 @@ func TestIdentityLinkerContract(t *testing.T) {
 }
 
 type fixture struct {
-	users  *identity.Users
-	store  *identity.Store
-	engine *rbac.Engine
-	tokens *token.Manager[webapi.TokenScope]
-	log    *auditchain.Store
+	users    *identity.Users
+	store    *identity.Store
+	engine   *rbac.Engine
+	tokens   *token.Manager[webapi.TokenScope]
+	log      *auditchain.Store
+	sessions *session.Manager
+	hasher   *password.Hasher
 }
 
 func newFixture(t *testing.T) fixture {
@@ -86,7 +88,7 @@ func newFixture(t *testing.T) fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return fixture{identity.NewUsers(st, hasher, sessions, tokens, engine), st, engine, tokens, db.Chain}
+	return fixture{identity.NewUsers(st, hasher, sessions, tokens, engine), st, engine, tokens, db.Chain, sessions, hasher}
 }
 
 const goodPassword = "a long enough password"

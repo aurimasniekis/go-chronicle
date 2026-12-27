@@ -592,7 +592,8 @@ and subject, never by e-mail address.
 
 In the web interface, **Settings → Authentication → Single sign-on** lists the
 linked identities with an **Unlink** action and has a **Link Porch** button (the
-label is `auth.oidc.label`); both ask for a recent sign-in first. A link that
+label is `auth.oidc.label`); both ask for a recent sign-in first, and with two-factor on, for the second
+factor. A link that
 fails (for example `linked_elsewhere`) comes back to that page with the reason.
 The sign-in page shows **Continue with Porch** only when `auth.oidc` is set. The
 same works with the API the web interface uses
@@ -600,7 +601,7 @@ same works with the API the web interface uses
 
 | Endpoint | What it does |
 | --- | --- |
-| `POST /api/v1/auth/sso/<id>/link` | Starts a link flow and answers `{"url": ...}`; the browser goes there, the provider asks the user to sign in again, and the callback links the identity. Needs a recent sign-in (`reauth_required` otherwise) and the CSRF token. |
+| `POST /api/v1/auth/sso/<id>/link` | Starts a link flow and answers `{"url": ...}`; the browser goes there, the provider asks the user to sign in again, and the callback links the identity. Needs a recent sign-in (`reauth_required` otherwise), the second factor when two-factor is on, and the CSRF token. A link that cannot start (rate limited, provider unavailable) answers 429 or 503 with a problem document. |
 | `GET /api/v1/auth/identities` | Lists the user's linked identities (ID, issuer, provider, label, when linked). |
 | `DELETE /api/v1/auth/identities/<identity-id>` | Unlinks one, after a recent sign-in, and ends the sessions it started. The only way to sign in to an account without a password cannot be removed. |
 | `GET /api/v1/auth/sso/<id>/start?next=/path` | Signs in (a browser navigation). With `reauth=1` it reauthenticates the signed-in user instead of asking for the password. |

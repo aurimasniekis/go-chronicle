@@ -36,6 +36,7 @@ func TestRetentionOfUnsyncedCalendars(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var id, pid string
 		if err := rows.Scan(&id, &pid); err != nil {
@@ -43,7 +44,9 @@ func TestRetentionOfUnsyncedCalendars(t *testing.T) {
 		}
 		ids[pid] = id
 	}
-	rows.Close()
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
 
 	old := time.Now().AddDate(0, 0, -60).UnixMilli()
 	db := s.Store.Write()

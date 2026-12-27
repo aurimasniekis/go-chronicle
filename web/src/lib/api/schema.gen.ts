@@ -1236,7 +1236,9 @@ export interface paths {
         put?: never;
         /**
          * Turn a user's second factor off
-         * @description Requires `users:manage`.
+         * @description Ends the user's sessions.
+         *
+         *     Requires `users:manage`.
          */
         post: operations["reset-user-two-factor"];
         delete?: never;

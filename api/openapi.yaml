@@ -5381,7 +5381,10 @@ paths:
       x-mcp-permission: users:manage
   /users/{id}/reset-two-factor:
     post:
-      description: Requires `users:manage`.
+      description: |-
+        Ends the user's sessions.
+
+        Requires `users:manage`.
       operationId: reset-user-two-factor
       parameters:
         - in: path

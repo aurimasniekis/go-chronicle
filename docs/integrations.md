@@ -592,7 +592,9 @@ and subject, never by e-mail address.
 
 In the web interface, **Settings → Authentication → Single sign-on** lists the
 linked identities with an **Unlink** action and has a **Link Porch** button (the
-label is `auth.oidc.label`); both ask for a recent sign-in first, and with two-factor on, for the second factor. A link that fails (for example `linked_elsewhere`) comes back to that page with the reason.
+label is `auth.oidc.label`); both ask for a recent sign-in first, and with
+two-factor on, for the second factor. A link that fails (for example
+`linked_elsewhere`) comes back to that page with the reason.
 The sign-in page shows **Continue with Porch** only when `auth.oidc` is set. The
 same works with the API the web interface uses
 (`/api/v1/auth`, described in `api/openapi.yaml` under *Single sign-on*):
@@ -626,6 +628,9 @@ of an identity another user holds) or `rate_limited`.
 The audit log records `login` (outcome success, denied with reason
 `sso_unknown_identity` or `sso_jit_<rule>`, or failure with `sso_refused`;
 details `method: oidc` and the issuer), `user.signup` for a JIT account,
-`identity.link`, `identity.unlink` and `session.reauth`. Audit entries of signed-in requests say whether a session or an API token was used, and a link or account change that the account check refuses is audited with the reason `account_changed`.
+`identity.link`, `identity.unlink` and `session.reauth`. An entry of a
+change made with an API token has `via` set to `token <id>`; a change made
+with a session, and a sign-in, has an empty `via`. A link or account change
+that the account check refuses is audited with the reason `account_changed`.
 
 <!-- #endregion sso -->

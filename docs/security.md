@@ -217,10 +217,12 @@ to a calendar provider or a webhook. The audit log records `change.refused`
 (outcome denied) with the change, the permissions it needs and the reason:
 `session_ended`, `token_ended`, `account_disabled` or `permission_missing`.
 
-A TerraLink read, import or data source is confirmed in the same way once the
-request has arrived, before it looks anything up, and is refused with the same
-statuses. The import of a settings section that still has its defaults stores
-them, and that write is confirmed as any other.
+Every TerraLink operation is also confirmed in the same way once the request
+has arrived, before it looks anything up, and is refused with the same
+statuses. A refused read isn't recorded in the audit log. A refused operation
+that manages something is recorded as `change.refused`, with the change
+`terralink.request`. The import of a settings section that still has its
+defaults stores them, and that write is confirmed as any other.
 
 One TerraLink operation on an MCP client stores its fields, its grants and a
 new token in one transaction, and one on a webhook stores its fields and a new

@@ -41,6 +41,7 @@ jobs:
         env:
           CHRONICLE_TEST_CALDAV_URL: http://127.0.0.1:5232/
           # Shared runners stall: a longer limit on how long a test's write may hold the lock.
+          # The race detector multiplies it by 5.
           SQLITETEST_TX_MAX: 1s
         run: go test -race -count=1 -timeout 20m ./...
       - name: Vulnerabilities

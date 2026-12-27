@@ -23,14 +23,66 @@ type series struct {
 
 func newSeries(t *testing.T, provider string) *series {
 	t.Helper()
-	a := newAgency(t, provider)
-	a.repeat()
-	a.sync(0)
+	s := &series{agency: newAgency(t, provider), provider: provider}
+	s.start()
+	return s
+}
+
+// start turns the event into the series and reads it.
+func (s *series) start() {
+	s.t.Helper()
+	s.repeat()
+	s.sync(0)
 	var start int64
-	if err := a.Store.Read().QueryRowContext(t.Context(), `SELECT start_at FROM calendar_events WHERE id = ?`, a.event).Scan(&start); err != nil {
-		t.Fatal(err)
+	if err := s.Store.Read().QueryRowContext(s.t.Context(), `SELECT id, start_at FROM calendar_events WHERE calendar_id = ?`, s.calendars[0]).Scan(&s.event, &start); err != nil {
+		s.t.Fatal(err)
 	}
-	return &series{a, provider, time.UnixMilli(start).UTC().Add(7 * 24 * time.Hour)}
+	s.cut = time.UnixMilli(start).UTC().Add(7 * 24 * time.Hour)
+}
+
+// shared gives the subtests of t one server for each provider, as starting one
+// takes longer than most of them. Each finds the series as newSeries leaves it.
+func shared(t *testing.T) func(t *testing.T, provider string) *series {
+	servers, meeting := map[string]*series{}, map[string]any{}
+	return func(sub *testing.T, provider string) *series {
+		sub.Helper()
+		s := servers[provider]
+		fresh := s == nil
+		if fresh {
+			s = newSeries(t, provider)
+			servers[provider] = s
+			if provider == "Google" {
+				maps.Copy(meeting, s.google.events.calendars[firstGoogle]["meeting"])
+			}
+		}
+		s.For(sub)
+		s.t = sub
+		sub.Cleanup(func() { s.t = t })
+		if fresh {
+			return s
+		}
+		s.wire.set(func() {
+			f := s.wire
+			f.refuse, f.lose, f.made, f.passed, f.late, f.status = false, "", false, 0, nil, 0
+			f.blind, f.down, f.hidden, f.hides, f.hold = false, false, nil, nil, ""
+		})
+		s.policy(0, "auto_approve")
+		if provider == "Google" {
+			g := s.google.events
+			g.set(func() {
+				for _, e := range g.calendars[firstGoogle] {
+					e["status"] = "cancelled"
+				}
+			})
+			s.sync(0)
+			g.set(func() { g.calendars[firstGoogle] = map[string]map[string]any{"meeting": maps.Clone(meeting)} })
+		} else {
+			s.drop(0)
+			s.sync(0)
+		}
+		s.start()
+		return s
+	}
 }
 
 // call is an update or a delete with a scope, of the second occurrence.
@@ -204,6 +256,7 @@ var points = []struct {
 // Wherever an update of this and future occurrences is interrupted, it is
 // finished once, or ends with what is there and can be finished by a person.
 func TestInterruptedSplit(t *testing.T) {
+	start := shared(t)
 	for provider := range providers {
 		for _, at := range points {
 			hows := []string{"unanswered", "synced", "client off"}
@@ -212,7 +265,7 @@ func TestInterruptedSplit(t *testing.T) {
 			}
 			for _, how := range hows {
 				t.Run(provider+"/"+at.name+"/"+how, func(t *testing.T) {
-					s := newSeries(t, provider)
+					s := start(t, provider)
 					call, want := s.call("update", "this_and_future"), divided
 					before := at.holds
 					if how == "answer to the invitation" {
@@ -243,7 +296,7 @@ func TestInterruptedSplit(t *testing.T) {
 						s.sync(0)
 					}
 					if how == "restart" {
-						if _, err := s.Store.Write().ExecContext(t.Context(), `UPDATE change_executions SET state = 'running', finished_at = 0`); err != nil {
+						if _, err := s.Store.Write().ExecContext(t.Context(), `UPDATE change_executions SET state = 'running', finished_at = 0 WHERE proposal_id = ?`, id); err != nil {
 							t.Fatal(err)
 						}
 					}
@@ -271,6 +324,7 @@ func TestInterruptedSplit(t *testing.T) {
 // Someone who changes, restores or deletes a part of the series in between keeps
 // that change.
 func TestInterruptedSplitOfAChangedSeries(t *testing.T) {
+	start := shared(t)
 	const rule = "FREQ=WEEKLY;COUNT=3"
 	for provider := range providers {
 		for _, tc := range []struct {
@@ -311,7 +365,7 @@ func TestInterruptedSplitOfAChangedSeries(t *testing.T) {
 					continue
 				}
 				t.Run(fmt.Sprintf("%s/%s, synced %t", provider, tc.name, synced), func(t *testing.T) {
-					s := newSeries(t, provider)
+					s := start(t, provider)
 					_, id := s.lost(s.call("update", "this_and_future"), tc.step, tc.made, 0)
 					tc.change(s, proposals.NewID(id))
 					if synced {
@@ -333,7 +387,7 @@ func TestInterruptedSplitOfAChangedSeries(t *testing.T) {
 		// Google keeps the ID of a deleted event taken; a CalDAV server has no
 		// trace of it.
 		t.Run(provider+"/new part deleted", func(t *testing.T) {
-			s := newSeries(t, provider)
+			s := start(t, provider)
 			_, id := s.lost(s.call("update", "this_and_future"), 2, true, 0)
 			s.remove(proposals.NewID(id))
 			s.settle(id)
@@ -350,6 +404,7 @@ func TestInterruptedSplitOfAChangedSeries(t *testing.T) {
 
 // A provider may carry out a step and answer with an error.
 func TestSplitAnsweredWithAnError(t *testing.T) {
+	start := shared(t)
 	for provider := range providers {
 		for _, at := range points {
 			statuses := []int{400, 412, 502}
@@ -360,7 +415,7 @@ func TestSplitAnsweredWithAnError(t *testing.T) {
 			}
 			for _, status := range statuses {
 				t.Run(fmt.Sprintf("%s/%s/%d", provider, at.name, status), func(t *testing.T) {
-					s := newSeries(t, provider)
+					s := start(t, provider)
 					_, id := s.lost(s.call("update", "this_and_future"), at.step, at.made, status)
 					if at.made {
 						s.settle(id)
@@ -390,10 +445,11 @@ func TestSplitAnsweredWithAnError(t *testing.T) {
 // While the calendar cannot be read, nothing is written and nothing is taken as
 // gone.
 func TestSplitWithAnUnreadableCalendar(t *testing.T) {
+	start := shared(t)
 	for provider := range providers {
 		for _, at := range points {
 			t.Run(provider+"/"+at.name, func(t *testing.T) {
-				s := newSeries(t, provider)
+				s := start(t, provider)
 				_, id := s.lost(s.call("update", "this_and_future"), at.step, at.made, 0)
 				writes := s.writes()
 				s.hide(0)
@@ -418,7 +474,7 @@ func TestSplitWithAnUnreadableCalendar(t *testing.T) {
 			})
 		}
 		t.Run(provider+"/from the start", func(t *testing.T) {
-			s := newSeries(t, provider)
+			s := start(t, provider)
 			s.hide(0)
 			id := s.http(s.agent(), s.call("update", "this_and_future")).change(t).Proposal.ID
 			if p := s.stored(id); p.Status != "applying" {
@@ -429,7 +485,7 @@ func TestSplitWithAnUnreadableCalendar(t *testing.T) {
 			s.check(id, "applied", "", divided)
 		})
 		t.Run(provider+"/no reads after the first step", func(t *testing.T) {
-			s := newSeries(t, provider)
+			s := start(t, provider)
 			s.wire.set(func() { s.wire.blind = true })
 			_, id := s.lost(s.call("update", "this_and_future"), 1, true, 502)
 			if p := s.stored(id); p.Status != "applying" {
@@ -445,6 +501,7 @@ func TestSplitWithAnUnreadableCalendar(t *testing.T) {
 // A step that is carried out after Chronicle has looked is neither lost nor made
 // twice.
 func TestSplitCarriedOutLate(t *testing.T) {
+	start := shared(t)
 	for provider := range providers {
 		for _, tc := range []struct {
 			name         string
@@ -453,7 +510,7 @@ func TestSplitCarriedOutLate(t *testing.T) {
 			{"first step, unanswered", 1, 0}, {"first step, 504", 1, 504}, {"second step, unanswered", 2, 0}, {"second step, 504", 2, 504},
 		} {
 			t.Run(provider+"/"+tc.name, func(t *testing.T) {
-				s := newSeries(t, provider)
+				s := start(t, provider)
 				var late func()
 				s.wire.set(func() { s.wire.late = func(send func()) { late = send } })
 				_, id := s.lost(s.call("update", "this_and_future"), tc.step, false, tc.status)
@@ -510,9 +567,10 @@ func TestReconcilerLeavesAFinishedSplit(t *testing.T) {
 
 // A half-made split of a calendar that takes no more changes says so.
 func TestHalfSplitOfAReadOnlyCalendar(t *testing.T) {
+	start := shared(t)
 	for provider := range providers {
 		t.Run(provider, func(t *testing.T) {
-			s := newSeries(t, provider)
+			s := start(t, provider)
 			_, id := s.lost(s.call("update", "this_and_future"), 1, true, 0)
 			set := func(write string) {
 				if _, err := s.Store.Write().ExecContext(t.Context(), `UPDATE calendars SET capabilities = json_set(capabilities, '$.write', json(?)) WHERE id = ?`,
@@ -533,6 +591,7 @@ func TestHalfSplitOfAReadOnlyCalendar(t *testing.T) {
 
 // Changes in one step end as applied only when the event has what they write.
 func TestInterruptedChangeInPlace(t *testing.T) {
+	start := shared(t)
 	type op struct {
 		name  string
 		call  func(s *series) agentCall
@@ -551,7 +610,7 @@ func TestInterruptedChangeInPlace(t *testing.T) {
 				continue
 			}
 			run := func(name string, do func(t *testing.T, s *series)) {
-				t.Run(provider+"/"+op.name+"/"+name, func(t *testing.T) { do(t, newSeries(t, provider)) })
+				t.Run(provider+"/"+op.name+"/"+name, func(t *testing.T) { do(t, start(t, provider)) })
 			}
 			for _, made := range []bool{false, true} {
 				for _, how := range []string{"unanswered", "synced", "client off"} {
@@ -604,21 +663,21 @@ func TestInterruptedChangeInPlace(t *testing.T) {
 			})
 		}
 		t.Run(provider+"/update made, then the time changed by someone", func(t *testing.T) {
-			s := newSeries(t, provider)
+			s := start(t, provider)
 			_, id := s.lost(s.agency.call("update"), 1, true, 0)
 			s.change("meeting", "", "FREQ=WEEKLY;COUNT=5")
 			s.settle(id)
 			s.check(id, "applied", "", "Renamed 5")
 		})
 		t.Run(provider+"/update made, then undone by someone", func(t *testing.T) {
-			s := newSeries(t, provider)
+			s := start(t, provider)
 			_, id := s.lost(s.agency.call("update"), 1, true, 0)
 			s.change("meeting", "Theirs", "")
 			s.settle(id)
 			s.check(id, "stale", "the event has changed since", "Theirs 3")
 		})
 		t.Run(provider+"/update of a deleted event", func(t *testing.T) {
-			s := newSeries(t, provider)
+			s := start(t, provider)
 			_, id := s.lost(s.agency.call("update"), 1, false, 0)
 			s.remove("meeting")
 			s.settle(id)

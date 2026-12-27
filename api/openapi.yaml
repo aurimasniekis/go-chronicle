@@ -765,6 +765,12 @@ components:
         created_at:
           format: date-time
           type: string
+        created_by:
+          description: ID of the user who created it, an API token's owner included; empty when unknown. It is turned off when that account is disabled or deleted.
+          type: string
+        created_by_name:
+          description: Username of the creator; empty when unknown or the account is deleted
+          type: string
         description:
           type: string
         enabled:
@@ -828,6 +834,8 @@ components:
         - grants
         - account_grants
         - tokens
+        - created_by
+        - created_by_name
         - created_at
         - updated_at
         - version
@@ -2092,6 +2100,12 @@ components:
         created_at:
           format: date-time
           type: string
+        created_by:
+          description: ID of the user who created it, an API token's owner included; empty when unknown. It is turned off when that account is disabled or deleted.
+          type: string
+        created_by_name:
+          description: Username of the creator; empty when unknown or the account is deleted
+          type: string
         enabled:
           type: boolean
         etag:
@@ -2152,6 +2166,8 @@ components:
         - max_attempts
         - last_status
         - last_delivery_at
+        - created_by
+        - created_by_name
         - created_at
         - updated_at
         - version
@@ -5271,7 +5287,10 @@ paths:
       x-mcp-permission: users:manage
   /users/{id}:
     delete:
-      description: Requires `users:manage`.
+      description: |-
+        Ends its sessions, revokes its API tokens and turns off the MCP clients and webhooks it created (`created_by`).
+
+        Requires `users:manage`.
       operationId: delete-user
       parameters:
         - in: path
@@ -5332,7 +5351,7 @@ paths:
       x-mcp-permission: users:manage
     put:
       description: |-
-        A new password or disabling the account ends its sessions.
+        A new password or disabling the account ends its sessions and revokes its API tokens for good. Disabling it also turns off the MCP clients and webhooks it created (`created_by`); enabling it again leaves them off.
 
         Requires `users:manage`.
       operationId: update-user
@@ -5382,7 +5401,7 @@ paths:
   /users/{id}/reset-two-factor:
     post:
       description: |-
-        Ends the user's sessions.
+        Ends the user's sessions and revokes their API tokens for good.
 
         Requires `users:manage`.
       operationId: reset-user-two-factor

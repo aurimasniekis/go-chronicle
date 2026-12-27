@@ -400,7 +400,7 @@ Implementation: `internal/publish/webhooks.go`.
 | --- | --- | --- |
 | `name`, `slug` | | |
 | `url` | | Checked against the webhook network policy (below). |
-| `enabled` | | Disabled webhooks get no new deliveries. |
+| `enabled` | | Disabled webhooks get no deliveries, and turning one off drops those still queued. Turned off with the account that created it ([security](security.md#when-an-accounts-access-ends)). |
 | `calendars` | `[]` | Calendar IDs. Empty: every calendar with publishing enabled (for `event.*`). Listing a calendar delivers its events even when the calendar itself does not publish them. |
 | `event_types` | `[]` | Names or `path.Match` patterns such as `event.*`, `proposal.applied`. Empty: everything except `webhook.test`. |
 | `privacy` | `basic` | The most a delivery reveals; the calendar's own level still applies (the lower wins). |

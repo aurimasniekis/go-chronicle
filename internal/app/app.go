@@ -229,7 +229,7 @@ func (a *App) wire(ctx context.Context, o Options) error {
 	if err != nil {
 		return err
 	}
-	a.Users = identity.NewUsers(users, hasher, a.sessions, tokens, engine)
+	a.Users = identity.NewUsers(users, hasher, a.sessions, tokens, engine, a.Clients, a.Webhooks)
 	if err := a.bootstrap(ctx); err != nil {
 		return err
 	}

@@ -6,7 +6,20 @@ generated from Conventional Commits by the release workflow.
 
 ## [Unreleased]
 
+### Added
+
+- MCP clients and webhooks show who created them, in the web app and as `created_by` and `created_by_name` in the API.
+  An API token creates for its owner. Existing ones take their creator from the audit log; where it does not tell, the
+  creator is unknown and they keep running. The database migration means v0.2.1 and earlier cannot open the upgraded
+  database; to roll back, restore the copy made before the upgrade (docs/installation.md).
+
 ### Changed
+
+- Disabling or deleting an account, or resetting its password or two-factor as an administrator, revokes its API tokens
+  for good. People who change their own password keep their tokens.
+- Disabling or deleting an account turns off the MCP clients and webhooks it created. They stay off when the account is
+  enabled again, until someone turns them on. The web app lists them before you confirm.
+- Turning a webhook off drops its queued deliveries.
 
 - A password sign-in that overlaps a password reset or a disable of the account is refused and leaves no session.
 - Linking a single sign-on identity needs the second factor when two-factor is on. A link that cannot start (rate

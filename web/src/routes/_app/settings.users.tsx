@@ -9,6 +9,7 @@ import { DataTable, type Column } from '@/components/ui/data-table'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { ErrorState } from '@/components/ui/feedback'
 import { SettingsPage } from '@/features/settings/SettingsPage'
+import { TurnedOff } from '@/features/users/TurnedOff'
 import { UserDialog } from '@/features/users/UserDialog'
 import { announce } from '@/lib/announce'
 import { api, errorMessage, type Versioned } from '@/lib/api/client'
@@ -35,7 +36,7 @@ function Users() {
       const { data: u, etag } = await api.getVersioned('/users/{id}', { path: { id: user.id } })
       return api.put('/users/{id}', { path: { id: u.id }, ifMatch: etag, body: { username: u.username, display_name: u.display_name, roles: u.roles, disabled } })
     },
-    invalidate: [['users']],
+    invalidate: [['users'], ['mcp-clients'], ['webhook']],
     success: (_, v) => (v.disabled ? `${v.user.username} can no longer sign in.` : `${v.user.username} may sign in again.`),
   })
   const reset = useAppMutation({
@@ -45,7 +46,7 @@ function Users() {
   })
   const remove = useAppMutation({
     mutationFn: (u: User) => api.delete('/users/{id}', { path: { id: u.id } }),
-    invalidate: [['users']],
+    invalidate: [['users'], ['mcp-clients'], ['webhook']],
     success: (_, u) => `${u.username} was deleted.`,
   })
 
@@ -106,10 +107,12 @@ function Users() {
           onOpenChange={close}
           tone="danger"
           title={`Disable ${open.user.username}?`}
-          description="All sessions end now, and the user cannot sign in until you enable the account again."
+          description="All sessions end now, and the user cannot sign in until you enable the account again. Their API tokens are revoked for good."
           confirmLabel="Disable"
           onConfirm={() => setDisabled.mutateAsync({ user: open.user, disabled: true })}
-        />
+        >
+          <TurnedOff user={open.user} />
+        </ConfirmDialog>
       )}
       {open?.kind === 'reset' && (
         <ConfirmDialog
@@ -117,7 +120,7 @@ function Users() {
           onOpenChange={close}
           tone="danger"
           title={`Turn off two-factor for ${open.user.username}?`}
-          description="For someone who lost their authenticator and recovery codes. Until they set it up again, the password alone signs them in."
+          description="For someone who lost their authenticator and recovery codes. Until they set it up again, the password alone signs them in. All their sessions end, and their API tokens are revoked for good."
           confirmLabel="Turn off"
           onConfirm={() => reset.mutateAsync(open.user)}
         />
@@ -131,7 +134,9 @@ function Users() {
           description="The account, its sessions and its API tokens are removed. What the user did stays in the audit log. This cannot be undone."
           confirmLabel="Delete user"
           onConfirm={() => remove.mutateAsync(open.user)}
-        />
+        >
+          <TurnedOff user={open.user} />
+        </ConfirmDialog>
       )}
     </SettingsPage>
   )

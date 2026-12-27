@@ -64,6 +64,8 @@ type Client struct {
 	// of its own, those discovered later included.
 	AccountGrants []AccountGrant `json:"account_grants"`
 	Tokens        []Token        `json:"tokens"`
+	CreatedBy     string         `json:"created_by" doc:"ID of the user who created it, an API token's owner included; empty when unknown. It is turned off when that account is disabled or deleted."`
+	CreatedByName string         `json:"created_by_name" doc:"Username of the creator; empty when unknown or the account is deleted"`
 	CreatedAt     time.Time      `json:"created_at"`
 	UpdatedAt     time.Time      `json:"updated_at"`
 	Version       int64          `json:"version"`
@@ -126,13 +128,15 @@ func New(st *store.Store, cat *catalog.Catalog) (*Service, error) {
 	return &Service{st: st, cat: cat, tokens: tm, buckets: map[string]*bucket{}}, nil
 }
 
-const cols = `id, slug, name, description, enabled, tools, rate_per_minute, expires_at, last_used_at, request_count, created_at, updated_at, version`
+const cols = `id, slug, name, description, enabled, tools, rate_per_minute, expires_at, last_used_at, request_count, created_at, updated_at, version,
+	created_by, coalesce((SELECT username FROM users WHERE users.id = created_by), '')`
 
 func scan(r interface{ Scan(...any) error }) (Client, error) {
 	var c Client
 	var tools string
 	var exp, used, created, updated int64
-	err := r.Scan(&c.ID, &c.Slug, &c.Name, &c.Description, &c.Enabled, &tools, &c.RatePerMinute, &exp, &used, &c.RequestCount, &created, &updated, &c.Version)
+	err := r.Scan(&c.ID, &c.Slug, &c.Name, &c.Description, &c.Enabled, &tools, &c.RatePerMinute, &exp, &used, &c.RequestCount, &created, &updated, &c.Version,
+		&c.CreatedBy, &c.CreatedByName)
 	if err != nil {
 		return c, err
 	}
@@ -286,9 +290,9 @@ func (s *Service) Create(ctx context.Context, in Input) (Created, error) {
 	tools, _ := json.Marshal(in.Tools)
 	var raw string
 	err = s.st.Tx(ctx, "mcp_client.create", func(tx *sqlitedb.Tx) error {
-		_, err := tx.ExecContext(ctx, `INSERT INTO mcp_clients (id, slug, name, description, enabled, tools, rate_per_minute, expires_at, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, id, in.Slug, in.Name, in.Description, in.Enabled, string(tools), *in.RatePerMinute, expires(in.ExpiresAt),
-			tx.NowMillis(), tx.NowMillis())
+		_, err := tx.ExecContext(ctx, `INSERT INTO mcp_clients (id, slug, name, description, enabled, tools, rate_per_minute, expires_at, created_by, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, id, in.Slug, in.Name, in.Description, in.Enabled, string(tools), *in.RatePerMinute, expires(in.ExpiresAt),
+			store.CreatorID(ctx), tx.NowMillis(), tx.NowMillis())
 		if err != nil {
 			if strings.Contains(err.Error(), "UNIQUE") {
 				return apperr.New(apperr.CodeConflict, "the slug %q is taken", in.Slug)
@@ -343,6 +347,26 @@ func (s *Service) Update(ctx context.Context, ref string, in Input, check func(C
 		return cur, err
 	}
 	return s.Get(ctx, cur.ID)
+}
+
+// DisableCreatedTx implements identity.Creations: the clients a user created
+// refuse their tokens until someone turns them on again.
+func (s *Service) DisableCreatedTx(ctx context.Context, tx *sqlitedb.Tx, userID, reason string) error {
+	rows, err := tx.QueryContext(ctx, `SELECT id, name, version FROM mcp_clients WHERE created_by = ? AND enabled = 1 ORDER BY id`, userID)
+	list, err := store.Collect(rows, err, func(r *sql.Rows) (c Client, err error) { return c, r.Scan(&c.ID, &c.Name, &c.Version) })
+	if err != nil {
+		return err
+	}
+	for _, c := range list {
+		if _, err := tx.ExecContext(ctx, `UPDATE mcp_clients SET enabled = 0, updated_at = ?, version = version + 1 WHERE id = ?`, tx.NowMillis(), c.ID); err != nil {
+			return err
+		}
+		if err := s.st.Record(ctx, tx, store.Change{Kind: "mcp_client", Action: "disable", ID: c.ID, Name: c.Name, Version: c.Version + 1,
+			Details: map[string]any{"reason": reason, "created_by": userID}}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Delete removes a client, its grants and tokens. Its pending proposals

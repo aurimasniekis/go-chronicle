@@ -130,14 +130,19 @@ database file, and the three most recent copies are kept. To go back after a
 failed upgrade, stop the server, put the snapshot in place of the database
 file (removing its `-wal` and `-shm` files), and start the previous build.
 
-Rolling back is not a downgrade. Migration 0008 (several Google clients) is not
-undone by starting an earlier build: v0.1.1 and earlier refuse to start on the
-migrated database. To roll back past it, stop the server and restore a copy
+Rolling back is not a downgrade. Migrations are not undone by starting an
+earlier build, which refuses to start on a database with a migration it does
+not know: v0.1.1 and earlier after migration 0008 (several Google clients),
+v0.2.1 and earlier after 0009 (creators of MCP clients and webhooks). To roll
+back past one, stop the server and restore a copy
 taken before the upgrade: the snapshot in `snapshots/` next to the database, or
 a backup from `chronicle backup` taken before upgrading (see
 [backup](backup.md#restoring)). Only the three most recent snapshots are kept,
 and whatever was changed after the copy is lost with it, so keep a backup of
-your own before upgrading.
+your own before upgrading. That includes access removed since the upgrade: an
+account disabled, a token revoked, or an MCP client or webhook turned off after
+the copy was made works again, and has to be disabled, revoked or turned off
+again.
 
 Only one process can open the database at a time: a second `chronicle serve`
 on the same data directory is refused.

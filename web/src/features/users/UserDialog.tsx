@@ -14,6 +14,7 @@ import { formatDate } from '@/lib/format'
 import { useAppMutation } from '@/lib/mutation'
 import { ROLES, strongestRole, type Role } from '@/lib/roles'
 import { cn } from '@/lib/utils'
+import { TurnedOff } from './TurnedOff'
 
 /** UserDialog creates a user, or changes `user`, which carries the version to change. */
 export function UserDialog({ user, self, onClose }: { user?: Versioned<User>; self?: boolean; onClose: () => void }) {
@@ -34,7 +35,7 @@ function UserForm({ user, self, onClose }: { user?: Versioned<User>; self?: bool
       const body = { username: v.username.trim(), display_name: v.display_name.trim(), roles: [v.role], disabled: !v.enabled, ...(v.password ? { password: v.password } : {}) }
       return u ? api.put('/users/{id}', { path: { id: u.id }, body, ifMatch: user!.etag }) : api.post('/users', { body })
     },
-    invalidate: [['users'], ['session']],
+    invalidate: [['users'], ['session'], ['mcp-clients'], ['webhook']],
     success: (_, v) => (u ? `${v.username} was changed.` : `${v.username} was created.`),
     silentErrors: true,
   })
@@ -104,7 +105,7 @@ function UserForm({ user, self, onClose }: { user?: Versioned<User>; self?: bool
             <Field
               label={u ? 'New password' : 'Password'}
               error={firstError(f.state.meta.errors)}
-              hint={u ? 'Leave empty to keep the current one. A new password signs the user out everywhere.' : 'At least 12 characters. Leave empty for an account that signs in with single sign-on only.'}
+              hint={u ? 'Leave empty to keep the current one. A new password signs the user out everywhere and revokes their API tokens.' : 'At least 12 characters. Leave empty for an account that signs in with single sign-on only.'}
             >
               {(p) => <Input {...p} type="password" autoComplete="new-password" value={f.state.value} onBlur={f.handleBlur} onChange={(e) => f.handleChange(e.target.value)} />}
             </Field>
@@ -114,11 +115,19 @@ function UserForm({ user, self, onClose }: { user?: Versioned<User>; self?: bool
       {u && !self && (
         <form.Field name="enabled">
           {(f) => (
-            <div className="flex items-center gap-3 text-[13px]">
-              <Switch id="user-enabled" checked={f.state.value} onCheckedChange={f.handleChange} />
-              <label htmlFor="user-enabled" className="text-primary">
-                May sign in
-              </label>
+            <div className="flex flex-col gap-3">
+              <div className="flex items-center gap-3 text-[13px]">
+                <Switch id="user-enabled" checked={f.state.value} onCheckedChange={f.handleChange} />
+                <label htmlFor="user-enabled" className="text-primary">
+                  May sign in
+                </label>
+              </div>
+              {!u.disabled && !f.state.value && (
+                <>
+                  <p className="text-[13px] leading-5 text-muted">All sessions end, and the API tokens are revoked for good.</p>
+                  <TurnedOff user={u} />
+                </>
+              )}
             </div>
           )}
         </form.Field>

@@ -12,6 +12,7 @@ import type { Delivery, Webhook } from '@/lib/api/types'
 import { formatDateTime, formatDuration } from '@/lib/format'
 import { useAppMutation } from '@/lib/mutation'
 import { useCan } from '@/lib/session'
+import { creatorLabel } from './creator'
 import { webhookDeliveriesQuery } from './queries'
 import { DeliveryStatus, privacyLabel } from './status'
 
@@ -62,6 +63,7 @@ export function WebhookSheet({ webhook, onClose, onTest }: { webhook: Webhook; o
               { label: 'Attempts', value: webhook.max_attempts },
               { label: 'Secret', value: webhook.secret_hint || '–', mono: true },
               { label: 'Created', value: formatDateTime(webhook.created_at) },
+              { label: 'Created by', value: creatorLabel(webhook) },
             ]}
           />
           <section aria-labelledby="deliveries-title">

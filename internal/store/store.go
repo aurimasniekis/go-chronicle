@@ -122,6 +122,8 @@ func migrateTo(ctx context.Context, db *sqlitedb.DB, log *slog.Logger, upTo int6
 		{"outbox", func() error { return outbox.Install(ctx, db.Write()) }},
 		{"key", func() error { return sqlkeystore.Install(ctx, db) }},
 		{"change feed", func() error { return changefeed.Install(ctx, db.Write()) }},
+		// Before the migrations: 0009 reads the audit log.
+		{"audit", func() error { return auditchain.Install(ctx, db.Write()) }},
 	} {
 		if err := in.install(); err != nil {
 			return fmt.Errorf("install %s tables: %w", in.what, err)
@@ -189,10 +191,13 @@ func WithActor(ctx context.Context, a audit.Actor) context.Context {
 	return context.WithValue(audit.WithActor(ctx, a), actorKey{}, a)
 }
 
-// ActorName is the name of the actor of ctx, for "created by" columns.
-func ActorName(ctx context.Context) string {
-	a, _ := ctx.Value(actorKey{}).(audit.Actor)
-	return a.Name
+// CreatorID is the ID of the user who acts in ctx, for "created by" columns.
+// An API token acts for its owner. It is "" when no person acts.
+func CreatorID(ctx context.Context) string {
+	if a, _ := ctx.Value(actorKey{}).(audit.Actor); a.Kind == audit.KindUser {
+		return a.ID
+	}
+	return ""
 }
 
 // Changed runs a conditional write and reports whether it changed exactly one

@@ -228,10 +228,10 @@ is refused) and `synchronous=FULL`. Times are Unix milliseconds in UTC.
 | `calendar_events` | Normalized components (single event, series master, override). | 0002 |
 | `calendar_occurrences` | Materialized occurrences. | 0002 |
 | `oauth_states` | In-progress Google connections (hashed state, sealed PKCE verifier). | 0002 |
-| `mcp_clients`, `mcp_grants`, `mcp_account_grants` | MCP clients, per-calendar grants (`none` included) and per-account grants. | 0003, 0007 |
+| `mcp_clients`, `mcp_grants`, `mcp_account_grants` | MCP clients, per-calendar grants (`none` included) and per-account grants. | 0003, 0007, 0009 |
 | `idempotency_records` | Results of client changes by idempotency key. | 0003 |
 | `proposals`, `proposal_history`, `change_executions` | Proposals, their history and every provider call. | 0003 |
-| `webhooks`, `webhook_deliveries` | Webhooks (secret sealed) and their delivery queue. | 0004 |
+| `webhooks`, `webhook_deliveries` | Webhooks (secret sealed) and their delivery queue. | 0004, 0009 |
 | `notifications` | Planned upcoming/started/ended notifications. | 0004 |
 | `mcp_requests` | Tool calls of MCP clients (no arguments or results). | 0004 |
 | `published_events` | Every emitted event. | 0004 |

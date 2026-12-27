@@ -3,6 +3,7 @@ package store
 import (
 	"log/slog"
 	"path/filepath"
+	"strconv"
 	"testing"
 
 	"github.com/aurimasniekis/go-x/sqlitedb"
@@ -60,5 +61,71 @@ func TestMigrationGoogleClients(t *testing.T) {
 		if (err == nil) != ok {
 			t.Errorf("client name %q: %v", name, err)
 		}
+	}
+}
+
+// MCP clients and webhooks from before the creator was stored take it from the
+// one audit entry about their creation, if that names a person.
+func TestMigrationCreators(t *testing.T) {
+	ctx := t.Context()
+	db, err := sqlitedb.Open(ctx, filepath.Join(t.TempDir(), "chronicle.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	log := slog.New(slog.DiscardHandler)
+	if err := migrateTo(ctx, db, log, 8); err != nil {
+		t.Fatal(err)
+	}
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := db.Write().ExecContext(ctx, query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	type entry struct{ action, outcome, actorKind, actorID, via string }
+	seq := 0
+	var checks []func()
+	for _, kind := range []struct{ table, name string }{{"mcp_clients", "mcp_client"}, {"webhooks", "webhook"}} {
+		cases := map[string]struct {
+			entries []entry
+			want    string
+		}{
+			"session":    {[]entry{{"create", "success", "user", "usr_a", ""}, {"update", "success", "user", "usr_b", ""}}, "usr_a"},
+			"token":      {[]entry{{"create", "success", "user", "usr_a", "token tok_1"}}, "usr_a"},
+			"system":     {[]entry{{"create", "success", "system", "cli", ""}}, ""},
+			"pruned":     {[]entry{{"update", "success", "user", "usr_b", ""}}, ""},
+			"unrecorded": {nil, ""},
+			"refused":    {[]entry{{"create", "denied", "user", "usr_b", ""}}, ""},
+			"ambiguous":  {[]entry{{"create", "success", "user", "usr_a", ""}, {"create", "success", "user", "usr_b", ""}}, ""},
+		}
+		for id, c := range cases {
+			if kind.table == "webhooks" {
+				exec(`INSERT INTO webhooks (id, slug, name, url, secret, created_at, updated_at) VALUES (?, ?, ?, 'https://hooks.example.com/', x'00', 1, 1)`, id, id, id)
+			} else {
+				exec(`INSERT INTO mcp_clients (id, slug, name, created_at, updated_at) VALUES (?, ?, ?, 1, 1)`, id, id, id)
+			}
+			for _, e := range c.entries {
+				seq++
+				exec(`INSERT INTO audit_events VALUES (?, ?, 1, ?, ?, '', ?, ?, '', ?, '', '', ?, ?, '', '', '', '', '', '', '{}', x'', x'', x'')`,
+					seq, strconv.Itoa(seq), kind.name+"."+e.action, e.outcome, e.actorKind, e.actorID, e.via, kind.name, id)
+			}
+		}
+		checks = append(checks, func() {
+			for id, c := range cases {
+				var got string
+				var enabled bool
+				err := db.Read().QueryRowContext(ctx, `SELECT created_by, enabled FROM `+kind.table+` WHERE id = ?`, id).Scan(&got, &enabled)
+				if err != nil || got != c.want || !enabled {
+					t.Errorf("%s %s: creator %q, enabled %v (%v), want %q and enabled", kind.table, id, got, enabled, err, c.want)
+				}
+			}
+		})
+	}
+	if err := migrate(ctx, db, log); err != nil {
+		t.Fatal(err)
+	}
+	for _, check := range checks {
+		check()
 	}
 }

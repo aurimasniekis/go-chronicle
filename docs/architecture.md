@@ -93,7 +93,7 @@ feed, health, metrics, MCP server, SQLite helpers).
 | --- | --- | --- |
 | `/api/v1/auth/...` | go-x `auth/webapi` | Sign-in, sessions, second factor, API tokens. |
 | `/api/v1/...` | `httpapi` (huma) | Session cookie (with CSRF token for unsafe requests) or `Authorization: Bearer <API token>`; one permission per operation. |
-| `GET /api/v1/changes` | go-x `changefeed` (SSE) | Signed in; each change is shown only to callers whose permissions cover its kind (`httpapi/visibility.go`). |
+| `GET /api/v1/changes` | go-x `changefeed` (SSE) | Signed in; each change is shown only to callers whose permissions, as stored when it is sent, cover its kind (`httpapi/visibility.go`, `app/streams.go`; [security](security.md#requests-that-stay-open)). |
 | `GET /api/v1/accounts/google/callback` | `httpapi.GoogleCallback` | Session with `accounts:manage`. |
 | `/agent/v1/...` | `agentapi` (huma) | MCP client token (bearer). |
 | `/mcp` | go-x `mcpserver` | MCP client token (bearer). |

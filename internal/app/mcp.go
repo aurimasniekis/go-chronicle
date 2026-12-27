@@ -54,6 +54,7 @@ func (a *App) mountAgents(mux *http.ServeMux, version string) error {
 	if err != nil {
 		return err
 	}
+	srv.MCP().AddReceivingMiddleware(a.endListens)
 	h := srv.Handler(mcpserver.HandlerOptions{
 		Realm: "chronicle",
 		Authenticate: func(r *http.Request) bool {

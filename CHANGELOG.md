@@ -27,6 +27,9 @@ generated from Conventional Commits by the release workflow.
   works, also when the same update arrives more than once. Tokens issued in the web app stay.
 - Changing a CalDAV account together with its password stores both at once. A password that does not work, or one sent
   for a Google account, changes nothing.
+- The live update stream sends a change only to a caller who may see it at that moment. It ends when the session or API
+  token does, or the account is disabled or deleted: at once, or within 30 seconds. An MCP listen request ends in the
+  same way with its client or token. Clients reconnect and resume after the last change they received.
 - A password sign-in that overlaps a password reset or a disable of the account is refused and leaves no session.
 - Linking a single sign-on identity needs the second factor when two-factor is on. A link that cannot start (rate
   limited, or the provider unavailable) answers 429 or 503 with a problem document.

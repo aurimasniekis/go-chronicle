@@ -246,6 +246,31 @@ and ends `withdrawn` with the same reasons; one a person approved is written
 - When reading the roles fails after an account changed, Chronicle tries again
   until the permissions in use follow the stored roles.
 
+### Requests that stay open
+
+Two requests stay open and answer over time. They decide who has access as
+saving does (`internal/app/streams.go`).
+
+The change stream of the web app (`/api/v1/changes`) reads the access of its
+caller again before it sends what it has read from the change log, so it sends
+a change only to a caller who may see it then, by the roles as stored and the
+scope of an API token. It ends when the session or API token no longer works or
+the account is disabled or deleted:
+
+- at once when the session is signed out or revoked, and with the next change
+  to anything,
+- otherwise at the next check, every 30 seconds: a revoked or expired token,
+  an expired session.
+
+A client whose stream ended reconnects and resumes after the last change it was
+sent. When the access cannot be read, the stream ends without sending, and a new
+one is refused until it can.
+
+The listen request of an MCP client (`subscriptions/listen` on `/mcp`) carries
+notices that the tool list changed. It ends when the client is turned off or
+deleted, or its token is revoked, at once; and within 30 seconds when the client
+or token expires.
+
 ## CSRF and browser hardening
 
 - Unsafe requests with the session cookie must be same-origin with

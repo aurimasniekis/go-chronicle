@@ -630,7 +630,7 @@ The audit log records `login` (outcome success, denied with reason
 details `method: oidc` and the issuer), `user.signup` for a JIT account,
 `identity.link`, `identity.unlink` and `session.reauth`. An entry of a
 change made with an API token has `via` set to `token <id>`. Entries for
-changes to one's own account, such as `identity.link` and `identity.unlink`,
+changes made under `/api/v1/auth`, such as `identity.link` and `identity.unlink`,
 have `via` set to `session` and `run` set to the session's ID. A link or
 account change that the account check refuses is audited with the reason
 `account_changed`.

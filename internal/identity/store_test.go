@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/netip"
 	"testing"
+	"time"
 
 	"github.com/aurimasniekis/go-x/apperr"
 	"github.com/aurimasniekis/go-x/auditchain"
@@ -16,6 +17,7 @@ import (
 	"github.com/aurimasniekis/go-x/auth/webapi"
 	"github.com/aurimasniekis/go-x/auth/webapi/webapitest"
 	"github.com/aurimasniekis/go-x/sqlitedb"
+	"github.com/aurimasniekis/go-x/sqlitedb/sqlitetest"
 
 	"github.com/aurimasniekis/go-chronicle/internal/identity"
 	"github.com/aurimasniekis/go-chronicle/internal/store"
@@ -45,6 +47,16 @@ func (s seeder) Add(u webapi.User) {
 func TestUserStoreContract(t *testing.T) {
 	webapitest.Run(t, func(t *testing.T) webapitest.Seeder {
 		db := storetest.Open(t)
+		return seeder{identity.NewStore(db), db, t}
+	})
+}
+
+// Every account write runs the change check it is given inside its transaction,
+// and a refusal stores nothing.
+func TestUserStoreChangeCheck(t *testing.T) {
+	webapitest.RunChangeCheck(t, func(t *testing.T) webapitest.Seeder {
+		// The suite holds the write lock from inside the check on purpose.
+		db := storetest.Open(t, sqlitetest.TxMax(time.Second))
 		return seeder{identity.NewStore(db), db, t}
 	})
 }

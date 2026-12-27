@@ -41,9 +41,10 @@ var template = sqlitetest.NewTemplate(func(ctx context.Context, db *sqlitedb.DB)
 var setupTx = []string{"sqlstore.install", "sqlkeystore.install"}
 
 // Open returns an empty, migrated store that is closed with the test.
-func Open(tb testing.TB) *store.Store {
+func Open(tb testing.TB, opts ...sqlitetest.Option) *store.Store {
 	tb.Helper()
-	s, err := store.New(tb.Context(), template.Open(tb, sqlitetest.Exempt(setupTx...)), wrapper(), slog.New(slog.DiscardHandler))
+	opts = append([]sqlitetest.Option{sqlitetest.Exempt(setupTx...)}, opts...)
+	s, err := store.New(tb.Context(), template.Open(tb, opts...), wrapper(), slog.New(slog.DiscardHandler))
 	if err != nil {
 		tb.Fatal(err)
 	}

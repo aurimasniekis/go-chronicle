@@ -352,12 +352,14 @@ func (s *Service) Delete(ctx context.Context, ref string) error {
 	if err != nil {
 		return err
 	}
-	for _, t := range cur.Tokens {
-		if err := s.tokens.Revoke(ctx, t.ID); err != nil {
-			return err
-		}
-	}
 	return s.st.Tx(ctx, "mcp_client.delete", func(tx *sqlitedb.Tx) error {
+		// The tokens are listed before the transaction: the writer must not
+		// wait for a read.
+		for _, t := range cur.Tokens {
+			if err := s.tokens.RevokeTx(ctx, tx, t.ID); err != nil {
+				return err
+			}
+		}
 		if _, err := tx.ExecContext(ctx, `UPDATE proposals SET status = 'withdrawn', decision_reason = 'the client was removed', updated_at = ?,
 			version = version + 1 WHERE client_id = ? AND status = 'pending'`, tx.NowMillis(), cur.ID); err != nil {
 			return err
@@ -460,7 +462,7 @@ func (s *Service) SetGrants(ctx context.Context, ref string, grants []GrantInput
 	return s.Get(ctx, cur.ID)
 }
 
-// IssueToken issues another token for a client.
+// IssueToken issues another token for a client, stored with its audit entry.
 func (s *Service) IssueToken(ctx context.Context, ref, name string, ttl time.Duration) (string, Token, error) {
 	cur, err := s.Get(ctx, ref)
 	if err != nil {
@@ -470,15 +472,20 @@ func (s *Service) IssueToken(ctx context.Context, ref, name string, ttl time.Dur
 		name = "token"
 	}
 	in := token.IssueInput[Scope]{OwnerID: cur.ID, Name: name, TTL: ttl, NeverExpires: ttl == 0}
-	raw, rec, err := s.tokens.Issue(ctx, in)
-	if err != nil {
-		return "", Token{}, err
-	}
+	var raw string
+	var rec token.Record[Scope]
 	err = s.st.Tx(ctx, "mcp_client.token", func(tx *sqlitedb.Tx) error {
+		var err error
+		if raw, rec, err = s.tokens.IssueTx(ctx, tx, in); err != nil {
+			return err
+		}
 		return s.st.Record(ctx, tx, store.Change{Kind: "mcp_client", Action: "issue_token", ID: cur.ID, Name: cur.Name,
 			Details: map[string]any{"token": rec.ID, "name": name}})
 	})
-	return raw, Token{ID: rec.ID, Name: rec.Name, Hint: rec.Hint, CreatedAt: rec.CreatedAt, ExpiresAt: rec.ExpiresAt}, err
+	if err != nil {
+		return "", Token{}, err
+	}
+	return raw, Token{ID: rec.ID, Name: rec.Name, Hint: rec.Hint, CreatedAt: rec.CreatedAt, ExpiresAt: rec.ExpiresAt}, nil
 }
 
 // TokenChange renames a token or changes when it expires; nil leaves a field
@@ -490,6 +497,7 @@ type TokenChange struct {
 }
 
 // UpdateToken renames a token or changes its expiry, without re-issuing it.
+// The changes and their audit entry are stored together.
 func (s *Service) UpdateToken(ctx context.Context, ref, tokenID string, ch TokenChange) (Token, error) {
 	cur, err := s.Get(ctx, ref)
 	if err != nil {
@@ -500,33 +508,36 @@ func (s *Service) UpdateToken(ctx context.Context, ref, tokenID string, ch Token
 		return Token{}, apperr.New(apperr.CodeNotFound, "token %q not found", tokenID)
 	}
 	details := map[string]any{"token": tokenID}
-	if ch.Name != nil {
-		name := strings.TrimSpace(*ch.Name)
-		if name == "" {
-			name = "token"
+	err = s.st.Tx(ctx, "mcp_client.token", func(tx *sqlitedb.Tx) error {
+		if ch.Name != nil {
+			name := strings.TrimSpace(*ch.Name)
+			if name == "" {
+				name = "token"
+			}
+			if err := s.tokens.RenameTx(ctx, tx, tokenID, name); err != nil {
+				return tokenError(err)
+			}
+			details["name"] = name
 		}
-		if err := s.tokens.Rename(ctx, tokenID, name); err != nil {
-			return Token{}, tokenError(err)
+		if ch.TTLDays != nil {
+			var exp time.Time
+			if *ch.TTLDays > 0 {
+				exp = time.Now().Add(time.Duration(*ch.TTLDays) * 24 * time.Hour)
+			}
+			if err := s.tokens.SetExpiryTx(ctx, tx, tokenID, exp); err != nil {
+				return tokenError(err)
+			}
+			details["expires_at"] = exp
 		}
-		details["name"] = name
-	}
-	if ch.TTLDays != nil {
-		var exp time.Time
-		if *ch.TTLDays > 0 {
-			exp = time.Now().Add(time.Duration(*ch.TTLDays) * 24 * time.Hour)
-		}
-		if err := s.tokens.SetExpiry(ctx, tokenID, exp); err != nil {
-			return Token{}, tokenError(err)
-		}
-		details["expires_at"] = exp
+		return s.st.Record(ctx, tx, store.Change{Kind: "mcp_client", Action: "update_token", ID: cur.ID, Name: cur.Name, Details: details})
+	})
+	if err != nil {
+		return Token{}, err
 	}
 	if rec, err = s.tokens.Get(ctx, tokenID); err != nil {
 		return Token{}, err
 	}
-	err = s.st.Tx(ctx, "mcp_client.token", func(tx *sqlitedb.Tx) error {
-		return s.st.Record(ctx, tx, store.Change{Kind: "mcp_client", Action: "update_token", ID: cur.ID, Name: cur.Name, Details: details})
-	})
-	return Token{ID: rec.ID, Name: rec.Name, Hint: rec.Hint, CreatedAt: rec.CreatedAt, ExpiresAt: rec.ExpiresAt, LastUsedAt: rec.LastUsedAt}, err
+	return Token{ID: rec.ID, Name: rec.Name, Hint: rec.Hint, CreatedAt: rec.CreatedAt, ExpiresAt: rec.ExpiresAt, LastUsedAt: rec.LastUsedAt}, nil
 }
 
 func tokenError(err error) error {
@@ -549,10 +560,10 @@ func (s *Service) RevokeToken(ctx context.Context, ref, tokenID string) error {
 	if err != nil || rec.OwnerID != cur.ID {
 		return apperr.New(apperr.CodeNotFound, "token %q not found", tokenID)
 	}
-	if err := s.tokens.Revoke(ctx, tokenID); err != nil {
-		return err
-	}
 	return s.st.Tx(ctx, "mcp_client.revoke", func(tx *sqlitedb.Tx) error {
+		if err := s.tokens.RevokeTx(ctx, tx, tokenID); err != nil {
+			return err
+		}
 		return s.st.Record(ctx, tx, store.Change{Kind: "mcp_client", Action: "revoke_token", ID: cur.ID, Name: cur.Name, Details: map[string]any{"token": tokenID}})
 	})
 }

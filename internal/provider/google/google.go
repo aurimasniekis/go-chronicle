@@ -193,6 +193,11 @@ func objectOf(ev *gcal.Event) (provider.Object, error) {
 	if ev.ExtendedProperties != nil {
 		obj.EndedBy = ev.ExtendedProperties.Private[endedBy]
 	}
+	// Google promises only the IDs and the original start of a cancelled
+	// occurrence.
+	if ev.ICalUID == "" {
+		obj.Series = ev.RecurringEventId
+	}
 	return obj, nil
 }
 

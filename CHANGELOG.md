@@ -148,6 +148,9 @@ generated from Conventional Commits by the release workflow.
   response that leaves a guest missing says which event to check. An update of the entire series no longer copies a
   changed occurrence's other fields to it, and neither does the new part of an update of this and future occurrences. A
   waiting update of a series that may hold such a copy ends `stale`: propose it again.
+- A cancelled occurrence that Google lists without the series' UID belongs to its series, so its date no longer shows
+  as busy, and one deleted through Chronicle stays deleted. Occurrences stored apart from their series join it at the
+  next full synchronization.
 
 ## [0.2.1] - 2026-12-26
 

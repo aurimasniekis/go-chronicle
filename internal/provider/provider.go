@@ -65,6 +65,10 @@ type Object struct {
 	// the series before an occurrence, as the object itself says; "" when it
 	// says none. It is known only of an object just read from the provider.
 	EndedBy string
+	// Series is the ref of the series of an occurrence that the provider names
+	// without its UID, "" for any other object. Events then hold a stand-in,
+	// which the event store replaces with the series' UID.
+	Series string
 }
 
 // SyncRequest asks for the changes of one calendar.

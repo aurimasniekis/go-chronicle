@@ -992,6 +992,10 @@ func (s *Service) storeTx(ctx context.Context, tx *sqlitedb.Tx, p Proposal, pl *
 			return "", err
 		}
 	}
+	// An occurrence that came without a UID got its series' as it was stored.
+	if len(res.Objects) == 1 && res.Objects[0].Series != "" {
+		res.UID = res.Objects[0].Events[0].UID
+	}
 	if res.UID == "" {
 		if pl.rec != nil && p.Operation != OpMove {
 			return pl.rec.ID, nil

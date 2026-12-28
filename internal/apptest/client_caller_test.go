@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -176,6 +177,51 @@ type googleEvents struct {
 	patched []string
 	// drops keeps only the owner of the guests after a PATCH.
 	drops bool
+	// bare answers a cancelled occurrence with only what Google promises of
+	// one: without a UID, a title or an end.
+	bare bool
+	// only, when set, is what a listing with a sync token holds. page is how
+	// many events a page holds, 0 all; a listing is in the order of the IDs,
+	// backwards when reverse is set.
+	only    []string
+	page    int
+	reverse bool
+}
+
+// shown is an event as Google answers it.
+func (g *googleEvents) shown(e map[string]any) map[string]any {
+	if !g.bare || e["status"] != "cancelled" || e["recurringEventId"] == nil {
+		return e
+	}
+	out := map[string]any{}
+	for _, k := range []string{"id", "etag", "status", "recurringEventId", "originalStartTime"} {
+		out[k] = e[k]
+	}
+	return out
+}
+
+func (g *googleEvents) list(r *http.Request, events map[string]map[string]any) map[string]any {
+	ids := slices.Sorted(maps.Keys(events))
+	if g.only != nil && r.URL.Query().Get("syncToken") != "" {
+		ids = slices.DeleteFunc(ids, func(id string) bool { return !slices.Contains(g.only, id) })
+	}
+	if g.reverse {
+		slices.Reverse(ids)
+	}
+	out := map[string]any{"accessRole": "owner"}
+	from, _ := strconv.Atoi(r.URL.Query().Get("pageToken"))
+	ids = ids[min(from, len(ids)):]
+	if g.page > 0 && len(ids) > g.page {
+		ids, out["nextPageToken"] = ids[:g.page], strconv.Itoa(from+g.page)
+	} else {
+		out["nextSyncToken"] = "next"
+	}
+	items := []any{}
+	for _, id := range ids {
+		items = append(items, g.shown(events[id]))
+	}
+	out["items"] = items
+	return out
 }
 
 const firstGoogle, secondGoogle = "me@example.com", "second@example.com"
@@ -269,9 +315,9 @@ func (g *googleEvents) answer(r *http.Request, body map[string]any) (int, any) {
 		return http.StatusNoContent, nil
 	default:
 		if id != "" {
-			return http.StatusOK, events[id]
+			return http.StatusOK, g.shown(events[id])
 		}
-		return http.StatusOK, map[string]any{"items": slices.Collect(maps.Values(events)), "nextSyncToken": "next", "accessRole": "owner"}
+		return http.StatusOK, g.list(r, events)
 	}
 	// A patch replaces an array whole. With attendeesOmitted it updates only
 	// the participant's response: what is sent takes the place of the owner's
@@ -305,7 +351,7 @@ func (g *googleEvents) answer(r *http.Request, body map[string]any) (int, any) {
 		events[id]["attendees"] = slices.DeleteFunc(slices.Clone(list), func(a any) bool { return !own(a, parts[0]) })
 	}
 	events[id]["etag"] = fmt.Sprintf("\"%d\"", g.writes)
-	return http.StatusOK, events[id]
+	return http.StatusOK, g.shown(events[id])
 }
 
 // own reports whether a is the attendee entry of the calendar's owner.

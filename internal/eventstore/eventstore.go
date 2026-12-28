@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -125,13 +126,35 @@ func (s *Store) objectComponents(ctx context.Context, tx *sqlitedb.Tx, objectID 
 	})
 }
 
-// Put stores an object as the provider has it, and returns what changed.
+// Put stores an object as the provider has it, and returns what changed. It
+// sets the UID in obj.Events of an occurrence that came without one
+// (provider.Object.Series) to its series', when it is known. Stored occurrences
+// that still lack it get it, without announcing a change, when they or their
+// series are stored.
 func (s *Store) Put(ctx context.Context, tx *sqlitedb.Tx, cal catalog.Calendar, obj provider.Object, o Options) ([]Change, error) {
 	now := tx.NowMillis()
 	var objectID, etag string
 	err := tx.QueryRowContext(ctx, `SELECT id, etag FROM calendar_objects WHERE calendar_id = ? AND provider_ref = ?`, cal.ID, obj.Ref).Scan(&objectID, &etag)
+	isNew := errors.Is(err, sql.ErrNoRows)
+	if err != nil && !isNew {
+		return nil, err
+	}
+	// orphan: the series of this occurrence is not known. It is kept, as the
+	// series may be listed later without it, but it is nobody's news.
+	orphan := false
+	if obj.Series != "" {
+		found, err := s.adopt(ctx, tx, cal, objectID, obj)
+		if err != nil {
+			return nil, err
+		}
+		orphan = !found
+	}
+	rejoined, err := s.rejoin(ctx, tx, cal, obj)
+	if err != nil {
+		return nil, err
+	}
 	switch {
-	case errors.Is(err, sql.ErrNoRows):
+	case isNew:
 		if objectID, err = ulid.NewPrefixed("obj"); err != nil {
 			return nil, err
 		}
@@ -139,10 +162,11 @@ func (s *Store) Put(ctx context.Context, tx *sqlitedb.Tx, cal catalog.Calendar, 
 			objectID, cal.ID, obj.Ref, obj.ETag, obj.Raw, now); err != nil {
 			return nil, err
 		}
-	case err != nil:
-		return nil, err
 	default:
 		if etag != "" && etag == obj.ETag {
+			if rejoined != "" {
+				return nil, s.materialize(ctx, tx, cal, rejoined, o.Window)
+			}
 			return nil, nil
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE calendar_objects SET etag = ?, raw = ?, synced_at = ? WHERE id = ?`, obj.ETag, obj.Raw, now, objectID); err != nil {
@@ -187,6 +211,9 @@ func (s *Store) Put(ctx context.Context, tx *sqlitedb.Tx, cal catalog.Calendar, 
 				return nil, err
 			}
 			present[id] = true
+			if orphan && ev.Status == calendar.StatusCancelled {
+				continue
+			}
 			kind := "created"
 			if ev.RecurrenceID != "" && ev.Status == calendar.StatusCancelled {
 				kind = "cancelled"
@@ -234,6 +261,87 @@ func (s *Store) Put(ctx context.Context, tx *sqlitedb.Tx, cal catalog.Calendar, 
 		}
 	}
 	return changes, s.finish(ctx, tx, cal, changes, o)
+}
+
+// adopt gives an occurrence that came without a UID the one of its series, as
+// stored, or else the one the occurrence has had. found is false when neither is
+// known.
+func (s *Store) adopt(ctx context.Context, tx *sqlitedb.Tx, cal catalog.Calendar, objectID string, obj provider.Object) (found bool, err error) {
+	var own []row
+	if objectID != "" {
+		if own, err = s.objectComponents(ctx, tx, objectID); err != nil {
+			return false, err
+		}
+	}
+	var uid string
+	err = tx.QueryRowContext(ctx, `SELECT e.uid FROM calendar_objects o JOIN calendar_events e ON e.object_id = o.id
+		WHERE o.calendar_id = ? AND o.provider_ref = ? AND e.recurrence_id = ''`, cal.ID, obj.Series).Scan(&uid)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		// An occurrence is an object of one component.
+		if len(own) == 0 || len(obj.Events) == 0 || own[0].ev.UID == obj.Events[0].UID {
+			return false, nil
+		}
+		uid = own[0].ev.UID
+	case err != nil:
+		return false, err
+	}
+	for i := range obj.Events {
+		obj.Events[i].UID = uid
+	}
+	return true, s.setUID(ctx, tx, own, uid)
+}
+
+// rejoin gives the stored occurrences of a series that lack its UID that one,
+// and returns it when there were any. Such an occurrence has the stand-in UID
+// of a Google event, made from its own ID, and its ID is the series' ID and its
+// recurrence key.
+func (s *Store) rejoin(ctx context.Context, tx *sqlitedb.Tx, cal catalog.Calendar, series provider.Object) (string, error) {
+	i := slices.IndexFunc(series.Events, func(ev calendar.Event) bool { return ev.IsRecurring() })
+	if i < 0 {
+		return "", nil
+	}
+	uid := series.Events[i].UID
+	// The bounds let the index of the refs find them: "`" follows "_".
+	rows, err := tx.QueryContext(ctx, `SELECT e.id, e.data FROM calendar_objects o CROSS JOIN calendar_events e ON e.object_id = o.id
+		WHERE o.calendar_id = ? AND o.provider_ref > ? AND o.provider_ref < ? AND o.provider_ref = ? || e.recurrence_id
+		AND e.uid = o.provider_ref || '@google.com'`, cal.ID, series.Ref+"_", series.Ref+"`", series.Ref+"_")
+	lost, err := store.Collect(rows, err, func(r *sql.Rows) (row, error) {
+		var v row
+		var data string
+		if err := r.Scan(&v.id, &data); err != nil {
+			return v, err
+		}
+		return v, json.Unmarshal([]byte(data), &v.ev)
+	})
+	if err != nil || len(lost) == 0 {
+		return "", err
+	}
+	return uid, s.setUID(ctx, tx, lost, uid)
+}
+
+// setUID moves stored components to the UID of their series. They stay the same
+// events, so nothing is published.
+func (s *Store) setUID(ctx context.Context, tx *sqlitedb.Tx, comps []row, uid string) error {
+	for _, r := range comps {
+		if r.ev.UID == uid {
+			continue
+		}
+		r.ev.UID = uid
+		data, err := json.Marshal(r.ev)
+		if err != nil {
+			return err
+		}
+		// Ignored when the series has this occurrence already.
+		if _, err := tx.ExecContext(ctx, `UPDATE OR IGNORE calendar_events SET uid = ?, data = ?, content_hash = ? WHERE id = ?`,
+			uid, string(data), calendar.ContentHash(&r.ev), r.id); err != nil {
+			return err
+		}
+		if err := s.st.Notify(ctx, tx, store.Change{Kind: "event", Action: "updated", ID: r.id}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Remove deletes an object the provider no longer has.

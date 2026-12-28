@@ -8,10 +8,12 @@
 package syncer
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
@@ -238,6 +240,8 @@ func (s *Syncer) Calendar(ctx context.Context, calendarID string) error {
 	opts := eventstore.Options{Emit: emit, Window: window}
 	changed := 0
 	err = s.st.Tx(ctx, "sync.apply", func(tx *sqlitedb.Tx) error {
+		// Series first: an occurrence that came without a UID takes its series'.
+		slices.SortStableFunc(res.Changed, func(a, b provider.Object) int { return cmp.Compare(min(len(a.Series), 1), min(len(b.Series), 1)) })
 		for _, obj := range res.Changed {
 			ch, err := s.es.Put(ctx, tx, cal, obj, opts)
 			if err != nil {

@@ -191,6 +191,95 @@ func TestMoveOfACancelledEvent(t *testing.T) {
 	})
 }
 
+const linkWouldBeLost = "an event with a video-call link cannot be moved to a Google calendar"
+
+// call is the link of an invented video call.
+const call = "https://calls.example.com/room-1"
+
+// addCall gives the event of the first calendar a video call.
+func (a *agency) addCall(from, line string) {
+	a.t.Helper()
+	if from == "CalDAV" {
+		a.put(inICal(soon(), line, ""))
+		return
+	}
+	g := a.google.events
+	g.set(func() {
+		e := g.calendars[firstGoogle]["meeting"]
+		e["conferenceData"] = map[string]any{"entryPoints": []any{map[string]any{"entryPointType": "video", "uri": call}}}
+		e["etag"] = "\"with a call\""
+	})
+	a.find()
+}
+
+var callsOf = map[string][]string{
+	"CalDAV": {"CONFERENCE;VALUE=URI:" + call + "\r\n", "X-GOOGLE-CONFERENCE:" + call + "\r\n"},
+	"Google": {""},
+}
+
+// Chronicle cannot hand a video-call link to Google, so an event with one stays
+// where it is.
+func TestMoveWithAVideoCallToGoogle(t *testing.T) {
+	for from, links := range callsOf {
+		t.Run(from, func(t *testing.T) {
+			a := between(t, from, "Google")
+			for _, link := range links {
+				a.addCall(from, link)
+				a.refused(a.moveOf(""), linkWouldBeLost)
+			}
+		})
+		t.Run(from+" while waiting", func(t *testing.T) {
+			a := between(t, from, "Google")
+			a.policy(0, "approval_required")
+			asked := a.http(a.agent(), a.moveOf("")).change(t)
+			if asked.Outcome != "pending_approval" {
+				t.Fatalf("%+v", asked)
+			}
+			a.addCall(from, links[0])
+			before := a.state()
+			path := "/api/v1/proposals/" + asked.Proposal.ID
+			a.admin.Want(http.StatusOK, "POST", path+"/approve", map[string]any{}, nil, a.etag(path))
+			if p := a.stored(asked.Proposal.ID); p.Status != "failed" || !strings.Contains(p.LastError, linkWouldBeLost) {
+				t.Errorf("%+v", p)
+			}
+			if after := a.state(); after != before {
+				t.Errorf("the providers hold\n%s\nbefore\n%s", after, before)
+			}
+		})
+	}
+}
+
+// A CalDAV calendar takes the link, and a link in the text is only text.
+func TestMoveThatKeepsTheLink(t *testing.T) {
+	for from := range providers {
+		t.Run(from+" to CalDAV", func(t *testing.T) {
+			a := between(t, from, "CalDAV")
+			a.addCall(from, callsOf[from][0])
+			if c := a.http(a.agent(), a.moveOf("")).change(t); c.Outcome != "applied" {
+				t.Fatalf("%+v", c)
+			}
+			if got := a.state(); !strings.Contains(strings.ReplaceAll(got, "\r\n ", ""), call) {
+				t.Errorf("no link in\n%s", got)
+			}
+		})
+	}
+	t.Run("in the description, to Google", func(t *testing.T) {
+		a := between(t, "CalDAV", "Google")
+		a.put(inICal(soon(), "DESCRIPTION:Join "+call+"\r\nLOCATION:"+call+"\r\n", ""))
+		if c := a.http(a.agent(), a.moveOf("")).change(t); c.Outcome != "applied" {
+			t.Fatalf("%+v", c)
+		}
+		var original, copied int
+		if err := a.Store.Read().QueryRowContext(t.Context(), `SELECT COUNT(*) FILTER (WHERE calendar_id = ?), COUNT(*) FILTER (WHERE calendar_id = ?)
+			FROM calendar_events`, a.calendars[0], a.calendars[1]).Scan(&original, &copied); err != nil {
+			t.Fatal(err)
+		}
+		if original != 0 || copied != 1 || !strings.Contains(a.state(), call) {
+			t.Errorf("events %d and %d in\n%s", original, copied, a.state())
+		}
+	})
+}
+
 // A create or an update cannot ask for a status, so neither writes a cancelled
 // event.
 func TestChangesTakeNoStatus(t *testing.T) {

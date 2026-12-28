@@ -206,7 +206,7 @@ time.
 | `create_event` | `POST /events` | `calendar`, `event` (`title`, `description`, `location`, `start`, `end`, `attendees`, `visibility`, `transparency`, `recurrence`, `reminders`, `conference`) |
 | `update_event` | `PATCH /events/{ref}` | `changes` (any of `title`, `description`, `location`, `start`, `end`, `attendees` (the [full new list](#guest-lists)), `visibility`, `transparency`, `recurrence`, `reminders`), `scope` |
 | `delete_event` | `POST /events/{ref}/delete` | `scope` |
-| `move_event` | `POST /events/{ref}/move` | `calendar` (destination); single events only, and [no cancelled event to Google](calendar-model.md#moving-to-another-calendar) |
+| `move_event` | `POST /events/{ref}/move` | `calendar` (destination); single events only, and [no cancelled event or event with a video-call link to Google](calendar-model.md#moving-to-another-calendar) |
 | `respond_to_event` | `POST /events/{ref}/respond` | `response` (`accepted`, `declined`, `tentative`), `scope` |
 | `withdraw_proposal` | `POST /proposals/{id}/withdraw` | `id`; only the client's own pending proposals |
 

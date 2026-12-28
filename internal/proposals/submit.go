@@ -462,7 +462,8 @@ func (s *Service) plan(ctx context.Context, req Request, proposed *calendar.Even
 
 // movable refuses to move an event that does not repeat when the move would lose
 // or double something: the copy is made of the event alone, and the original is
-// deleted with all that its object holds.
+// deleted with all that its object holds. Google takes no video-call link from
+// outside, so a copy there would be without it.
 func (pl *plan) movable() error {
 	switch {
 	case pl.recurrenceID != "":
@@ -471,6 +472,8 @@ func (pl *plan) movable() error {
 		return apperr.New(apperr.CodeInvalid, "an event with changed occurrences cannot be moved to another calendar: they would be lost")
 	case pl.after.Status == calendar.StatusCancelled && pl.target.Provider == provider.Google:
 		return apperr.New(apperr.CodeInvalid, "a cancelled event cannot be moved to a Google calendar: Google treats cancelled events as deleted")
+	case pl.after.Conference != nil && pl.after.Conference.URL != "" && pl.target.Provider == provider.Google:
+		return apperr.New(apperr.CodeInvalid, "an event with a video-call link cannot be moved to a Google calendar: Chronicle cannot hand the link over to Google. Move it in the calendar app instead")
 	}
 	return nil
 }

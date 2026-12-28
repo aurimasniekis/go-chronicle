@@ -109,7 +109,8 @@ generated from Conventional Commits by the release workflow.
   the creator of existing events from Chronicle's records. Where they do not tell, the event belongs to nobody, and
   `own_events_only` refuses to change it (docs/mcp.md).
 - A move to another calendar that would lose or double an event is refused before anything is written, and the original
-  stays: a cancelled event to Google, which treats it as deleted, and an event stored with changed occurrences.
+  stays: an event stored with changed occurrences, and to Google a cancelled event, which Google treats as deleted, or an
+  event with a video-call link, which Chronicle cannot hand over.
 - An update of an entire series that would move or remove the original start of a changed or cancelled occurrence is
   refused, as that date could show twice or come back.
 - Deleting an MCP client revokes every token it has at that moment, and a token is issued only for a client that exists

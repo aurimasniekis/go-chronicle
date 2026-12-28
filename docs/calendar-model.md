@@ -216,14 +216,30 @@ the original starts as they are and is not refused.
 
 ### Moving to another calendar
 
-A move copies the event and then deletes the original. What the copy could not
-hold is refused before anything is written, and the original stays:
+A move copies the event and then deletes the original. The copy is made of what
+Chronicle models: title, description, location, start and end, status,
+visibility, transparency, guests with their responses, and reminders. Guests are
+not notified. A copy in a CalDAV calendar also keeps the link and name of a video
+call.
+
+Everything else stays behind and goes with the original: attachments,
+categories, comments, properties that Chronicle does not know, and the phone
+number and ID of a video call. A CalDAV alarm that is set for a fixed time,
+counted from the end, or due after the start is not copied either. An event with
+a Google calendar's default reminders arrives in a CalDAV calendar without
+reminders.
+
+These moves are refused before anything is written, and the original stays:
 
 - recurring events and single occurrences;
 - an event stored together with changed occurrences although it has no recurrence
   rule (CalDAV);
-- a cancelled event, when the destination is a Google calendar: Google treats
-  cancelled events as deleted. Another CalDAV calendar takes it, still cancelled.
+- to a Google calendar, a cancelled event: Google treats cancelled events as
+  deleted. Another CalDAV calendar takes it, still cancelled;
+- to a Google calendar, an event with a video-call link, from CalDAV or from
+  another Google calendar: Chronicle cannot hand the link over to Google. Move it
+  in the calendar app. A link that is only written in the description or
+  location is text and moves with it.
 
 ### Splitting a series
 

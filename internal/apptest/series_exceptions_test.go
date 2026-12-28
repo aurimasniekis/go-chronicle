@@ -1,6 +1,7 @@
 package apptest_test
 
 import (
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -109,6 +110,58 @@ func TestSeriesKeepsAnOccurrenceCancelledInTheCalendarApp(t *testing.T) {
 	c := a.call("update")
 	c.args["changes"] = map[string]any{"start": startOf(at.Add(time.Hour), "UTC")}
 	a.refused(c, occurrenceMoves)
+}
+
+// A stored occurrence that the series has no date for stands beside it whatever
+// the update: it refuses nothing.
+func TestSeriesIgnoresAnOccurrenceItDoesNotHave(t *testing.T) {
+	at := soon()
+	later := at.AddDate(0, 0, 35)
+	applies := func(a *agency, changes map[string]any) {
+		a.t.Helper()
+		c := a.call("update")
+		c.args["changes"] = changes
+		if got := a.http(a.agent(), c).change(a.t); got.Outcome != "applied" {
+			a.t.Fatalf("%+v", got)
+		}
+	}
+	updates := []map[string]any{
+		{"recurrence": []string{"RRULE:FREQ=WEEKLY;COUNT=4"}},
+		{"start": startOf(at.Add(time.Hour), "UTC"), "end": startOf(at.Add(2*time.Hour), "UTC")},
+	}
+	for name, more := range map[string]string{"changed": "", "cancelled": "STATUS:CANCELLED\r\n"} {
+		t.Run("CalDAV/"+name, func(t *testing.T) {
+			a := newAgency(t, "CalDAV")
+			a.put(inICal(at, "RRULE:FREQ=WEEKLY;COUNT=3\r\n", changedAt(later, more)))
+			for _, changes := range updates {
+				applies(a, changes)
+				a.find()
+			}
+		})
+	}
+	// Google keeps the ID of each series apart from that of its second part.
+	for name, id := range map[string]string{
+		"ended before it":    "meeting_" + later.Format("20060102T150405Z"),
+		"of the second part": "meeting_R" + at.Format("20060102T150405") + "_" + at.AddDate(0, 0, 7).Format("20060102T150405Z"),
+	} {
+		t.Run("Google/"+name, func(t *testing.T) {
+			a := newAgency(t, "Google")
+			key := id[strings.LastIndex(id, "_")+1:]
+			g := a.google.events
+			g.set(func() {
+				master := g.calendars[firstGoogle]["meeting"]
+				master["recurrence"], master["etag"] = []any{"RRULE:FREQ=WEEKLY;COUNT=3"}, "\"series\""
+				o := instance(maps.Clone(master), id, key)
+				o["status"], o["etag"] = "cancelled", "\"other\""
+				if name == "of the second part" {
+					o["iCalUID"] = "second-part@google.com"
+				}
+				g.calendars[firstGoogle][id] = o
+			})
+			a.find()
+			applies(a, updates[1])
+		})
+	}
 }
 
 // It is checked again before the write, and when a person edits the update.

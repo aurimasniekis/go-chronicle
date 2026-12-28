@@ -1,7 +1,6 @@
 package calendar
 
 import (
-	"cmp"
 	"errors"
 	"fmt"
 	"maps"
@@ -368,7 +367,8 @@ func SplitRecurrence(ev *Event, key string, loc *time.Location) (head, tail []st
 
 // MovedException returns the recurrence key of a changed or cancelled
 // occurrence of the series before whose original start after does not have in the
-// same way, "" when there is none. changed are the keys of the occurrences stored
+// same way, "" when there is none. A stored occurrence whose original start
+// before does not have counts for nothing: it stands on its own either way. changed are the keys of the occurrences stored
 // on their own, changed or cancelled; those that EXDATE lines of before leave out
 // are cancelled too. Without its original start, a changed occurrence stands beside
 // the series and a cancelled one comes back.
@@ -389,8 +389,7 @@ func MovedException(before, after *Event, changed []string, loc *time.Location) 
 		if err != nil {
 			return "", err
 		}
-		// One that the series does not have already stands beside it.
-		if is != cmp.Or(was, startShown) {
+		if was != "" && is != was {
 			return key, nil
 		}
 	}

@@ -224,6 +224,10 @@ func (e *Error) Error() string {
 
 func (e *Error) Unwrap() error { return e.Err }
 
+// NotInvited is the message for a response to an event that the calendar's owner
+// is not on.
+const NotInvited = "the calendar's owner is not invited to this event"
+
 // ErrDeleted is in the chain of a create's conflict when an earlier attempt made
 // the object, it was deleted since, and the provider keeps its ID taken.
 var ErrDeleted = errors.New("the created object was deleted")

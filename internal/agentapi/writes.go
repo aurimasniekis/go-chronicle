@@ -53,6 +53,7 @@ type ChangeResult struct {
 }
 
 func (a *api) result(ctx context.Context, c clients.Client, p proposals.Proposal) *ChangeResult {
+	p = a.Proposals.ForClient(ctx, p)
 	out := &ChangeResult{}
 	out.Body.Proposal = proposalView(p)
 	switch p.Status {
@@ -271,6 +272,6 @@ func (a *api) writes() {
 			if err != nil {
 				return nil, err
 			}
-			return &proposalOne{Body: proposalView(p)}, nil
+			return &proposalOne{Body: proposalView(a.Proposals.ForClient(ctx, p))}, nil
 		})
 }

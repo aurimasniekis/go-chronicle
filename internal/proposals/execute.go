@@ -910,10 +910,13 @@ func lacksGuests(p Proposal, obj *provider.Object) bool {
 	return ev != nil && p.Original != nil && calendar.Lacks(p.Original.Attendees, ev.Attendees)
 }
 
+// guestsGone starts the warning of warnOfGuests.
+const guestsGone = "the event no longer lists every guest it listed before the response"
+
 // warnOfGuests makes an applied response say that the guest list needs a look.
 // Nothing is written back, as that could send invitations.
 func (s *Service) warnOfGuests(p *Proposal) {
-	p.warning = fmt.Sprintf("the event no longer lists every guest it listed before the response: check the guest list of event %s in %s", p.Ref, p.Calendar)
+	p.warning = fmt.Sprintf("%s: check the guest list of event %s in %s", guestsGone, p.Ref, p.Calendar)
 	s.log.Warn("guests are missing after a response", "proposal", p.ID, "event", p.Ref)
 }
 

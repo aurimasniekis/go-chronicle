@@ -199,8 +199,14 @@ func leaves(there []calendar.Attendee, entries []Guest) bool {
 	return true
 }
 
+// The text of sharedAddress, around the address.
+const (
+	sharedBefore = "attendees: several guests share the address "
+	sharedAfter  = ", and they cannot be changed here: list each of them as they are, with their names, or change the guest list in the calendar app"
+)
+
 func sharedAddress(email string) error {
-	return fmt.Errorf("attendees: several guests share the address %q, and they cannot be changed here: list each of them as they are, with their names, or change the guest list in the calendar app", email)
+	return fmt.Errorf("%s%q%s", sharedBefore, email, sharedAfter)
 }
 
 func keepDuration(ev *calendar.Event, start calendar.EventTime, loc *time.Location) (calendar.EventTime, error) {
@@ -418,7 +424,7 @@ func (s *Service) plan(ctx context.Context, req Request, proposed *calendar.Even
 			}
 		}
 		if !found {
-			return nil, apperr.New(apperr.CodeConflict, "the calendar's owner is not invited to this event")
+			return nil, apperr.New(apperr.CodeConflict, "%s", provider.NotInvited)
 		}
 		pl.after = after
 	case OpUpdate:
@@ -460,6 +466,9 @@ func (s *Service) plan(ctx context.Context, req Request, proposed *calendar.Even
 	return pl, pl.times(loc)
 }
 
+// linkStays refuses a move that would lose a video-call link.
+const linkStays = "an event with a video-call link cannot be moved to a Google calendar: Chronicle cannot hand the link over to Google. Move it in the calendar app instead"
+
 // movable refuses to move an event that does not repeat when the move would lose
 // or double something: the copy is made of the event alone, and the original is
 // deleted with all that its object holds. Google takes no video-call link from
@@ -473,7 +482,7 @@ func (pl *plan) movable() error {
 	case pl.after.Status == calendar.StatusCancelled && pl.target.Provider == provider.Google:
 		return apperr.New(apperr.CodeInvalid, "a cancelled event cannot be moved to a Google calendar: Google treats cancelled events as deleted")
 	case pl.after.Conference != nil && pl.after.Conference.URL != "" && pl.target.Provider == provider.Google:
-		return apperr.New(apperr.CodeInvalid, "an event with a video-call link cannot be moved to a Google calendar: Chronicle cannot hand the link over to Google. Move it in the calendar app instead")
+		return apperr.New(apperr.CodeInvalid, "%s", linkStays)
 	}
 	return nil
 }
@@ -739,6 +748,12 @@ func changeOf(req Request, pl *plan, clientID string, conflicts bool) policy.Cha
 		if req.Operation == OpCreate && len(pl.after.Attendees) > 0 {
 			ch.AttendeesChanged = true
 		}
+		// Whether a guest list changes the guests says who they are, so for a
+		// client that does not see them every list is a change of them.
+		if clientID != "" && req.Patch != nil && req.Patch.Attendees != nil &&
+			(pl.cal.Restrictions.Hides(calendar.FieldAttendees) || pl.shown.Private()) {
+			ch.AttendeesChanged = true
+		}
 	}
 	return ch
 }
@@ -821,8 +836,17 @@ func NewID(proposalID string) string {
 
 // Submit records a change and, when the policy allows, applies it at once.
 // It returns the proposal in its final state for applied changes, pending
-// for changes that wait for a person.
+// for changes that wait for a person. A client's refusal names nothing that the
+// client does not see of the event.
 func (s *Service) Submit(ctx context.Context, sub Submission) (Proposal, error) {
+	p, err := s.submit(ctx, sub)
+	if err != nil && sub.ClientID != "" {
+		err = s.refusedTo(ctx, sub.Request, err)
+	}
+	return p, err
+}
+
+func (s *Service) submit(ctx context.Context, sub Submission) (Proposal, error) {
 	req := sub.Request
 	if req.SendUpdates == "" {
 		req.SendUpdates = "none"
@@ -849,6 +873,9 @@ func (s *Service) Submit(ctx context.Context, sub Submission) (Proposal, error) 
 	}
 	if req.Operation == OpCreate || req.Operation == OpUpdate {
 		if err := validateEvent(pl.after, pl.shown, pl.before); err != nil {
+			if sub.ClientID != "" {
+				err = s.invalidTo(ctx, req, pl, err)
+			}
 			return Proposal{}, err
 		}
 	}

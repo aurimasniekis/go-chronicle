@@ -441,7 +441,7 @@ func (a *api) reads() {
 			out := &proposalList{}
 			out.Body.Proposals = []ProposalView{}
 			for _, p := range list {
-				out.Body.Proposals = append(out.Body.Proposals, proposalView(p))
+				out.Body.Proposals = append(out.Body.Proposals, proposalView(a.Proposals.ForClient(ctx, p)))
 			}
 			return out, nil
 		})
@@ -454,7 +454,7 @@ func (a *api) reads() {
 			if err != nil || p.ClientID != c.ID {
 				return nil, proposals.ErrNotFound
 			}
-			return &proposalOne{Body: proposalView(p)}, nil
+			return &proposalOne{Body: proposalView(a.Proposals.ForClient(ctx, p))}, nil
 		})
 }
 

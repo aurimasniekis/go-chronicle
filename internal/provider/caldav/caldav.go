@@ -564,14 +564,19 @@ func (c *Client) put(ctx context.Context, ref, etag string, cal *ical.Calendar) 
 	return obj, nil
 }
 
-// remove deletes an object. missing: the server does not find it.
-func (c *Client) remove(ctx context.Context, ref, etag string) (missing bool, err error) {
+// remove deletes an object. noReply asks a server that schedules by itself
+// (RFC 6638) not to answer the organizer for an invited owner. missing: the
+// server does not find the object.
+func (c *Client) remove(ctx context.Context, ref, etag string, noReply bool) (missing bool, err error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, c.resolve(ref), nil)
 	if err != nil {
 		return false, err
 	}
 	if etag != "" {
 		req.Header.Set("If-Match", etag)
+	}
+	if noReply {
+		req.Header.Set("Schedule-Reply", "F")
 	}
 	resp, err := c.hc.Do(req)
 	if err != nil {
@@ -646,7 +651,7 @@ func (c *Client) change(ctx context.Context, m provider.Mutation, w *timeWriter,
 		scope = calendar.ScopeEntireSeries
 	}
 	if scope == calendar.ScopeEntireSeries && m.Op == "delete" {
-		missing, err := c.remove(ctx, m.Target.Ref, m.Target.ETag)
+		missing, err := c.remove(ctx, m.Target.Ref, m.Target.ETag, m.Moved)
 		if err != nil {
 			return provider.Result{}, err
 		}

@@ -126,6 +126,9 @@ type Mutation struct {
 	NewID string
 	// SendUpdates is none, all or external: who the provider e-mails.
 	SendUpdates string
+	// Moved marks the delete of the original of a move: the event lives on in
+	// another calendar, so nobody is to get a reply about it.
+	Moved bool
 	// Response is the self attendee's new response for respond.
 	Response string
 	// Zone is the calendar's zone, for dates and floating times.

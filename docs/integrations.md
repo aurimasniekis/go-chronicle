@@ -178,7 +178,8 @@ stored read-only. Details of the flow:
   fields; `412` means the event changed meanwhile (the proposal becomes
   stale).
 - `send_updates` maps to Google's `sendUpdates` (`none`, `all`,
-  `externalOnly`).
+  `externalOnly`). A move sends `none` for the copy and for the delete of the
+  original, whatever was asked.
 - A cancelled event without `recurringEventId` is treated as deleted; a
   cancelled instance of a series is a cancelled override.
 - Event IDs of creates are derived from the proposal (see
@@ -242,7 +243,8 @@ CalDAV URLs are chosen by people, so requests go through go-x `netpolicy`
 - Chronicle edits the stored iCalendar object and keeps properties it does
   not model. New objects get the `VTIMEZONE`s they use.
 - CalDAV accounts report no attendee-management capability: the server sends
-  no invitations, so `send_updates` has no effect.
+  no invitations, so `send_updates` has no effect. The delete of a moved event's
+  original carries `Schedule-Reply: F`.
 - `401` puts the account into `needs_reauth`; `403` on a write is refused as
   forbidden; `5xx` and timeouts are retried with backoff.
 - A calendar's time zone comes from the server: RFC 7809's

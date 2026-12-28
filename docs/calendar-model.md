@@ -218,11 +218,14 @@ the original starts as they are and is not refused.
 
 A move copies the event and then deletes the original. The copy is made of what
 Chronicle models: title, description, location, start and end, status,
-visibility, transparency, guests with their responses, and reminders. Nobody is told
-about the copy. With `send_updates` `all` (which needs `allow_invitations`, off by
-default), Google is asked to tell the guests that the original was removed;
-otherwise guests are not notified. A copy in a CalDAV calendar also keeps the link
-and name of a video call.
+visibility, transparency, guests with their responses, and reminders. A copy in a
+CalDAV calendar also keeps the link and name of a video call.
+
+A move never notifies guests: Chronicle asks for no e-mail about the copy or about
+the removed original, so `send_updates` has no effect on a move and does not need
+`allow_invitations`. The delete of a CalDAV original also asks the server to send
+no reply to the organizer (`Schedule-Reply: F`, RFC 6638). A CalDAV server that
+does its own scheduling may still tell guests about either step.
 
 Everything else stays behind and goes with the original: attachments,
 categories, comments, properties that Chronicle does not know, and the phone

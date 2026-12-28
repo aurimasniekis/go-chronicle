@@ -117,7 +117,7 @@ calendar. A newly connected account starts with the defaults of
 | `allow_delete` | on | Deletes allowed. |
 | `allow_attendee_changes` | on | Adding or removing attendees allowed. |
 | `allow_series_changes` | on | `this_and_future` and `entire_series` changes allowed. |
-| `allow_invitations` | off | `send_updates` other than `none` allowed. |
+| `allow_invitations` | off | `send_updates` other than `none` allowed (not needed for a move, which notifies nobody). |
 | `allow_responses` | on | Answering invitations allowed. |
 | `allow_move_out` | on | Moving events to another calendar allowed (also needs `allow_delete`). |
 | `own_events_only` | off | Updates, deletes and moves only of events the client created through Chronicle; see [whose event it is](#whose-event-it-is). |
@@ -227,7 +227,7 @@ Every change also takes:
 
 | Field | Meaning |
 | --- | --- |
-| `send_updates` | `none` (default), `all` or `external`: whom the provider e-mails. Needs `allow_invitations`. Only Google sends e-mails; CalDAV ignores it. |
+| `send_updates` | `none` (default), `all` or `external`: whom the provider e-mails. Needs `allow_invitations`. Only Google sends e-mails; CalDAV ignores it. No effect on a [move](calendar-model.md#moving-to-another-calendar): nobody is notified, the proposal shows `none`, and the answer to a change that asked says so. |
 | `justification` | Up to 2000 characters, shown to the reviewer. |
 | `idempotency_key` | Up to 200 characters; see [below](#idempotency). |
 | `correlation_id` | Up to 200 characters, stored with the proposal. |

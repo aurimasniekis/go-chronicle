@@ -1,9 +1,11 @@
 package apptest_test
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -132,6 +134,87 @@ func TestSeriesIsNotMoved(t *testing.T) {
 			}
 		}
 	})
+}
+
+// quietMove is what a move asks of each provider: the create of the copy, then
+// the delete of the original.
+var quietMove = map[string][]string{
+	"Google": {"POST sendUpdates=none", "DELETE sendUpdates=none"},
+	"CalDAV": {"PUT", "DELETE Schedule-Reply=F"},
+}
+
+const notifiesNobody = "send_updates has no effect on a move: nobody is notified."
+
+// wrote checks what was asked of the provider since its first n changes.
+func (a *agency) wrote(n int, want []string) {
+	a.t.Helper()
+	var got []string
+	a.wire.set(func() { got = slices.Clone(a.wire.sent[n:]) })
+	if !slices.Equal(got, want) {
+		a.t.Errorf("sent %q, want %q", got, want)
+	}
+}
+
+func (a *agency) writesSoFar() (n int) {
+	a.wire.set(func() { n = len(a.wire.sent) })
+	return n
+}
+
+// Nobody is notified of a move, whatever send_updates says, and a calendar that
+// does not allow invitations takes it.
+func TestMoveNotifiesNobody(t *testing.T) {
+	for provider, want := range quietMove {
+		for _, send := range []string{"", "none", "all", "external"} {
+			t.Run(provider+" "+cmp.Or(send, "unset"), func(t *testing.T) {
+				a := newAgency(t, provider)
+				for _, id := range a.calendars {
+					a.configure(id, map[string]any{"policy": "auto_approve", "sync_enabled": true, "restrictions": map[string]any{
+						"allow_create": true, "allow_update": true, "allow_delete": true, "allow_attendee_changes": true,
+						"allow_series_changes": true, "allow_invitations": false, "allow_responses": true, "allow_move_out": true,
+						"own_events_only": false, "approve_destructive": false, "conflicts": "warn", "hidden_fields": []string{}}})
+				}
+				move := a.moveOf("")
+				if send != "" {
+					move.args["send_updates"] = send
+				}
+				n := a.writesSoFar()
+				c := a.http(a.agent(), move).change(t)
+				if c.Outcome != "applied" {
+					t.Fatalf("%+v", c)
+				}
+				if told := strings.Contains(c.Message, notifiesNobody); told != (send == "all" || send == "external") {
+					t.Errorf("message %q", c.Message)
+				}
+				if p := a.stored(c.Proposal.ID); p.SendUpdates != "none" {
+					t.Errorf("send_updates %q", p.SendUpdates)
+				}
+				a.wrote(n, want)
+			})
+		}
+	}
+}
+
+// A move that an earlier version stored with send_updates notifies nobody
+// either.
+func TestWaitingMoveStoredWithSendUpdates(t *testing.T) {
+	a := newAgency(t, "Google")
+	a.policy(0, "approval_required")
+	asked := a.http(a.agent(), a.moveOf("")).change(t)
+	if asked.Outcome != "pending_approval" {
+		t.Fatalf("%+v", asked)
+	}
+	a.sqlDo(`UPDATE proposals SET send_updates = 'all', request = json_set(request, '$.send_updates', 'all')
+		WHERE id = '` + asked.Proposal.ID + `'`)
+	if p := a.stored(asked.Proposal.ID); p.SendUpdates != "none" {
+		t.Errorf("waiting: send_updates %q", p.SendUpdates)
+	}
+	n := a.writesSoFar()
+	path := "/api/v1/proposals/" + asked.Proposal.ID
+	a.admin.Want(http.StatusOK, "POST", path+"/approve", map[string]any{}, nil, a.etag(path))
+	if p := a.stored(asked.Proposal.ID); p.Status != "applied" {
+		t.Fatalf("%+v", p)
+	}
+	a.wrote(n, quietMove["Google"])
 }
 
 // A move that would lose or double something is refused before anything is

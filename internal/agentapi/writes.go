@@ -20,7 +20,7 @@ import (
 
 // Common are the fields of every change.
 type Common struct {
-	SendUpdates    string `json:"send_updates,omitempty" enum:"none,all,external" doc:"Who the provider e-mails about the change; default none"`
+	SendUpdates    string `json:"send_updates,omitempty" enum:"none,all,external" doc:"Who the provider e-mails about the change; default none. No effect on a move: nobody is notified"`
 	Justification  string `json:"justification,omitempty" maxLength:"2000" doc:"Why: shown to the person who approves"`
 	IdempotencyKey string `json:"idempotency_key,omitempty" maxLength:"200" doc:"Send the same key to retry safely: the first result is returned"`
 	CorrelationID  string `json:"correlation_id,omitempty" maxLength:"200"`
@@ -131,8 +131,15 @@ func (a *api) submit(ctx context.Context, c clients.Client, req proposals.Reques
 	if err != nil {
 		return nil, err
 	}
-	return a.result(ctx, c, p), nil
+	out := a.result(ctx, c, p)
+	if req.Operation == proposals.OpMove && common.SendUpdates != "" && common.SendUpdates != "none" {
+		out.Body.Message = strings.TrimSuffix(out.Body.Message, ".") + ". " + moveNotifiesNobody
+	}
+	return out, nil
 }
+
+// moveNotifiesNobody tells a client that asked to notify guests of a move.
+const moveNotifiesNobody = "send_updates has no effect on a move: nobody is notified."
 
 // target resolves the event a change names, which the client must be able
 // to read.
@@ -228,7 +235,8 @@ func (a *api) writes() {
 			return a.submit(ctx, c, proposals.Request{Operation: proposals.OpDelete, Calendar: cal, Ref: in.Ref, Scope: in.Body.Scope}, in.Body.Common)
 		})
 	add(a, huma.Operation{OperationID: "move_event", Method: http.MethodPost, Path: "/events/{ref}/move", Summary: "Move an event to another calendar",
-		Description: desc("Moves a single (not recurring) event to another calendar. To change its time, use update_event."), Tags: tags},
+		Description: desc("Moves a single (not recurring) event to another calendar. To change its time, use update_event. " +
+			"Nobody is notified of a move: send_updates has no effect on it."), Tags: tags},
 		mcpserver.ClassWrite,
 		func(ctx context.Context, c clients.Client, in *struct {
 			Ref  string `path:"ref"`

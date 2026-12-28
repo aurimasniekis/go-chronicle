@@ -645,7 +645,8 @@ func (s *Service) move(ctx context.Context, src provider.Provider, p Proposal, p
 	if err != nil {
 		return provider.Result{}, err
 	}
-	m.Op = "delete"
+	// Removing the original notifies nobody, as the copy does.
+	m.Op, m.SendUpdates, m.Moved = "delete", "none", true
 	m.After = nil
 	removed, err := src.Apply(ctx, m)
 	if err == nil && removed.Missing {

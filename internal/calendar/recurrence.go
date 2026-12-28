@@ -368,7 +368,8 @@ func SplitRecurrence(ev *Event, key string, loc *time.Location) (head, tail []st
 // MovedException returns the recurrence key of a changed or cancelled
 // occurrence of the series before whose original start after does not have in the
 // same way, "" when there is none. A stored occurrence whose original start
-// before does not have counts for nothing: it stands on its own either way. changed are the keys of the occurrences stored
+// before does not have counts for nothing: it stands on its own either way.
+// changed are the keys of the occurrences stored
 // on their own, changed or cancelled; those that EXDATE lines of before leave out
 // are cancelled too. Without its original start, a changed occurrence stands beside
 // the series and a cancelled one comes back.

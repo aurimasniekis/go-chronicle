@@ -127,8 +127,9 @@ Build the new version and restart the server with the same data directory and
 master key. Database migrations run at start; before they change anything, a
 copy of the database is written to the `snapshots` directory next to the
 database file, and the three most recent copies are kept. To go back after a
-failed upgrade, stop the server, put the snapshot in place of the database
-file (removing its `-wal` and `-shm` files), and start the previous build.
+failed upgrade, stop the server, set all files of the database aside and put the
+snapshot in place of the database file, as in [restoring](backup.md#restoring),
+and start the previous build.
 
 Rolling back is not a downgrade. Migrations are not undone by starting an
 earlier build, which refuses to start on a database with a migration it does

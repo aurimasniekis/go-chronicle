@@ -239,6 +239,71 @@ func TestRemovedCancelledGoogleOccurrenceWithoutItsSeries(t *testing.T) {
 	}
 }
 
+// Nor is removing one that has joined its series since, having never been
+// announced.
+func TestRemovedCancelledGoogleOccurrenceThatWasNeverAnnounced(t *testing.T) {
+	for _, listedAgain := range []bool{false, true} {
+		t.Run(fmt.Sprintf("listed again %t", listedAgain), func(t *testing.T) {
+			s, occurrence := bareSeries(t, utc, noneChanged)
+			ref, master := s.orphan(occurrence)
+			g := s.google.events
+			g.set(func() { g.calendars[firstGoogle][ref], g.only = master, []string{ref} })
+			s.sync(0)
+			g.set(func() { g.only = nil })
+			if listedAgain {
+				s.fullSync()
+			}
+			before := len(s.published())
+			g.set(func() { delete(g.calendars[firstGoogle], occurrence) })
+			s.fullSync()
+			if got := s.components(); strings.Contains(got, "cancelled") {
+				t.Errorf("stored:\n%s", got)
+			}
+			if got := s.published()[before:]; len(got) != 0 {
+				t.Errorf("published %v", got)
+			}
+		})
+	}
+}
+
+// Another provider's object is not read as a Google one, also when its UID looks
+// like the stand-in UID of one.
+func TestCalDAVOccurrenceWithAStandInUID(t *testing.T) {
+	a := newAgency(t, "CalDAV")
+	u := caldavURL(t) + "/" + davUser + "/" + a.names[0] + "/odd.ics"
+	at := soon()
+	put := func(body string) {
+		t.Helper()
+		if st, b := dav(t, "PUT", u, body, map[string]string{"Content-Type": "text/calendar"}); st/100 != 2 {
+			t.Fatalf("PUT: %d %s", st, b)
+		}
+		a.sync(0)
+	}
+	occurrence := func(uid string) string {
+		return "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//test//EN\r\n" + strings.Replace(changedAt(at, ""), "meeting@test", uid, 1) + "END:VCALENDAR\r\n"
+	}
+	put(occurrence("odd@test"))
+	var ref string
+	if err := a.Store.Read().QueryRowContext(t.Context(), `SELECT provider_ref FROM calendar_objects WHERE provider_ref LIKE '%odd.ics'`).Scan(&ref); err != nil {
+		t.Fatal(err)
+	}
+	// A UID cannot be changed in place.
+	if st, b := dav(t, "DELETE", u, "", nil); st/100 != 2 {
+		t.Fatalf("DELETE: %d %s", st, b)
+	}
+	a.sync(0)
+	put(occurrence(ref + "@google.com"))
+	a.put(inICal(at, "RRULE:FREQ=WEEKLY;COUNT=3\r\n", ""))
+	var status, message string
+	if err := a.Store.Read().QueryRowContext(t.Context(), `SELECT status, last_error FROM calendar_sync_state WHERE calendar_id = ?`,
+		a.calendars[0]).Scan(&status, &message); err != nil {
+		t.Fatal(err)
+	}
+	if status == "error" || message != "" {
+		t.Errorf("%s: %s", status, message)
+	}
+}
+
 // An occurrence that one listing has twice ends as it is listed last.
 func TestGoogleOccurrenceListedTwice(t *testing.T) {
 	k := utc

@@ -397,7 +397,7 @@ func (c *Client) respond(ctx context.Context, m provider.Mutation, id, etag stri
 	}
 	i := slices.IndexFunc(now.Attendees, func(a *gcal.EventAttendee) bool { return a.Self })
 	if i < 0 {
-		return provider.Result{}, provider.Errorf(provider.KindConflict, "the calendar's owner is not invited to this event")
+		return provider.Result{}, provider.Errorf(provider.KindConflict, "%s", provider.NotInvited)
 	}
 	me := *now.Attendees[i]
 	me.ResponseStatus = responseTo(m.Response)

@@ -16,6 +16,10 @@ generated from Conventional Commits by the release workflow.
 
 ### Changed
 
+- What an MCP client is told about a change says nothing about the fields hidden from it, or about the details of a
+  private event: reasons and warnings about them say only that a person can do it in the calendar app, and its
+  proposals leave them out of `changed` and `title`. People who review proposals read the whole reason
+  (docs/mcp.md).
 - The MCP policy of an account and the calendars of an MCP client are saved against the version you started editing.
   When a newer one arrives, what you chose stays on screen until you reload.
 - The calendars form of an MCP client keeps unsaved choices while its sheet is open, and starts anew for another

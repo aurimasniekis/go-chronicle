@@ -249,6 +249,34 @@ A refused change is an error, not an outcome: `404` when the calendar or
 event is hidden from the client, `403` with the reason otherwise, `422`
 (validation) or `409` for invalid requests.
 
+### What a client does not see
+
+A client does not see the fields that the calendar's `hidden_fields` names, and
+of a private or confidential event it sees only the times and the status. What
+Chronicle answers it about a change says nothing about those:
+
+- Where a reason or a warning is about such a field, such as guests who share an
+  address, an owner who is not invited, a video-call link that a move cannot
+  keep or a guest who is missing after a response, the client reads only that
+  the change cannot be made, or that a person should check the event, in the
+  calendar app. This holds for errors, for the `message` of a result and for
+  the `error` of a proposal.
+- A request that the calendar's policy refuses gets that refusal, the same
+  whatever the event holds. Otherwise a request refused in these words is a
+  `422`.
+- The `changed` of its proposal lists such a field only when the request gave a
+  value for it, whether or not the value differs from the event's.
+- The `title` of its proposal about a private event is `Busy`, unless the
+  request gave the title.
+- Where `attendees` are hidden or the event is private, every guest list in an
+  update counts as a change of attendees, also one that lists the guests as
+  they are. A calendar without `allow_attendee_changes` refuses it. Every
+  address in such a list needs an `@`, also of a guest who is on the event,
+  and on an event where guests share an address every list is refused.
+
+People who review proposals read the whole reason in the web app and the admin
+API.
+
 <!-- #endregion tools -->
 
 <!-- #region outcomes -->

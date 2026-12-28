@@ -136,6 +136,21 @@ type row struct {
 	id, objectID, hash string
 	version            int64
 	ev                 calendar.Event
+	// unannounced: nothing has been published about the component.
+	unannounced bool
+}
+
+// componentData is a component as the data column holds it.
+type componentData struct {
+	calendar.Event
+	Unannounced bool `json:"unannounced,omitempty"`
+}
+
+func (r *row) read(data string) error {
+	var d componentData
+	err := json.Unmarshal([]byte(data), &d)
+	r.ev, r.unannounced = d.Event, d.Unannounced
+	return err
 }
 
 func (s *Store) component(ctx context.Context, tx *sqlitedb.Tx, calID, uid, rid string) (*row, error) {
@@ -149,7 +164,7 @@ func (s *Store) component(ctx context.Context, tx *sqlitedb.Tx, calID, uid, rid 
 	if err != nil {
 		return nil, err
 	}
-	if err := json.Unmarshal([]byte(data), &r.ev); err != nil {
+	if err := r.read(data); err != nil {
 		return nil, err
 	}
 	return &r, nil
@@ -163,7 +178,7 @@ func (s *Store) objectComponents(ctx context.Context, tx *sqlitedb.Tx, objectID 
 		if err := r.Scan(&v.id, &v.objectID, &v.hash, &v.version, &data); err != nil {
 			return v, err
 		}
-		return v, json.Unmarshal([]byte(data), &v.ev)
+		return v, v.read(data)
 	})
 }
 
@@ -236,12 +251,18 @@ func (s *Store) put(ctx context.Context, tx *sqlitedb.Tx, cal catalog.Calendar, 
 		}
 		uids[ev.UID] = true
 		startAt, endAt := bounds(&ev, loc)
-		data, err := json.Marshal(ev)
+		hash := calendar.ContentHash(&ev)
+		cur, err := s.component(ctx, tx, cal.ID, ev.UID, ev.RecurrenceID)
 		if err != nil {
 			return nil, err
 		}
-		hash := calendar.ContentHash(&ev)
-		cur, err := s.component(ctx, tx, cal.ID, ev.UID, ev.RecurrenceID)
+		// A cancelled occurrence without its series is not announced when it
+		// appears, and stays so until a change of it is published.
+		silent := orphan && ev.Status == calendar.StatusCancelled
+		if cur != nil {
+			silent = cur.unannounced && cur.hash == hash
+		}
+		data, err := json.Marshal(componentData{ev, silent})
 		if err != nil {
 			return nil, err
 		}
@@ -257,7 +278,7 @@ func (s *Store) put(ctx context.Context, tx *sqlitedb.Tx, cal catalog.Calendar, 
 				return nil, err
 			}
 			present[id] = true
-			if orphan && ev.Status == calendar.StatusCancelled {
+			if silent {
 				continue
 			}
 			kind := "created"
@@ -299,7 +320,7 @@ func (s *Store) put(ctx context.Context, tx *sqlitedb.Tx, cal catalog.Calendar, 
 			return nil, err
 		}
 		before := r.ev
-		if unannounced(obj.Ref, &before) {
+		if r.unannounced || unannounced(obj.Ref, &before) {
 			continue
 		}
 		changes = append(changes, Change{Kind: "deleted", EventID: r.id, RecurrenceID: r.ev.RecurrenceID, Calendar: cal, Before: &before, Origin: o.Origin})
@@ -350,7 +371,8 @@ func (s *Store) adopt(ctx context.Context, tx *sqlitedb.Tx, cal catalog.Calendar
 // that one. Such an occurrence has its stand-in UID still, and its Google event
 // names the series, whatever its own ID looks like.
 func (s *Store) rejoin(ctx context.Context, tx *sqlitedb.Tx, cal catalog.Calendar, b *batch) error {
-	if len(b.series) == 0 {
+	// Another provider's objects name no series this way, and are not JSON.
+	if len(b.series) == 0 || cal.Provider != provider.Google {
 		return nil
 	}
 	type apart struct {
@@ -366,7 +388,7 @@ func (s *Store) rejoin(ctx context.Context, tx *sqlitedb.Tx, cal catalog.Calenda
 		if err := r.Scan(&v.id, &data, &v.ref, &v.raw); err != nil {
 			return v, err
 		}
-		return v, json.Unmarshal([]byte(data), &v.ev)
+		return v, v.read(data)
 	})
 	if err != nil {
 		return err
@@ -396,7 +418,7 @@ func (s *Store) setUID(ctx context.Context, tx *sqlitedb.Tx, comps []row, uid st
 		}
 		b.uids[uid], b.written = true, true
 		r.ev.UID = uid
-		data, err := json.Marshal(r.ev)
+		data, err := json.Marshal(componentData{r.ev, r.unannounced})
 		if err != nil {
 			return err
 		}
@@ -447,7 +469,7 @@ func (s *Store) removeObject(ctx context.Context, tx *sqlitedb.Tx, cal catalog.C
 	for _, r := range old {
 		o.batch.uids[r.ev.UID] = true
 		before := r.ev
-		if unannounced(ref, &before) {
+		if r.unannounced || unannounced(ref, &before) {
 			continue
 		}
 		if !emitAfter.IsZero() && !before.IsRecurring() {

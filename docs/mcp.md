@@ -142,10 +142,10 @@ under `auto_approve`, as they would let the client see more of an event:
 - moving an event that is not private to a calendar whose `hidden_fields` lack
   a field that the event's calendar hides, whether or not the event has it.
 
-The person reviewing reads which of the two it is. For
-the first, the reason says that the client sees the event only as busy time, also for a series where only one
-occurrence is private. Like every approval by the
-policy alone, the decision is taken again right before the write.
+The person reviewing reads which of the two it is. For the first, the reason
+says that the client sees the event only as busy time, also for a series where
+only one occurrence is private. Like every approval by the policy alone, the
+decision is taken again right before the write.
 
 Conflicts are checked against busy, timed occurrences on **every** active
 calendar, not only the target calendar and not only those the client can

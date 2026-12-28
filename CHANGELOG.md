@@ -6,6 +6,8 @@ generated from Conventional Commits by the release workflow.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-28
+
 ### Before you update
 
 - Keep your own backup (`chronicle backup`). The database is upgraded at start (migrations 9 and 10), and v0.2.1 and
@@ -36,7 +38,8 @@ generated from Conventional Commits by the release workflow.
 - Disabling or deleting an account, or an administrator resetting its password or two-factor, revokes its API tokens.
   People who change their own password keep their tokens.
 - Disabling or deleting an account turns off the MCP clients and webhooks it created. They stay off when the account is
-  enabled again, until someone turns them on. The web app lists them before you confirm.
+  enabled again, until someone turns them on. The web app lists them before you confirm. For the ones Terraform manages,
+  the next `apply` turns them on again unless they have `enabled = false`.
 - An administrator's two-factor reset signs the user out everywhere.
 - A change made in the web app, through the API, with Terraform or by an MCP client is stored only if the caller still
   has the access for it at the moment of saving. Otherwise it is refused, nothing is stored or sent out, and the audit
@@ -55,6 +58,7 @@ generated from Conventional Commits by the release workflow.
 - A change that would let a client see more of an event (making a private event it sees as busy time no longer
   private, or moving an event to a calendar that hides fewer fields) waits for a person. The approval page says why.
 - `search_events` matches only what the client sees.
+- The `proposal.failed` and `proposal.withdrawn` events are also sent for changes that are withdrawn or stopped.
 - What a client is told about a change says nothing about fields hidden from it or about a private event; reviewers
   read the whole reason. Without `events:private`, the answers to decisions, proposal history, errors and searches
   treat private events as reading a proposal does.
@@ -201,7 +205,8 @@ generated from Conventional Commits by the release workflow.
   server start (it failed with `permission denied` on `/data/chronicle.db`). CI now smoke-tests the image with a fresh
   volume, a read-only root filesystem and dropped capabilities, and checks `/readyz`.
 
-[Unreleased]: https://github.com/aurimasniekis/go-chronicle/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/aurimasniekis/go-chronicle/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/aurimasniekis/go-chronicle/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/aurimasniekis/go-chronicle/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/aurimasniekis/go-chronicle/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/aurimasniekis/go-chronicle/compare/v0.1.0...v0.1.1

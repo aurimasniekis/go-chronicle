@@ -255,6 +255,8 @@ func (s *Service) checkStale(ctx context.Context) {
 			continue
 		case calendar.ContentHash(pl.before) != p.baseHash:
 			reason = "the event changed after the proposal was made"
+		case unproven(p, pl):
+			reason = reasonUnproven
 		default:
 			continue
 		}

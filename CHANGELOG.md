@@ -93,7 +93,10 @@ generated from Conventional Commits by the release workflow.
 
 - Answering an invitation changes only your participation: with `entire_series` the series keeps its times and title,
   on CalDAV an answer to one occurrence no longer answers the others, and `this_and_future`, which divided the series,
-  is refused. An update of the entire series no longer copies a changed occurrence's other fields to it.
+  is refused. Other guests' entries stay as they are, after a response and after an update of the guest list. An
+  update of the entire series no longer copies a changed occurrence's other fields to it, and neither does the new part
+  of an update of this and future occurrences. A waiting update of an entire series that may hold such a copy ends
+  `stale`: propose it again.
 
 ## [0.2.1] - 2026-12-26
 

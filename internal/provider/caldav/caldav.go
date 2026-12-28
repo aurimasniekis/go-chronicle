@@ -9,6 +9,7 @@ package caldav
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -705,6 +706,10 @@ func (c *Client) change(ctx context.Context, m provider.Mutation, w *timeWriter,
 			before.Start, before.End = calendar.EventTime{}, calendar.EventTime{}
 			if err := w.setFields(ov, before, m.After, now); err != nil {
 				return provider.Result{}, provider.Errorf(provider.KindInvalid, "%v", err)
+			}
+			if m.Op == "respond" {
+				// Only the organizer raises the sequence.
+				xical.SetText(ov.Props, ical.PropSequence, cmp.Or(text(master, ical.PropSequence), "0"))
 			}
 		} else if err := w.setFields(ov, m.Before, m.After, now); err != nil {
 			return provider.Result{}, provider.Errorf(provider.KindInvalid, "%v", err)

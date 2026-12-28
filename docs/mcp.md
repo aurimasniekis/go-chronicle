@@ -252,6 +252,9 @@ pending ──approve──▶ approved ──▶ applying ──▶ applied
    └──(event changed)──▶ stale
 ```
 
+- **Updates of a series from one occurrence.** A waiting `entire_series` update
+  that names an occurrence ends `stale` when what it was planned from is not the
+  series, as it may hold that occurrence's own values: propose it again.
 - **Stale protection.** A proposal stores a hash of the stored event it was
   made against. Before applying, Chronicle re-plans the change against the
   current stored state and refuses (`stale`) if the hash differs; the

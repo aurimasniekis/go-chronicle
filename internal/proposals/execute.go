@@ -131,6 +131,9 @@ func (s *Service) executeLocked(ctx context.Context, id string, found held) (Pro
 	if pl.before != nil && calendar.ContentHash(pl.before) != p.baseHash {
 		return s.abandon(ctx, p, Stale, "the event changed after the proposal was made", found)
 	}
+	if unproven(p, pl) {
+		return s.abandon(ctx, p, Stale, reasonUnproven, found)
+	}
 	if dividesByResponse(p.Operation, pl) {
 		// Stored before such a response was refused.
 		return s.abandon(ctx, p, Failed, errRespondFuture.Message, found)

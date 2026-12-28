@@ -332,33 +332,66 @@ func (c *Client) update(ctx context.Context, m provider.Mutation) (provider.Resu
 		// The target is an override object: its series has the ID before "_".
 		seriesID, _, _ = strings.Cut(m.Target.Ref, "_")
 	}
+	var id, etag string
 	switch m.Scope {
 	case "", calendar.ScopeEntireSeries:
-		p, err := patchOf(m.Before, m.After, m.Zone, m.NewID)
-		if err != nil {
-			return provider.Result{}, err
-		}
-		ev, err := c.patch(ctx, m, m.Target.Ref, m.Target.ETag, p)
-		if err != nil {
-			return provider.Result{}, err
-		}
-		return c.result(ev)
+		id, etag = m.Target.Ref, m.Target.ETag
 	case calendar.ScopeThisOccurrence:
-		id, etag := instanceID(seriesID, m.RecurrenceID), ""
+		id = instanceID(seriesID, m.RecurrenceID)
 		if len(m.Target.Events) > 0 && m.Target.Events[0].RecurrenceID == m.RecurrenceID {
 			id, etag = m.Target.Ref, m.Target.ETag
 		}
-		p, err := patchOf(m.Before, m.After, m.Zone, m.NewID)
-		if err != nil {
-			return provider.Result{}, err
-		}
-		ev, err := c.patch(ctx, m, id, etag, p)
-		if err != nil {
-			return provider.Result{}, err
-		}
-		return c.result(ev)
+	default:
+		return provider.Result{}, provider.Errorf(provider.KindUnsupported, "recurrence scope %q", m.Scope)
 	}
-	return provider.Result{}, provider.Errorf(provider.KindUnsupported, "recurrence scope %q", m.Scope)
+	var p *gcal.Event
+	var err error
+	if m.Op == "respond" {
+		p, err = c.answer(ctx, m, id)
+	} else if p, err = patchOf(m.Before, m.After, m.Zone, m.NewID); err == nil && p.Attendees != nil {
+		// A patch replaces the whole list: the guests who stay go back as
+		// Google has them, with what Chronicle does not model.
+		var now []*gcal.EventAttendee
+		if now, err = c.guests(ctx, m.CalendarID, id); err == nil {
+			p.Attendees = keepGuests(now, p.Attendees, m.Before.Attendees, m.After.Attendees)
+		}
+	}
+	if err != nil {
+		return provider.Result{}, err
+	}
+	ev, err := c.patch(ctx, m, id, etag, p)
+	if err != nil {
+		return provider.Result{}, err
+	}
+	return c.result(ev)
+}
+
+// guests reads the guest list of an event as Google has it.
+func (c *Client) guests(ctx context.Context, calendarID, id string) ([]*gcal.EventAttendee, error) {
+	ev, err := c.svc.Events.Get(calendarID, id).Context(ctx).Do()
+	if err != nil {
+		return nil, classify(err, false)
+	}
+	return ev.Attendees, nil
+}
+
+// answer is the patch of a response: with attendeesOmitted set, Google takes
+// the list as the participant's own response and leaves the other guests.
+func (c *Client) answer(ctx context.Context, m provider.Mutation, id string) (*gcal.Event, error) {
+	now, err := c.guests(ctx, m.CalendarID, id)
+	if err != nil {
+		return nil, err
+	}
+	for _, a := range now {
+		if a.Self {
+			// The entry goes back whole, so that the comment and the number
+			// of additional guests stay.
+			me := *a
+			me.ResponseStatus = responseTo(m.Response)
+			return &gcal.Event{Attendees: []*gcal.EventAttendee{&me}, AttendeesOmitted: true}, nil
+		}
+	}
+	return nil, provider.Errorf(provider.KindConflict, "the calendar's owner is not invited to this event")
 }
 
 // endSeries ends the series before the occurrence.

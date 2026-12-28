@@ -65,7 +65,7 @@ func (p *Patch) apply(ev *calendar.Event, loc *time.Location) (*calendar.Event, 
 	set(&out.Visibility, p.Visibility)
 	set(&out.Transparency, p.Transparency)
 	if p.Attendees != nil {
-		out.Attendees = slices.Clone(*p.Attendees)
+		out.Attendees = guests(ev.Attendees, *p.Attendees)
 	}
 	if p.Recurrence != nil {
 		out.Recurrence = slices.Clone(*p.Recurrence)
@@ -91,6 +91,23 @@ func (p *Patch) apply(ev *calendar.Event, loc *time.Location) (*calendar.Event, 
 		out.End = *p.End
 	}
 	return out, nil
+}
+
+// guests returns list, the full new guest list. Of a guest who is on the event
+// already, a name or response the list leaves out stays.
+func guests(now, list []calendar.Attendee) []calendar.Attendee {
+	out := slices.Clone(list)
+	for i, a := range out {
+		j := slices.IndexFunc(now, func(n calendar.Attendee) bool { return strings.EqualFold(n.Email, a.Email) })
+		if j < 0 {
+			continue
+		}
+		out[i] = now[j]
+		out[i].Name = cmp.Or(a.Name, now[j].Name)
+		out[i].Response = cmp.Or(a.Response, now[j].Response)
+		out[i].Optional = a.Optional
+	}
+	return out
 }
 
 func keepDuration(ev *calendar.Event, start calendar.EventTime, loc *time.Location) (calendar.EventTime, error) {
@@ -203,6 +220,8 @@ func (s *Service) plan(ctx context.Context, req Request, proposed *calendar.Even
 	pl.recurrenceID = rid
 	// named is the occurrence a change of the entire series names.
 	var named *calendar.Event
+	// modified is set when the named occurrence was changed on its own.
+	var modified bool
 	recurring := rec.Event.IsRecurring() && rec.RecurrenceID == ""
 	switch {
 	case !recurring || rid == "" && req.Scope == "":
@@ -241,6 +260,7 @@ func (s *Service) plan(ctx context.Context, req Request, proposed *calendar.Even
 				return nil, err
 			}
 			occ = &o
+			modified = o.Modified
 		}
 		occurrence := func() *calendar.Event {
 			ev := occ.Event.Clone()
@@ -309,7 +329,14 @@ func (s *Service) plan(ctx context.Context, req Request, proposed *calendar.Even
 		if req.Patch.Empty() {
 			return nil, apperr.New(apperr.CodeInvalid, "the update changes nothing")
 		}
-		after, err := req.Patch.apply(pl.shown, loc)
+		from := pl.shown
+		if pl.scope == calendar.ScopeThisAndFuture && modified {
+			// The new part continues the series, not the changed occurrence.
+			if from, err = seriesFrom(&rec.Event, pl.recurrenceID, loc); err != nil {
+				return nil, apperr.New(apperr.CodeInvalid, "%v", err)
+			}
+		}
+		after, err := req.Patch.apply(from, loc)
 		if err != nil {
 			return nil, apperr.New(apperr.CodeInvalid, "%v", err)
 		}
@@ -332,6 +359,44 @@ func (s *Service) plan(ctx context.Context, req Request, proposed *calendar.Even
 	}
 	return pl, pl.times(loc)
 }
+
+// seriesFrom is the series as it continues from the occurrence with the
+// recurrence key: its own fields, at the time that occurrence has in it.
+func seriesFrom(series *calendar.Event, key string, loc *time.Location) (*calendar.Event, error) {
+	rid, err := calendar.ParseRecurrenceKey(key)
+	if err != nil {
+		return nil, err
+	}
+	var start calendar.EventTime
+	if rid.IsDate() {
+		start = calendar.FromICal(rid, "")
+	} else {
+		at := rid.Instant(loc)
+		start = series.Start
+		start.DateTime = at.In(series.Start.DateTime.Location())
+		if series.Start.Floating {
+			w := at.In(loc)
+			start.DateTime = time.Date(w.Year(), w.Month(), w.Day(), w.Hour(), w.Minute(), w.Second(), 0, time.UTC)
+		}
+	}
+	end, err := keepDuration(series, start, loc)
+	if err != nil {
+		return nil, err
+	}
+	out := series.Clone()
+	out.Start, out.End = start, end
+	return out, nil
+}
+
+// unproven reports whether an update of an entire series may hold the fields of
+// the occurrence it names: what it was planned from is not the series. Running
+// the same request again cannot tell, as the stored event is what is written.
+func unproven(p Proposal, pl *plan) bool {
+	return p.Operation == OpUpdate && pl.scope == calendar.ScopeEntireSeries && p.Original != nil &&
+		calendar.ContentHash(p.Original) != p.baseHash
+}
+
+const reasonUnproven = "this update of the entire series was planned from one occurrence of it, and may carry that occurrence's own values: propose it again"
 
 // shiftSeries returns edited, a changed occurrence, with the times of the
 // series master moved by as much as those of the occurrence.

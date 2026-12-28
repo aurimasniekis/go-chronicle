@@ -509,10 +509,15 @@ func (w *timeWriter) setFields(c *ical.Component, before, after *calendar.Event,
 			if a.Name != "" {
 				p.Params.Set(ical.ParamCommonName, a.Name)
 			}
-			p.Params.Set(ical.ParamParticipationStatus, partstatTo(a.Response))
-			if a.Optional {
+			// iCalendar knows more statuses and roles than Chronicle: of a
+			// guest on the event only what differs is written.
+			if !ok || a.Response != "" && a.Response != partstatFrom(p.Params.Get(ical.ParamParticipationStatus)) {
+				p.Params.Set(ical.ParamParticipationStatus, partstatTo(a.Response))
+			}
+			switch optional := strings.EqualFold(p.Params.Get(ical.ParamRole), "OPT-PARTICIPANT"); {
+			case a.Optional && !optional:
 				p.Params.Set(ical.ParamRole, "OPT-PARTICIPANT")
-			} else {
+			case !a.Optional && (optional || !ok):
 				p.Params.Set(ical.ParamRole, "REQ-PARTICIPANT")
 			}
 			c.Props.Add(&p)

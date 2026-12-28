@@ -172,6 +172,8 @@ type googleEvents struct {
 	calendars map[string]map[string]map[string]any
 	// keeps leaves a deleted event readable as cancelled, as Google does.
 	keeps bool
+	// patched holds the bodies of the PATCH requests.
+	patched []string
 }
 
 const firstGoogle, secondGoogle = "me@example.com", "second@example.com"
@@ -226,8 +228,14 @@ func (g *googleEvents) answer(r *http.Request, body map[string]any) (int, any) {
 	if len(parts) == 3 {
 		id = parts[2]
 	}
-	if series, key, ok := strings.Cut(id, "_"); ok && r.Method == http.MethodPatch && events[id] == nil && events[series] != nil {
-		events[id] = instance(events[series], id, key)
+	if series, key, ok := strings.Cut(id, "_"); ok && events[id] == nil && events[series] != nil && events[series]["recurrence"] != nil {
+		switch r.Method {
+		case http.MethodPatch:
+			events[id] = instance(events[series], id, key)
+		case http.MethodGet:
+			// Google also reads an occurrence that was never changed.
+			return http.StatusOK, instance(events[series], id, key)
+		}
 	}
 	if id != "" && events[id] == nil {
 		return fail(http.StatusNotFound)
@@ -244,6 +252,8 @@ func (g *googleEvents) answer(r *http.Request, body map[string]any) (int, any) {
 		body["iCalUID"], body["status"] = id+"@google.com", "confirmed"
 		events[id] = map[string]any{}
 	case http.MethodPatch:
+		b, _ := json.Marshal(body)
+		g.patched = append(g.patched, string(b))
 	case http.MethodDelete:
 		if g.keeps {
 			events[id]["status"], events[id]["etag"] = "cancelled", fmt.Sprintf("\"%d\"", g.writes)
@@ -257,6 +267,25 @@ func (g *googleEvents) answer(r *http.Request, body map[string]any) (int, any) {
 		}
 		return http.StatusOK, map[string]any{"items": slices.Collect(maps.Values(events)), "nextSyncToken": "next", "accessRole": "owner"}
 	}
+	// A patch replaces an array whole. With attendeesOmitted it updates only
+	// the participant's response: what is sent takes the place of the owner's
+	// entry, and the other guests stay.
+	if body["attendeesOmitted"] == true {
+		delete(body, "attendeesOmitted")
+		list, _ := events[id]["attendees"].([]any)
+		sent, _ := body["attendees"].([]any)
+		list = slices.Clone(list)
+		for i, a := range list {
+			if own(a, parts[0]) {
+				for _, s := range sent {
+					if own(s, parts[0]) {
+						list[i] = s
+					}
+				}
+			}
+		}
+		body["attendees"] = list
+	}
 	maps.Copy(events[id], body)
 	// Google tells which attendee is the calendar's owner, whatever is written.
 	if list, ok := body["attendees"].([]any); ok {
@@ -268,6 +297,12 @@ func (g *googleEvents) answer(r *http.Request, body map[string]any) (int, any) {
 	}
 	events[id]["etag"] = fmt.Sprintf("\"%d\"", g.writes)
 	return http.StatusOK, events[id]
+}
+
+// own reports whether a is the attendee entry of the calendar's owner.
+func own(a any, email string) bool {
+	v, ok := a.(map[string]any)
+	return ok && v["email"] == email
 }
 
 // instance is the occurrence of a series that Google makes when it is changed.

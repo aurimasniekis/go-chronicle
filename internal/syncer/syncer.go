@@ -8,10 +8,12 @@
 package syncer
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
@@ -238,26 +240,33 @@ func (s *Syncer) Calendar(ctx context.Context, calendarID string) error {
 	opts := eventstore.Options{Emit: emit, Window: window}
 	changed := 0
 	err = s.st.Tx(ctx, "sync.apply", func(tx *sqlitedb.Tx) error {
-		for _, obj := range res.Changed {
-			ch, err := s.es.Put(ctx, tx, cal, obj, opts)
-			if err != nil {
-				return err
+		// One batch: a series with many changed occurrences is expanded once.
+		err := s.es.Batch(ctx, tx, cal, opts, func(opts eventstore.Options) error {
+			for _, obj := range inOrder(res.Changed) {
+				ch, err := s.es.Put(ctx, tx, cal, obj, opts)
+				if err != nil {
+					return err
+				}
+				changed += len(ch)
 			}
-			changed += len(ch)
-		}
-		for _, ref := range res.Deleted {
-			ch, err := s.es.Remove(ctx, tx, cal, ref, opts)
-			if err != nil {
-				return err
+			for _, ref := range res.Deleted {
+				ch, err := s.es.Remove(ctx, tx, cal, ref, opts)
+				if err != nil {
+					return err
+				}
+				changed += len(ch)
 			}
-			changed += len(ch)
-		}
-		if res.Full {
-			ch, err := s.es.Prune(ctx, tx, cal, res.Seen, window.From, opts)
-			if err != nil {
-				return err
+			if res.Full {
+				ch, err := s.es.Prune(ctx, tx, cal, res.Seen, window.From, opts)
+				if err != nil {
+					return err
+				}
+				changed += len(ch)
 			}
-			changed += len(ch)
+			return nil
+		})
+		if err != nil {
+			return err
 		}
 		now := tx.NowMillis()
 		next := now + int64(cfg.IntervalMinutes)*60_000
@@ -286,6 +295,24 @@ func (s *Syncer) Calendar(ctx context.Context, calendarID string) error {
 	}
 	s.log.Debug("calendar synchronized", "calendar", cal.ID, "full", res.Full, "objects", len(res.Changed), "deleted", len(res.Deleted), "changes", changed)
 	return nil
+}
+
+// inOrder is the order to store the objects of a listing in: of one listed twice
+// only the last state, and series before the occurrences that came without a
+// UID, which take theirs.
+func inOrder(listed []provider.Object) []provider.Object {
+	last := make(map[string]int, len(listed))
+	for i, obj := range listed {
+		last[obj.Ref] = i
+	}
+	out := make([]provider.Object, 0, len(last))
+	for i, obj := range listed {
+		if last[obj.Ref] == i {
+			out = append(out, obj)
+		}
+	}
+	slices.SortStableFunc(out, func(a, b provider.Object) int { return cmp.Compare(min(len(a.Series), 1), min(len(b.Series), 1)) })
+	return out
 }
 
 // failed records a failure and schedules a retry with backoff.

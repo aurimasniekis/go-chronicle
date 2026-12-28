@@ -444,8 +444,13 @@ func (c *Connector) FinishGoogle(ctx context.Context, userID, sessionID, state, 
 	if errors.As(err, new(unknownClientError)) {
 		return catalog.Account{}, googleError("client", apperr.CodeConflict, "the Google client was removed while you were signing in; start again")
 	}
-	if err != nil {
+	// A client that is not set up is a conflict; anything else, such as settings
+	// that cannot be read, says nothing about the client.
+	if apperr.CodeOf(err) == apperr.CodeConflict {
 		return catalog.Account{}, &GoogleError{Code: "client", Err: err}
+	}
+	if err != nil {
+		return catalog.Account{}, err
 	}
 	xctx := context.WithValue(ctx, oauth2.HTTPClient, c.GoogleHTTP)
 	tok, err := cfg.Exchange(xctx, code, oauth2.VerifierOption(string(verifier)))

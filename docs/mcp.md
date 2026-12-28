@@ -142,8 +142,8 @@ see. All-day and transparent events never conflict.
 
 An event belongs to the MCP client that created it through Chronicle, once
 the create is applied. `own_events_only` and `created_by_you` go by that. An
-occurrence belongs to whoever created its series. Events that people made, in
-a calendar app or in Chronicle, belong to no client.
+occurrence belongs to whoever created its series. Events that people made in a
+calendar app belong to no client.
 
 | What happens | Whose it is then |
 | --- | --- |
@@ -157,7 +157,7 @@ a calendar app or in Chronicle, belong to no client.
 | The client is deleted | No other client's, also not that of a new client with the same name. |
 
 So an agent can be refused a change of an event it once made. A person can
-still make the change. Events from before Chronicle stored this belong to
+still make the change, in a calendar app. Events from before Chronicle stored this belong to
 the client whose create its records prove; the rest belong to nobody.
 
 <!-- #endregion access -->
@@ -275,7 +275,7 @@ A change returns `ChangeResult`:
 | `stale` | `stale` | The event changed after it was read; read it again and make a new request. |
 | `rejected` | `rejected` | A person rejected it (a replayed idempotency key returns the earlier proposal); `message` has their reason. |
 | `expired` | `expired` | Nobody decided before the approval deadline. |
-| `withdrawn` | `withdrawn` | The client, or the client's removal, withdrew it, or Chronicle stopped it before writing (see [below](#approval-and-writing)); `message` says why. |
+| `withdrawn` | `withdrawn` | The client, or the client's removal, withdrew it, a person withdrew it while it waited, or Chronicle stopped it before writing (see [below](#approval-and-writing)); `message` says why. |
 | `failed` | `failed` | The provider refused or the change could not be applied; `message` has the error. |
 
 The proposal life cycle:
@@ -325,7 +325,10 @@ pending ──approve──▶ approved ──▶ applying ──▶ applied
   person's retry looks first, too. A create ends `failed` or `stale` only when
   the event is not there, or the provider refused the only request made for it.
   While Chronicle cannot tell, it stays `applying` as above, and the reason it
-  ends with says that the event may be in the calendar.
+  ends with says that the event may be in the calendar. A retry that is not
+  written at all, for example because the calendar became read-only, does not
+  stay `applying`: unless the event is there, it ends `failed` at once, with
+  the same warning when Chronicle cannot tell.
 - **The first write of an occurrence at Google.** Chronicle reads the occurrence
   before it writes it. When it has no stored version of that occurrence, what it
   reads has to be what the change was planned from: for a delete all of it, for an
@@ -404,7 +407,13 @@ of the same event, of one of its occurrences, or of the copy or the new part
 that the first one makes, waits for it: it stays `approved`, and `last_error`
 names the change it waits for. So does a person's retry. Once the first change
 has finished, the next one is checked like any other and ends `stale` when the
-event changed. A change that has waited for an hour ends `failed`, unwritten.
+event changed. A change that has waited an hour for the same change ends
+`failed`, unwritten; behind several unfinished changes it can wait longer.
+
+A person can withdraw a change that waits, in Approvals or with
+`POST /api/v1/proposals/{id}/withdraw` (If-Match, `proposals:review`). It is
+not written and ends `withdrawn`. A retry of a change that may be half made
+ends `failed` instead, so that it can still be retried.
 
 #### Changes in two steps
 
@@ -429,7 +438,8 @@ change ended the series; an ETag conflict does not. When a CalDAV server or app
 drops the mark, Chronicle creates no new part and says so.
 
 A person's retry of a failed change creates only what is missing. It leaves the
-old series as it is and makes no second copy. Google keeps the ID of a deleted
+old series as it is and makes no second copy. So do not also create the missing
+part by hand: a retry would add it again. Google keeps the ID of a deleted
 event, so a new part that was created and then deleted there cannot be created
 by a retry; the reason says to create a new event instead. A CalDAV server has
 no trace of a deleted event, so there the part is created again.

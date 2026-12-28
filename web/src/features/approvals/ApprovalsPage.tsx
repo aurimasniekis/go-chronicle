@@ -13,7 +13,7 @@ import { useLayoutMode } from '@/lib/platform'
 import { useCan } from '@/lib/session'
 import { useShortcut } from '@/lib/shortcuts'
 import { cn } from '@/lib/utils'
-import { useDecision, type Decision } from './actions'
+import { useDecision, useSentDecisions, type Decision } from './actions'
 import { EditApproveDialog, RejectDialog } from './DecisionDialogs'
 import { ProposalDetail, editable } from './ProposalDetail'
 import { ProposalList } from './ProposalList'
@@ -71,7 +71,11 @@ export function ApprovalsPage({ search, onSearch }: Props) {
   // The proposal shown while it waited, to say so when someone else ends the wait.
   const [waiting, setWaiting] = React.useState<string>()
   if (selected?.status === 'pending' && waiting !== selected.id) setWaiting(selected.id)
-  const decidedElsewhere = !!selected && selected.status !== 'pending' && waiting === selected.id && !pending
+  // A decision this person sent, also before leaving the page and coming back.
+  const sentHere = useSentDecisions().filter((s) => s.id === selectedId)
+  const deciding = sentHere.some((s) => s.status === 'pending')
+  const decidedHere = sentHere.some((s) => s.status !== 'error')
+  const decidedElsewhere = !!selected && selected.status !== 'pending' && waiting === selected.id && !pending && !decidedHere
   const select = (p: Proposal | undefined, replace = false) => onSearch({ ...search, proposal: p?.id }, replace)
 
   // What the page shows now, for a decision that is answered later; nothing once it is left.
@@ -93,7 +97,7 @@ export function ApprovalsPage({ search, onSearch }: Props) {
     // Deciding moves on to the next proposal that still waits, unless the person has moved since.
     const now = view.current
     const stayed = now?.selected === proposal.id && now.filter === filter.id && now.address === search.proposal && window.location.href === url
-    if (stayed && filter.id === 'pending' && d.kind !== 'retry') {
+    if (stayed && filter.id === 'pending' && d.kind !== 'retry' && d.kind !== 'withdraw') {
       const next = items[index + 1] ?? items[index - 1]
       setOpened(undefined)
       setSettling(true)
@@ -112,7 +116,7 @@ export function ApprovalsPage({ search, onSearch }: Props) {
     return sending.current
   }
 
-  const busy = pending || settling || !etag
+  const busy = pending || deciding || settling || !etag
   const decidable = !!selected && selected.status === 'pending' && canReview && !busy && !dialog
   const move = (n: number) => {
     const i = items.findIndex((p) => p.id === selectedId)
@@ -148,6 +152,7 @@ export function ApprovalsPage({ search, onSearch }: Props) {
         onEdit={() => open('edit')}
         onReject={() => open('reject')}
         onRetry={() => void run({ kind: 'retry' })}
+        onWithdraw={() => void run({ kind: 'withdraw' })}
       />
     </>
   )

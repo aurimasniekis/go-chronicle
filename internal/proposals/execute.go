@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/aurimasniekis/go-x/apperr"
@@ -406,6 +407,11 @@ func overwrites(op string, pl *plan, now *calendar.Event) bool {
 		return false
 	}
 	differs := calendar.FieldNames(calendar.Diff(pl.before, now))
+	// Diff keeps one guest of an address, so a removed or added guest who shares
+	// one is counted here.
+	if calendar.Lacks(pl.before.Attendees, now.Attendees) || calendar.Lacks(now.Attendees, pl.before.Attendees) {
+		differs = append(differs, calendar.FieldAttendees)
+	}
 	if op == OpDelete {
 		return len(differs) > 0
 	}
@@ -981,6 +987,10 @@ func (s *Service) finishTx(ctx context.Context, tx *sqlitedb.Tx, p Proposal, to 
 	}
 	if cur.Status != p.Status {
 		return apperr.New(apperr.CodeConflict, "proposal #%d is %s, not %s", cur.Number, cur.Status, p.Status)
+	}
+	// Only a failed change can be retried.
+	if to == Failed && (strings.Contains(msg, halfSplit(cur)) || strings.Contains(msg, mayBeHalfSplit(cur))) {
+		msg += "; " + retryMakesPart
 	}
 	if err := s.transition(ctx, tx, cur, to, `last_error = ?`, msg); err != nil {
 		return err

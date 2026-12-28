@@ -5,11 +5,14 @@ import (
 	"log/slog"
 	"net/url"
 	"os"
+	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -17,6 +20,46 @@ import (
 
 	"github.com/aurimasniekis/go-chronicle/internal/store"
 )
+
+// A copy that cannot be written leaves neither itself nor SQLite's journal
+// behind. The file size limit that makes it fail holds for a whole process, so
+// the backup runs in one of its own.
+func TestBackupThatCannotBeWritten(t *testing.T) {
+	if db := os.Getenv("BACKUP_LIMITED_DB"); db != "" {
+		signal.Ignore(syscall.SIGXFSZ)
+		if err := syscall.Setrlimit(syscall.RLIMIT_FSIZE, &syscall.Rlimit{Cur: 64 << 10, Max: 64 << 10}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.Backup(t.Context(), db, os.Getenv("BACKUP_LIMITED_DIR"), 1, time.Now()); err == nil {
+			t.Fatal("the backup succeeded beyond the file size limit")
+		}
+		return
+	}
+	dbPath := filepath.Join(t.TempDir(), "chronicle.db")
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(t.Context(), "CREATE TABLE t (b BLOB); INSERT INTO t VALUES (randomblob(1048576))"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestBackupThatCannotBeWritten$")
+	cmd.Env = append(os.Environ(), "BACKUP_LIMITED_DB="+dbPath, "BACKUP_LIMITED_DIR="+dir)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	left, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range left {
+		t.Errorf("left behind: %s", f.Name())
+	}
+}
 
 func TestBackupBesideRunningStore(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "chronicle.db")

@@ -18,7 +18,7 @@ import { auditQuery } from '@/lib/api/queries'
 import type { AuditEvent } from '@/lib/api/types'
 import { formatCount, formatDateTime } from '@/lib/format'
 import { requirePermission } from '@/lib/require'
-import { idFrom } from '@/lib/utils'
+import { actionFrom } from '@/lib/utils'
 
 const OUTCOMES = ['success', 'failure', 'denied'] as const
 const DAY = 86_400_000
@@ -40,7 +40,7 @@ const text = (v: unknown) => (typeof v === 'string' && v ? v : undefined)
 export const Route = createFileRoute('/_app/settings/audit')({
   validateSearch: (s: Record<string, unknown>): AuditSearch => {
     const out: AuditSearch = {
-      action: text(s.action),
+      action: actionFrom(s.action),
       outcome: OUTCOMES.find((o) => o === s.outcome),
       period: (Object.keys(PERIODS) as Period[]).find((p) => p === s.period),
       actor: text(s.actor),
@@ -61,6 +61,9 @@ function Audit() {
   if (start.period !== search.period) setStart({ period: search.period, since: sinceOf(search.period) })
   const q = useInfiniteQuery(auditQuery({ action: search.action, outcome: search.outcome, actor_id: search.actor, target_id: search.target, since: start.since }))
   const rows = React.useMemo(() => q.data?.pages.flatMap((p) => p.items ?? []), [q.data])
+  // An ID from the address is shown only when the log has it.
+  const actor = rows?.find((e) => e.actor?.id === search.actor)?.actor
+  const target = rows?.find((e) => e.target?.id === search.target)?.target
   const [selected, setSelected] = React.useState<AuditEvent>()
   const verify = useMutation({ mutationFn: () => api.post('/audit-events/verify') })
   const filtered = Object.keys(search).length > 0
@@ -133,12 +136,12 @@ function Audit() {
           </NativeSelect>
           {search.actor && (
             <Chip onRemove={() => set({ actor: undefined })} removeLabel="actor filter">
-              Actor {rows?.find((e) => e.actor?.id === search.actor)?.actor?.name ?? idFrom(search.actor) ?? '(unknown)'}
+              Actor {actor ? actor.name || actor.id : '(unknown)'}
             </Chip>
           )}
           {search.target && (
             <Chip onRemove={() => set({ target: undefined })} removeLabel="target filter">
-              Target {rows?.find((e) => e.target?.id === search.target)?.target?.name || (idFrom(search.target) ?? '(unknown)')}
+              Target {target ? target.name || target.id : '(unknown)'}
             </Chip>
           )}
           {filtered && (

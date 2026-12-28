@@ -203,6 +203,9 @@ func (s *series) holds() string {
 	return strings.Join(out, ", ")
 }
 
+// retryMakes follows what is there of a half-made split, when it can be retried.
+const retryMakes = "; a retry creates the missing part, so do not also create it by hand"
+
 const (
 	whole, half, divided = "Meeting 3", "Meeting 1", "Meeting 1, Renamed 2"
 )
@@ -460,11 +463,11 @@ func TestSplitWithAnUnreadableCalendar(t *testing.T) {
 					t.Fatalf("%+v", p)
 				}
 				s.age(id)
-				if p := s.settle(id); p.Status != "failed" || !strings.HasSuffix(p.LastError, "; "+s.mayBeHalf()) {
+				if p := s.settle(id); p.Status != "failed" || !strings.HasSuffix(p.LastError, "; "+s.mayBeHalf()+retryMakes) {
 					t.Errorf("%+v", p)
 				}
 				s.retry(id)
-				if p := s.stored(id); p.Status != "failed" || !strings.HasSuffix(p.LastError, "; "+s.mayBeHalf()) {
+				if p := s.stored(id); p.Status != "failed" || !strings.HasSuffix(p.LastError, "; "+s.mayBeHalf()+retryMakes) {
 					t.Errorf("retried: %+v", p)
 				}
 				if s.writes() != writes {
@@ -517,7 +520,7 @@ func TestSplitCarriedOutLate(t *testing.T) {
 				s.wire.set(func() { s.wire.late = func(send func()) { late = send } })
 				_, id := s.lost(s.call("update", "this_and_future"), tc.step, false, tc.status)
 				if tc.status != 0 {
-					if p := s.stored(id); p.Status != "failed" || !strings.HasSuffix(p.LastError, "; "+s.mayBeHalf()) {
+					if p := s.stored(id); p.Status != "failed" || !strings.HasSuffix(p.LastError, "; "+s.mayBeHalf()+retryMakes) {
 						t.Errorf("%+v", p)
 					}
 					late()
@@ -581,7 +584,7 @@ func TestHalfSplitOfAReadOnlyCalendar(t *testing.T) {
 				}
 			}
 			set("false")
-			if p := s.settle(id); p.Status != "failed" || p.LastError != "Chronicle cannot write to this calendar; "+s.isHalf() {
+			if p := s.settle(id); p.Status != "failed" || p.LastError != "Chronicle cannot write to this calendar; "+s.isHalf()+retryMakes {
 				t.Errorf("%+v", p)
 			}
 			set("true")

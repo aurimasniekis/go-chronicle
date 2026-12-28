@@ -178,6 +178,42 @@ func (s *Service) Withdraw(ctx context.Context, ref, clientID string) (Proposal,
 	return s.finish(ctx, p, Withdrawn, "withdrawn by the client", &p.Requester)
 }
 
+// WithdrawWaiting takes back an approved change that waits, for a person: it is
+// not written. version is as for Approve. A change that an earlier attempt may
+// have half made ends as failed, so that a person can still retry it.
+func (s *Service) WithdrawWaiting(ctx context.Context, ref string, version int64, r Reviewer) (Proposal, error) {
+	p, err := s.Get(ctx, ref)
+	if err != nil {
+		return p, err
+	}
+	// No execution starts while the calendars are held.
+	defer s.lock(p)()
+	if p, err = s.Get(ctx, p.ID); err != nil {
+		return p, err
+	}
+	if version > 0 && p.Version != version {
+		return p, apperr.New(apperr.CodePrecondition, "proposal #%d changed since you loaded it", p.Number)
+	}
+	if !p.Waiting {
+		return p, apperr.New(apperr.CodeConflict, "proposal #%d is %s and not waiting, so it can no longer be withdrawn", p.Number, p.Status)
+	}
+	reason := "withdrawn by " + r.Name + " while it waited; not written"
+	// A create never waits, so an earlier attempt has no new event to look for.
+	left, err := s.left(ctx, s.st.Read(), p, held{})
+	if err != nil {
+		return p, err
+	}
+	to := Withdrawn
+	if left != "" {
+		reason += "; " + left
+		if splits(p.Operation, p.Scope) {
+			to = Failed
+		}
+	}
+	actor := r.actor()
+	return s.finish(ctx, p, to, reason, &actor)
+}
+
 // Retry applies a failed proposal again, if its event has not changed. A change
 // the policy approved is approved by the reviewer then.
 func (s *Service) Retry(ctx context.Context, ref string, r Reviewer) (Proposal, error) {

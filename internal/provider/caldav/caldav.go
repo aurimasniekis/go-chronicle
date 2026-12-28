@@ -616,6 +616,12 @@ func (c *Client) Apply(ctx context.Context, m provider.Mutation) (provider.Resul
 				return provider.Result{Objects: []provider.Object{*got}, UID: uid}, nil
 			}
 		}
+		var refused *provider.Error
+		if m.After.UID == "" && errors.As(err, &refused) && refused.Status == http.StatusConflict {
+			// The event has a UID of its own, so there is nothing it can collide
+			// with: the server has no such calendar. Nothing was written.
+			refused.Kind = provider.KindPermanent
+		}
 		if err != nil {
 			return provider.Result{}, err
 		}

@@ -14,7 +14,12 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
 }
 
-/** idFrom is v when it has the shape of an ID, so that other text from an address is not shown. */
-export function idFrom(v: unknown): string | undefined {
-  return typeof v === 'string' && /^[\w-]{1,64}$/.test(v) ? v : undefined
+/** actionFrom is v when it is named like an audit action, such as user.update, or the start of one. */
+export function actionFrom(v: unknown): string | undefined {
+  return typeof v === 'string' && v.length <= 64 && /^[a-z][a-z0-9_]*(\.[a-z0-9_]*)*$/.test(v) ? v : undefined
+}
+
+/** calendarIdFrom is v when it is a calendar's ID, so that other text from an address is not shown. */
+export function calendarIdFrom(v: unknown): string | undefined {
+  return typeof v === 'string' && /^cal_[0-9a-hjkmnp-tv-z]{26}$/i.test(v) ? v : undefined
 }

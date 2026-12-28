@@ -4,6 +4,8 @@ import { announce } from './announce'
 import { errorMessage } from './api/client'
 
 interface Options<V, D> {
+  /** Names the mutation, for useMutationState. */
+  mutationKey?: QueryKey
   mutationFn: (vars: V) => Promise<D>
   /** Query key prefixes to fetch again after success. */
   invalidate?: QueryKey[]
@@ -23,6 +25,7 @@ interface Options<V, D> {
 export function useAppMutation<V = void, D = unknown>(o: Options<V, D>) {
   const qc = useQueryClient()
   return useMutation<D, Error, V>({
+    mutationKey: o.mutationKey,
     gcTime: o.forget ? 0 : undefined,
     mutationFn: (v) => withReauth(() => o.mutationFn(v)),
     onSuccess: async (data, vars) => {

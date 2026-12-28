@@ -11,7 +11,7 @@ import { ConnectAccount, reportGoogle } from '@/features/calendars/ConnectAccoun
 import { api } from '@/lib/api/client'
 import { accountsQuery, calendarsQuery } from '@/lib/api/queries'
 import type { Calendar } from '@/lib/api/types'
-import { idFrom } from '@/lib/utils'
+import { calendarIdFrom } from '@/lib/utils'
 import { useAppMutation } from '@/lib/mutation'
 import { requirePermission } from '@/lib/require'
 import { useCan } from '@/lib/session'
@@ -28,7 +28,7 @@ const text = (v: unknown) => (typeof v === 'string' && v ? v : undefined)
 
 export const Route = createFileRoute('/_app/calendars')({
   beforeLoad: requirePermission('calendars:read'),
-  validateSearch: (s: Record<string, unknown>): Search => ({ calendar: idFrom(s.calendar), connected: text(s.connected), google_error: text(s.google_error) }),
+  validateSearch: (s: Record<string, unknown>): Search => ({ calendar: calendarIdFrom(s.calendar), connected: text(s.connected), google_error: text(s.google_error) }),
   component: CalendarsPage,
 })
 

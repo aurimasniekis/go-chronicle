@@ -190,6 +190,8 @@ type Proposal struct {
 	idemKey  string
 	// tokenID is the client token the change was asked for with.
 	tokenID string
+	// warning is what LastError says of a change that is being marked applied.
+	warning string
 }
 
 // policyApproval is DecidedBy of a change the calendar's policy approved.

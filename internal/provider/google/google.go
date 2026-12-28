@@ -4,6 +4,7 @@
 package google
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -332,33 +333,89 @@ func (c *Client) update(ctx context.Context, m provider.Mutation) (provider.Resu
 		// The target is an override object: its series has the ID before "_".
 		seriesID, _, _ = strings.Cut(m.Target.Ref, "_")
 	}
+	var id, etag string
 	switch m.Scope {
 	case "", calendar.ScopeEntireSeries:
-		p, err := patchOf(m.Before, m.After, m.Zone, m.NewID)
-		if err != nil {
-			return provider.Result{}, err
-		}
-		ev, err := c.patch(ctx, m, m.Target.Ref, m.Target.ETag, p)
-		if err != nil {
-			return provider.Result{}, err
-		}
-		return c.result(ev)
+		id, etag = m.Target.Ref, m.Target.ETag
 	case calendar.ScopeThisOccurrence:
-		id, etag := instanceID(seriesID, m.RecurrenceID), ""
+		id = instanceID(seriesID, m.RecurrenceID)
 		if len(m.Target.Events) > 0 && m.Target.Events[0].RecurrenceID == m.RecurrenceID {
 			id, etag = m.Target.Ref, m.Target.ETag
 		}
-		p, err := patchOf(m.Before, m.After, m.Zone, m.NewID)
-		if err != nil {
-			return provider.Result{}, err
-		}
-		ev, err := c.patch(ctx, m, id, etag, p)
-		if err != nil {
-			return provider.Result{}, err
-		}
-		return c.result(ev)
+	default:
+		return provider.Result{}, provider.Errorf(provider.KindUnsupported, "recurrence scope %q", m.Scope)
 	}
-	return provider.Result{}, provider.Errorf(provider.KindUnsupported, "recurrence scope %q", m.Scope)
+	if m.Op == "respond" {
+		return c.respond(ctx, m, id, etag)
+	}
+	p, err := patchOf(m.Before, m.After, m.Zone, m.NewID)
+	if err != nil {
+		return provider.Result{}, err
+	}
+	if p.Attendees != nil {
+		// A patch replaces the whole list: the guests who stay go back as
+		// Google has them, with what Chronicle does not model.
+		now, err := c.read(ctx, m.CalendarID, id)
+		if err != nil {
+			return provider.Result{}, err
+		}
+		p.Attendees = keepGuests(now.Attendees, p.Attendees, m.Before.Attendees, m.After.Attendees)
+		// An answer given in between is not overwritten.
+		etag = cmp.Or(etag, now.Etag)
+	}
+	ev, err := c.patch(ctx, m, id, etag, p)
+	if err != nil {
+		return provider.Result{}, err
+	}
+	return c.result(ev)
+}
+
+// read reads an event as Google has it.
+func (c *Client) read(ctx context.Context, calendarID, id string) (*gcal.Event, error) {
+	ev, err := c.svc.Events.Get(calendarID, id).Context(ctx).Do()
+	if err != nil {
+		return nil, classify(err, false)
+	}
+	return ev, nil
+}
+
+// respond writes the owner's answer. A patch replaces the guest list, so the
+// whole list goes back as it was just read, on the condition that the event is
+// still the same, with only the owner's answer changed. Only when Google left
+// guests out of what was read is the owner's entry sent alone.
+func (c *Client) respond(ctx context.Context, m provider.Mutation, id, etag string) (provider.Result, error) {
+	now, err := c.read(ctx, m.CalendarID, id)
+	if err != nil {
+		return provider.Result{}, err
+	}
+	i := slices.IndexFunc(now.Attendees, func(a *gcal.EventAttendee) bool { return a.Self })
+	if i < 0 {
+		return provider.Result{}, provider.Errorf(provider.KindConflict, "the calendar's owner is not invited to this event")
+	}
+	me := *now.Attendees[i]
+	me.ResponseStatus = responseTo(m.Response)
+	p := &gcal.Event{Attendees: slices.Clone(now.Attendees)}
+	p.Attendees[i] = &me
+	if now.AttendeesOmitted {
+		p = &gcal.Event{Attendees: []*gcal.EventAttendee{&me}, AttendeesOmitted: true}
+	}
+	ev, err := c.patch(ctx, m, id, cmp.Or(etag, now.Etag), p)
+	if err != nil {
+		return provider.Result{}, err
+	}
+	res, err := c.result(ev)
+	if err == nil {
+		res.GuestsMissing = calendar.Lacks(addresses(now.Attendees), addresses(ev.Attendees))
+	}
+	return res, err
+}
+
+func addresses(in []*gcal.EventAttendee) []calendar.Attendee {
+	out := make([]calendar.Attendee, len(in))
+	for i, a := range in {
+		out[i].Email = a.Email
+	}
+	return out
 }
 
 // endSeries ends the series before the occurrence.

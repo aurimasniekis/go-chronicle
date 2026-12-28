@@ -2,6 +2,7 @@ package google
 
 import (
 	"cmp"
+	"slices"
 	"strings"
 	"time"
 
@@ -198,6 +199,38 @@ func attendeesTo(in []calendar.Attendee) []*gcal.EventAttendee {
 		out = append(out, &gcal.EventAttendee{
 			Email: a.Email, DisplayName: a.Name, Optional: a.Optional, ResponseStatus: responseTo(a.Response),
 		})
+	}
+	return out
+}
+
+// keepGuests is list, the new guest list, with the entry Google has now for
+// each guest who was on the event before. Only what the change from before to
+// after says about such a guest is written to it.
+func keepGuests(now, list []*gcal.EventAttendee, before, after []calendar.Attendee) []*gcal.EventAttendee {
+	find := func(in []calendar.Attendee, email string) (calendar.Attendee, bool) {
+		i := slices.IndexFunc(in, func(a calendar.Attendee) bool { return strings.EqualFold(a.Email, email) })
+		if i < 0 {
+			return calendar.Attendee{}, false
+		}
+		return in[i], true
+	}
+	out := slices.Clone(list)
+	for i, g := range list {
+		j := slices.IndexFunc(now, func(n *gcal.EventAttendee) bool { return strings.EqualFold(n.Email, g.Email) })
+		if j < 0 {
+			continue
+		}
+		kept := *now[j]
+		was, _ := find(before, g.Email)
+		is, _ := find(after, g.Email)
+		if is.Name != was.Name {
+			kept.DisplayName = is.Name
+		}
+		if is.Response != was.Response {
+			kept.ResponseStatus = responseTo(is.Response)
+		}
+		kept.Optional = is.Optional
+		out[i] = &kept
 	}
 	return out
 }

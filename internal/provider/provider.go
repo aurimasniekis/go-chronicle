@@ -137,6 +137,9 @@ type Result struct {
 	// Missing: the provider answered a delete that it does not find the
 	// object, which Deleted then names.
 	Missing bool
+	// GuestsMissing: the event the provider returned after a response lacks a
+	// guest it listed right before.
+	GuestsMissing bool
 	// UID and RecurrenceID name the component the change produced.
 	UID          string
 	RecurrenceID string

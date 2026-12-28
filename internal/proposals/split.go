@@ -425,6 +425,9 @@ func (s *Service) changeMade(ctx context.Context, p Proposal, cal catalog.Calend
 	if obj == nil {
 		return s.resolvedDelete(ctx, p, cal, ref)
 	}
+	if p.Operation == OpRespond && lacksGuests(p, obj) {
+		s.warnOfGuests(&p)
+	}
 	return s.resolved(ctx, p, cal, *obj)
 }
 

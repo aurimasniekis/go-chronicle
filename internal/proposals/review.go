@@ -247,7 +247,10 @@ func (s *Service) checkStale(ctx context.Context) {
 			continue
 		}
 		pl, err := s.plan(ctx, p.Request, p.Proposed)
-		reason := ""
+		reason, outdated := "", ""
+		if err == nil {
+			outdated = s.outdated(ctx, p, pl)
+		}
 		switch {
 		case apperr.CodeOf(err) == apperr.CodeNotFound:
 			reason = "the event no longer exists"
@@ -255,8 +258,8 @@ func (s *Service) checkStale(ctx context.Context) {
 			continue
 		case calendar.ContentHash(pl.before) != p.baseHash:
 			reason = "the event changed after the proposal was made"
-		case unproven(p, pl):
-			reason = reasonUnproven
+		case outdated != "":
+			reason = outdated
 		default:
 			continue
 		}

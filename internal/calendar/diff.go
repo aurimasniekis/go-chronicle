@@ -139,6 +139,23 @@ func sameJSON(a, b any) bool {
 	return string(x) == string(y)
 }
 
+// Lacks reports whether is has fewer guests at some address of was, which
+// means that someone who was on the event is not listed any more.
+func Lacks(was, is []Attendee) bool {
+	n := map[string]int{}
+	for _, a := range is {
+		n[strings.ToLower(a.Email)]++
+	}
+	for _, a := range was {
+		key := strings.ToLower(a.Email)
+		if n[key] == 0 {
+			return true
+		}
+		n[key]--
+	}
+	return false
+}
+
 // ContentHash fingerprints what people care about in an event: not the
 // provider's bookkeeping (update time, sequence, ETag, links). Two versions
 // with the same hash are the same for change detection, so a provider

@@ -494,14 +494,24 @@ func (w *timeWriter) setFields(c *ical.Component, before, after *calendar.Event,
 		}
 	}
 	if want(calendar.FieldAttendees) || want(calendar.FieldOrganizer) {
-		old := map[string]ical.Prop{}
+		// Guests can share an address, such as the placeholder of those who
+		// have none: each entry is taken once.
+		old := map[string][]ical.Prop{}
 		for _, a := range c.Props.Values(ical.PropAttendee) {
-			old[strings.ToLower(mailto(a.Value))] = a
+			key := strings.ToLower(mailto(a.Value))
+			old[key] = append(old[key], a)
 		}
 		c.Props.Del(ical.PropAttendee)
 		for _, a := range after.Attendees {
-			p, ok := old[strings.ToLower(a.Email)]
-			if !ok {
+			var p ical.Prop
+			key := strings.ToLower(a.Email)
+			left := old[key]
+			ok := len(left) > 0
+			if ok {
+				i := max(0, slices.IndexFunc(left, func(p ical.Prop) bool { return p.Params.Get(ical.ParamCommonName) == a.Name }))
+				p = left[i]
+				old[key] = slices.Delete(left, i, i+1)
+			} else {
 				p = *ical.NewProp(ical.PropAttendee)
 				p.Value = "mailto:" + a.Email
 				p.Params.Set(ical.ParamRSVP, "TRUE")

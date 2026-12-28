@@ -94,18 +94,30 @@ func (p *Patch) apply(ev *calendar.Event, loc *time.Location) (*calendar.Event, 
 }
 
 // guests returns list, the full new guest list. Of a guest who is on the event
-// already, a name or response the list leaves out stays.
+// already, a name or response the list leaves out stays. Guests who share an
+// address are matched by name, else in order; a new e-mail address listed
+// twice is added once.
 func guests(now, list []calendar.Attendee) []calendar.Attendee {
-	out := slices.Clone(list)
-	for i, a := range out {
-		j := slices.IndexFunc(now, func(n calendar.Attendee) bool { return strings.EqualFold(n.Email, a.Email) })
+	left := slices.Clone(now)
+	out := make([]calendar.Attendee, 0, len(list))
+	for _, a := range list {
+		same := func(n calendar.Attendee) bool { return strings.EqualFold(n.Email, a.Email) }
+		j := slices.IndexFunc(left, func(n calendar.Attendee) bool { return same(n) && n.Name == a.Name })
 		if j < 0 {
+			j = slices.IndexFunc(left, same)
+		}
+		if j < 0 {
+			if !strings.Contains(a.Email, "@") || !slices.ContainsFunc(out, same) {
+				out = append(out, a)
+			}
 			continue
 		}
-		out[i] = now[j]
-		out[i].Name = cmp.Or(a.Name, now[j].Name)
-		out[i].Response = cmp.Or(a.Response, now[j].Response)
-		out[i].Optional = a.Optional
+		kept := left[j]
+		left = slices.Delete(left, j, j+1)
+		kept.Name = cmp.Or(a.Name, kept.Name)
+		kept.Response = cmp.Or(a.Response, kept.Response)
+		kept.Optional = a.Optional
+		out = append(out, kept)
 	}
 	return out
 }
@@ -388,15 +400,36 @@ func seriesFrom(series *calendar.Event, key string, loc *time.Location) (*calend
 	return out, nil
 }
 
-// unproven reports whether an update of an entire series may hold the fields of
-// the occurrence it names: what it was planned from is not the series. Running
-// the same request again cannot tell, as the stored event is what is written.
-func unproven(p Proposal, pl *plan) bool {
-	return p.Operation == OpUpdate && pl.scope == calendar.ScopeEntireSeries && p.Original != nil &&
-		calendar.ContentHash(p.Original) != p.baseHash
+// outdated tells why a waiting update of a series must be proposed again, as
+// what it would write may not be what was asked for; else "".
+func (s *Service) outdated(ctx context.Context, p Proposal, pl *plan) string {
+	if p.Operation != OpUpdate {
+		return ""
+	}
+	switch {
+	case pl.scope == calendar.ScopeEntireSeries:
+		// Planned from something else than the series, it may hold the named
+		// occurrence's fields. Planning again cannot tell, as the stored event
+		// is what is written.
+		if p.Original != nil && calendar.ContentHash(p.Original) != p.baseHash {
+			return reasonUnproven
+		}
+	case pl.scope == calendar.ScopeThisAndFuture && pl.split == nil:
+		// The request is planned again and compared with what the client
+		// proposed. A split with its first step made is finished.
+		asked := cmp.Or(p.ClientProposed, p.Proposed)
+		if again, err := s.plan(ctx, p.Request, nil); err == nil && asked != nil &&
+			calendar.ContentHash(again.after) != calendar.ContentHash(asked) {
+			return reasonReplanned
+		}
+	}
+	return ""
 }
 
-const reasonUnproven = "this update of the entire series was planned from one occurrence of it, and may carry that occurrence's own values: propose it again"
+const (
+	reasonUnproven  = "this update of the entire series was planned from one occurrence of it, and may carry that occurrence's own values: propose it again"
+	reasonReplanned = "this update of this and future occurrences would now be planned differently from what was proposed: propose it again"
+)
 
 // shiftSeries returns edited, a changed occurrence, with the times of the
 // series master moved by as much as those of the occurrence.

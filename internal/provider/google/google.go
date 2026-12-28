@@ -4,6 +4,7 @@
 package google
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -344,20 +345,23 @@ func (c *Client) update(ctx context.Context, m provider.Mutation) (provider.Resu
 	default:
 		return provider.Result{}, provider.Errorf(provider.KindUnsupported, "recurrence scope %q", m.Scope)
 	}
-	var p *gcal.Event
-	var err error
 	if m.Op == "respond" {
-		p, err = c.answer(ctx, m, id)
-	} else if p, err = patchOf(m.Before, m.After, m.Zone, m.NewID); err == nil && p.Attendees != nil {
-		// A patch replaces the whole list: the guests who stay go back as
-		// Google has them, with what Chronicle does not model.
-		var now []*gcal.EventAttendee
-		if now, err = c.guests(ctx, m.CalendarID, id); err == nil {
-			p.Attendees = keepGuests(now, p.Attendees, m.Before.Attendees, m.After.Attendees)
-		}
+		return c.respond(ctx, m, id, etag)
 	}
+	p, err := patchOf(m.Before, m.After, m.Zone, m.NewID)
 	if err != nil {
 		return provider.Result{}, err
+	}
+	if p.Attendees != nil {
+		// A patch replaces the whole list: the guests who stay go back as
+		// Google has them, with what Chronicle does not model.
+		now, err := c.read(ctx, m.CalendarID, id)
+		if err != nil {
+			return provider.Result{}, err
+		}
+		p.Attendees = keepGuests(now.Attendees, p.Attendees, m.Before.Attendees, m.After.Attendees)
+		// An answer given in between is not overwritten.
+		etag = cmp.Or(etag, now.Etag)
 	}
 	ev, err := c.patch(ctx, m, id, etag, p)
 	if err != nil {
@@ -366,32 +370,52 @@ func (c *Client) update(ctx context.Context, m provider.Mutation) (provider.Resu
 	return c.result(ev)
 }
 
-// guests reads the guest list of an event as Google has it.
-func (c *Client) guests(ctx context.Context, calendarID, id string) ([]*gcal.EventAttendee, error) {
+// read reads an event as Google has it.
+func (c *Client) read(ctx context.Context, calendarID, id string) (*gcal.Event, error) {
 	ev, err := c.svc.Events.Get(calendarID, id).Context(ctx).Do()
 	if err != nil {
 		return nil, classify(err, false)
 	}
-	return ev.Attendees, nil
+	return ev, nil
 }
 
-// answer is the patch of a response: with attendeesOmitted set, Google takes
-// the list as the participant's own response and leaves the other guests.
-func (c *Client) answer(ctx context.Context, m provider.Mutation, id string) (*gcal.Event, error) {
-	now, err := c.guests(ctx, m.CalendarID, id)
+// respond writes the owner's answer. A patch replaces the guest list, so the
+// whole list goes back as it was just read, on the condition that the event is
+// still the same, with only the owner's answer changed. Only when Google left
+// guests out of what was read is the owner's entry sent alone.
+func (c *Client) respond(ctx context.Context, m provider.Mutation, id, etag string) (provider.Result, error) {
+	now, err := c.read(ctx, m.CalendarID, id)
 	if err != nil {
-		return nil, err
+		return provider.Result{}, err
 	}
-	for _, a := range now {
-		if a.Self {
-			// The entry goes back whole, so that the comment and the number
-			// of additional guests stay.
-			me := *a
-			me.ResponseStatus = responseTo(m.Response)
-			return &gcal.Event{Attendees: []*gcal.EventAttendee{&me}, AttendeesOmitted: true}, nil
-		}
+	i := slices.IndexFunc(now.Attendees, func(a *gcal.EventAttendee) bool { return a.Self })
+	if i < 0 {
+		return provider.Result{}, provider.Errorf(provider.KindConflict, "the calendar's owner is not invited to this event")
 	}
-	return nil, provider.Errorf(provider.KindConflict, "the calendar's owner is not invited to this event")
+	me := *now.Attendees[i]
+	me.ResponseStatus = responseTo(m.Response)
+	p := &gcal.Event{Attendees: slices.Clone(now.Attendees)}
+	p.Attendees[i] = &me
+	if now.AttendeesOmitted {
+		p = &gcal.Event{Attendees: []*gcal.EventAttendee{&me}, AttendeesOmitted: true}
+	}
+	ev, err := c.patch(ctx, m, id, cmp.Or(etag, now.Etag), p)
+	if err != nil {
+		return provider.Result{}, err
+	}
+	res, err := c.result(ev)
+	if err == nil {
+		res.GuestsMissing = calendar.Lacks(addresses(now.Attendees), addresses(ev.Attendees))
+	}
+	return res, err
+}
+
+func addresses(in []*gcal.EventAttendee) []calendar.Attendee {
+	out := make([]calendar.Attendee, len(in))
+	for i, a := range in {
+		out[i].Email = a.Email
+	}
+	return out
 }
 
 // endSeries ends the series before the occurrence.

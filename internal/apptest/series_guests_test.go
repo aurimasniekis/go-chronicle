@@ -2,6 +2,7 @@ package apptest_test
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"maps"
 	"net/http"
@@ -34,6 +35,7 @@ func guestSeries(t *testing.T, provider string) *series {
 					map[string]any{"email": "ann@example.com", "displayName": "Ann", "responseStatus": "tentative", "additionalGuests": 1},
 					map[string]any{"email": "opt@example.com", "optional": true, "responseStatus": "declined", "comment": "away"},
 					map[string]any{"email": "room@example.com", "resource": true, "responseStatus": "accepted"},
+					map[string]any{"email": "guest@example.com", "optional": true, "comment": "late", "responseStatus": "needsAction"},
 				}
 			}
 		})
@@ -42,7 +44,10 @@ func guestSeries(t *testing.T, provider string) *series {
 			"ATTENDEE;CN=Boss;PARTSTAT=ACCEPTED;ROLE=CHAIR:mailto:boss@example.com\r\n" +
 			"ATTENDEE;CN=Dele;DELEGATED-TO=\"mailto:sub@example.com\";PARTSTAT=DELEGATED;ROLE=NON-PARTICIPANT:mailto:dele@example.com\r\n" +
 			"ATTENDEE;DELEGATED-FROM=\"mailto:dele@example.com\";PARTSTAT=TENTATIVE:mailto:sub@example.com\r\n" +
-			"ATTENDEE;PARTSTAT=DECLINED;ROLE=OPT-PARTICIPANT;X-NUM-GUESTS=2:mailto:opt@example.com\r\n"
+			"ATTENDEE;PARTSTAT=DECLINED;ROLE=OPT-PARTICIPANT;X-NUM-GUESTS=2:mailto:opt@example.com\r\n" +
+			// Guests without an address of their own.
+			"ATTENDEE;CN=Ann;PARTSTAT=ACCEPTED;ROLE=CHAIR:mailto:nomail@invalid\r\n" +
+			"ATTENDEE;CN=Bob;PARTSTAT=DECLINED:mailto:nomail@invalid\r\n"
 		st, body := dav(t, "GET", s.at("meeting"), "", nil)
 		if st != http.StatusOK {
 			t.Fatalf("GET: %d %s", st, body)
@@ -67,6 +72,7 @@ func guestSeries(t *testing.T, provider string) *series {
 
 // guests is every guest entry the provider holds, by component ("series" or
 // the key of an occurrence) and address, and the sequence of each component.
+// Entries that share an address are one per line.
 func (s *series) guests() (guests map[string]map[string]string, sequence map[string]string) {
 	s.t.Helper()
 	guests, sequence = map[string]map[string]string{}, map[string]string{}
@@ -115,7 +121,11 @@ func (s *series) guests() (guests map[string]map[string]string, sequence map[str
 			for _, name := range slices.Sorted(maps.Keys(a.Params)) {
 				parts = append(parts, name+"="+strings.Join(a.Params[name], ","))
 			}
-			guests[key][strings.TrimPrefix(a.Value, "mailto:")] = strings.Join(parts, ";")
+			email := strings.TrimPrefix(a.Value, "mailto:")
+			if guests[key][email] != "" {
+				guests[key][email] += "\n"
+			}
+			guests[key][email] += strings.Join(parts, ";")
 		}
 	}
 	return guests, sequence
@@ -175,6 +185,16 @@ func TestResponseLeavesTheGuests(t *testing.T) {
 				s.apply(s.on("respond", key, tc.scope, nil))
 				got, after := s.guests()
 				wantGuests(t, got, want)
+				if provider == "Google" {
+					// The whole list goes back.
+					g := s.google.events
+					g.set(func() {
+						last := g.patched[len(g.patched)-1]
+						if strings.Contains(last, "attendeesOmitted") || !strings.Contains(last, "room@example.com") {
+							t.Errorf("sent %s", last)
+						}
+					})
+				}
 				// Only the organizer raises the sequence.
 				if provider == "CalDAV" && after[component] != cmp.Or(sequence[component], sequence["series"], "0") {
 					t.Errorf("sequence %v, was %v", after, sequence)
@@ -230,10 +250,13 @@ func TestUpdateOfTheGuestListKeepsTheOthers(t *testing.T) {
 			var list []any
 			for email := range want["series"] {
 				if email != removed {
-					list = append(list, map[string]any{"email": email, "optional": email == "opt@example.com"})
+					list = append(list, map[string]any{"email": email, "optional": email == "opt@example.com" || email == "guest@example.com"})
 				}
 			}
-			list = append(list, map[string]any{"email": "new@example.com"})
+			if provider == "CalDAV" {
+				list = append(list, map[string]any{"email": "nomail@invalid"})
+			}
+			list = append(list, map[string]any{"email": "new@example.com"}, map[string]any{"email": "New@Example.com"})
 			s.apply(s.on("update", k.key(k.starts(t)[1]), "entire_series", map[string]any{"attendees": list}))
 			got, _ := s.guests()
 			added := got["series"]["new@example.com"]
@@ -244,6 +267,109 @@ func TestUpdateOfTheGuestListKeepsTheOthers(t *testing.T) {
 			want["series"]["new@example.com"] = added
 			wantGuests(t, got, want)
 		})
+	}
+}
+
+// A response after which a guest is missing is applied with a message that
+// names the event, also when the answer of the write was lost. Guests Google
+// leaves out of what it shows are not sent back as the whole list.
+func TestResponseThatLosesGuests(t *testing.T) {
+	s := guestSeries(t, "Google")
+	k := seriesKinds[0]
+	g := s.google.events
+	all, _ := s.guests()
+	for _, tc := range []struct {
+		name, scope string
+		n           int
+		// lost: the write is made and its answer lost. omitted: Google says
+		// that it left guests out, so the owner's entry goes alone.
+		lost, omitted bool
+	}{
+		{"an occurrence", "this_occurrence", 1, false, false},
+		{"a changed occurrence, answer lost", "this_occurrence", 2, true, false},
+		{"an occurrence never changed, answer lost", "this_occurrence", 3, true, false},
+		{"the entire series, answer lost", "entire_series", 0, true, false},
+		{"guests omitted", "this_occurrence", 1, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// The guests are back.
+			g.set(func() {
+				for id, e := range g.calendars[firstGoogle] {
+					_, key, ok := strings.Cut(id, "_")
+					if !ok {
+						key = "series"
+					}
+					if all[key] == nil {
+						key = "series"
+					}
+					var list []any
+					for _, v := range all[key] {
+						var a map[string]any
+						_ = json.Unmarshal([]byte(v), &a)
+						list = append(list, a)
+					}
+					e["attendees"], e["etag"] = list, "\"restored "+tc.name+"\""
+					delete(e, "attendeesOmitted")
+					if tc.omitted {
+						e["attendeesOmitted"] = true
+					}
+				}
+				g.drops = !tc.omitted
+				g.made = true
+				if tc.lost {
+					g.lose = http.MethodPatch
+				}
+			})
+			s.sync(0)
+			got := s.http(s.agent(), s.on("respond", k.key(k.starts(t)[tc.n]), tc.scope, nil)).change(t)
+			g.set(func() { g.lose = "" })
+			if tc.lost {
+				if got.Outcome != "applying" {
+					t.Fatalf("%+v", got)
+				}
+				s.settle(got.Proposal.ID)
+			}
+			p := s.stored(got.Proposal.ID)
+			if p.Status != "applied" {
+				t.Fatalf("%+v", p)
+			}
+			warned := strings.Contains(p.LastError, "check the guest list of event "+s.event)
+			if warned == tc.omitted || strings.Contains(p.LastError, "@") {
+				t.Errorf("the message is %q", p.LastError)
+			}
+			if !tc.lost && !tc.omitted && !strings.Contains(got.Message, p.LastError) {
+				t.Errorf("answered %+v", got)
+			}
+			if tc.omitted {
+				g.set(func() {
+					last := g.patched[len(g.patched)-1]
+					if !strings.Contains(last, "attendeesOmitted") || strings.Contains(last, "room@example.com") {
+						t.Errorf("sent %s", last)
+					}
+				})
+			}
+		})
+	}
+}
+
+// lookAtWaiting runs the background work until it has ended the waiting change.
+func (s *series) lookAtWaiting(id string) {
+	s.t.Helper()
+	ctx, cancel := context.WithCancel(s.t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = s.Proposals.Run(ctx)
+	}()
+	defer func() {
+		cancel()
+		<-done
+	}()
+	for range 500 {
+		if s.stored(id).Status != "pending" {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
 
@@ -319,7 +445,28 @@ func TestUpdateFromAChangedOccurrenceOn(t *testing.T) {
 						Title: "Meeting", Description: "Notes", Response: want[0].Response}
 				}
 				s.policy(0, "approval_required")
-				id := s.http(s.agent(), s.on("update", k.key(original), "this_and_future", map[string]any{"description": "Notes"})).change(t).Proposal.ID
+				propose := func() string {
+					return s.http(s.agent(), s.on("update", k.key(original), "this_and_future", map[string]any{"description": "Notes"})).change(t).Proposal.ID
+				}
+				// One that waits as Chronicle stored it when it planned such an
+				// update from the changed occurrence is not written, whether
+				// it is found while it waits or when it is approved.
+				old, writes := propose(), s.writes()
+				s.plannedFromTheOccurrence(old)
+				if k.allDay {
+					s.lookAtWaiting(old)
+				} else {
+					path := "/api/v1/proposals/" + old
+					s.admin.Want(http.StatusOK, "POST", path+"/approve", map[string]any{}, nil, s.etag(path))
+				}
+				if got := s.stored(old); got.Status != "stale" || !strings.Contains(got.LastError, "propose it again") || s.writes() != writes {
+					t.Errorf("the old one: %+v", got)
+				}
+				// A new one is applied, also edited, after a restart and a
+				// sync that changed nothing.
+				id := propose()
+				s.Restart()
+				s.sync(0)
 				var p struct {
 					Proposed struct {
 						Title string
@@ -338,7 +485,12 @@ func TestUpdateFromAChangedOccurrenceOn(t *testing.T) {
 				if p.Proposed.Title != "Meeting" || !previewed.Equal(original) {
 					t.Errorf("the preview is %+v", p.Proposed)
 				}
-				s.admin.Want(http.StatusOK, "POST", path+"/approve", map[string]any{}, nil, s.etag(path))
+				if k.allDay {
+					edit := map[string]any{"patch": map[string]any{"location": "Room"}}
+					s.admin.Want(http.StatusOK, "POST", path+"/edit-approve", edit, nil, s.etag(path))
+				} else {
+					s.admin.Want(http.StatusOK, "POST", path+"/approve", map[string]any{}, nil, s.etag(path))
+				}
 				if got := s.stored(id); got.Status != "applied" {
 					t.Fatalf("%+v", got)
 				}

@@ -58,6 +58,9 @@ func (a *api) result(ctx context.Context, c clients.Client, p proposals.Proposal
 	switch p.Status {
 	case proposals.Applied:
 		out.Body.Outcome, out.Body.Message = "applied", "The change was applied."
+		if p.LastError != "" {
+			out.Body.Message = "The change was applied, but " + p.LastError + "."
+		}
 		if p.ResultEventID != "" && p.Operation != proposals.OpDelete {
 			ref := p.ResultEventID
 			if p.Scope == calendar.ScopeThisOccurrence && p.Request.Ref != "" {

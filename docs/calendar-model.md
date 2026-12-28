@@ -197,7 +197,8 @@ are not taken over.
 In a new guest list (`attendees`), a guest who is already on the event keeps
 their entry at the provider: the answer and name stay when the list leaves them
 out, and so does what Chronicle does not model. `optional` is taken from the
-list.
+list. Guests who share an address are matched by name, else in order, and a new
+e-mail address listed twice is added once.
 
 Without a recurrence key in the ref, a change to a series is `entire_series`.
 `update_event` with `recurrence` is only meaningful with `entire_series`.
@@ -248,6 +249,14 @@ the one named.
 `this_and_future` is refused, as dividing the series would make the one who
 answers the organizer of a new one; named with the first occurrence it means
 the entire series.
+
+A patch of Google replaces the guest list, so a response sends the whole list as
+read right before the write, with only the owner's answer changed, on the
+condition that the event is still the same. The owner's entry goes alone only
+when Google says that it left guests out of what was read. If the event
+afterwards lacks a guest it listed before, the response is `applied` with a
+message (`last_error`) that names the event to check. Chronicle writes nothing
+back, as that could send invitations.
 
 ### Creating events
 

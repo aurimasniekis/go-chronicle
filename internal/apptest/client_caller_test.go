@@ -174,6 +174,8 @@ type googleEvents struct {
 	keeps bool
 	// patched holds the bodies of the PATCH requests.
 	patched []string
+	// drops keeps only the owner of the guests after a PATCH.
+	drops bool
 }
 
 const firstGoogle, secondGoogle = "me@example.com", "second@example.com"
@@ -294,6 +296,9 @@ func (g *googleEvents) answer(r *http.Request, body map[string]any) (int, any) {
 				v["self"] = true
 			}
 		}
+	}
+	if list, ok := events[id]["attendees"].([]any); ok && g.drops && r.Method == http.MethodPatch {
+		events[id]["attendees"] = slices.DeleteFunc(slices.Clone(list), func(a any) bool { return !own(a, parts[0]) })
 	}
 	events[id]["etag"] = fmt.Sprintf("\"%d\"", g.writes)
 	return http.StatusOK, events[id]

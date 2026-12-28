@@ -53,8 +53,8 @@ jobs:
         run: CGO_ENABLED=0 go build -trimpath -o /dev/null ./cmd/chronicle
 
   # internal/apptest alone took about 18 minutes under the race detector, so its tests run here, one shard per job.
-  # Each shard takes every SHARDS-th top-level test in source order and runs it once; the shard fails when the
-  # number of tests it ran differs from the number it listed.
+  # Each shard takes every SHARDS-th test (Test, Example and Fuzz functions) in source order and runs it once; the
+  # shard fails when the number of tests it ran differs from the number it listed.
   apptest:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -75,17 +75,17 @@ jobs:
           make radicale
           for i in $(seq 1 30); do curl -sf -o /dev/null http://127.0.0.1:5232/ && exit 0; sleep 1; done
           docker logs chronicle-radicale; exit 1
-      - name: Test (race, shard ${{ matrix.shard }} of 3)
+      - name: Test (race, shard ${{ matrix.shard }})
         env:
           CHRONICLE_TEST_CALDAV_URL: http://127.0.0.1:5232/
           # Shared runners stall: a longer limit on how long a test's write may hold the lock.
           # The race detector multiplies it by 5.
           SQLITETEST_TX_MAX: 1s
           SHARD: ${{ matrix.shard }}
-          SHARDS: 3
+          SHARDS: ${{ strategy.job-total }}
         run: |
           set -euo pipefail
-          tests=$(go test -race -list '^Test' ./internal/apptest | grep '^Test' | awk -v k="$SHARD" -v n="$SHARDS" '(NR - 1) % n == k - 1')
+          tests=$(go test -race -list '^(Test|Example|Fuzz)' ./internal/apptest | grep -E '^(Test|Example|Fuzz)' | awk -v k="$SHARD" -v n="$SHARDS" '(NR - 1) % n == k - 1')
           want=$(printf '%s\n' "$tests" | grep -c . || true)
           [ "$want" -gt 0 ] || { echo "shard $SHARD has no tests"; exit 1; }
           run=$(printf '%s\n' "$tests" | paste -sd'|' -)
@@ -218,3 +218,29 @@ jobs:
           curl -fsS --retry 5 --retry-connrefused --retry-delay 1 http://127.0.0.1:8090/readyz
           echo
           echo "smoke ok"
+
+  # The only check to require in branch protection. It runs after every other job, also when one is skipped or
+  # cancelled, and fails unless each of them succeeded. Its name stays the same when the shard count changes.
+  ci:
+    name: ci
+    if: always()
+    needs: [go, apptest, web, e2e, docker]
+    runs-on: ubuntu-24.04
+    permissions: {}
+    env:
+      GO: ${{ needs.go.result }}
+      APPTEST: ${{ needs.apptest.result }}
+      WEB: ${{ needs.web.result }}
+      E2E: ${{ needs.e2e.result }}
+      DOCKER: ${{ needs.docker.result }}
+    steps:
+      - name: Every job succeeded
+        run: |
+          failed=0
+          check() { [ "$2" = success ] || { echo "$1: $2, not success"; failed=1; }; }
+          check go "$GO"
+          check apptest "$APPTEST"
+          check web "$WEB"
+          check e2e "$E2E"
+          check docker "$DOCKER"
+          exit "$failed"

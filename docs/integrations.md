@@ -242,8 +242,9 @@ CalDAV URLs are chosen by people, so requests go through go-x `netpolicy`
   and `DELETE` with `If-Match`; `412` makes the proposal stale.
 - Chronicle edits the stored iCalendar object and keeps properties it does
   not model. New objects get the `VTIMEZONE`s they use.
-- CalDAV accounts report no attendee-management capability: the server sends
-  no invitations, so `send_updates` has no effect. The delete of a moved event's
+- CalDAV accounts report no attendee-management capability: Chronicle does not
+  ask the server to send invitations, so `send_updates` has no effect; a server
+  that sends messages itself may still do so. The delete of a moved event's
   original carries `Schedule-Reply: F`.
 - `401` puts the account into `needs_reauth`; `403` on a write is refused as
   forbidden; `5xx` and timeouts are retried with backoff.

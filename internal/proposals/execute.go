@@ -514,7 +514,13 @@ func (s *Service) begin(ctx context.Context, p Proposal, pl *plan, found held) (
 			}
 			return s.finishTx(ctx, tx, p, to, ended.Message, ended.Reason, System)
 		}
-		if err := s.transition(ctx, tx, p, Applying, `last_error = ''`); err != nil {
+		set := `last_error = ''`
+		if p.Operation == OpMove {
+			// An earlier version stored what a move asked for. None of its
+			// writes notify anyone.
+			set += `, send_updates = 'none'`
+		}
+		if err := s.transition(ctx, tx, p, Applying, set); err != nil {
 			return err
 		}
 		if p.Operation == OpMove || splits(p.Operation, p.Scope) {

@@ -221,11 +221,11 @@ Chronicle models: title, description, location, start and end, status,
 visibility, transparency, guests with their responses, and reminders. A copy in a
 CalDAV calendar also keeps the link and name of a video call.
 
-A move never notifies guests: Chronicle asks for no e-mail about the copy or about
-the removed original, so `send_updates` has no effect on a move and does not need
-`allow_invitations`. The delete of a CalDAV original also asks the server to send
-no reply to the organizer (`Schedule-Reply: F`, RFC 6638). A CalDAV server that
-does its own scheduling may still tell guests about either step.
+Chronicle asks for nobody to be notified of a move: no e-mail about the copy or
+about the removed original. So `send_updates` has no effect on a move and does not
+need `allow_invitations`. The delete of a CalDAV original also asks the server to
+send no reply to the organizer (`Schedule-Reply: F`, RFC 6638). A CalDAV server
+that sends messages itself may still do so about either step.
 
 Everything else stays behind and goes with the original: attachments,
 categories, comments, properties that Chronicle does not know, and the phone

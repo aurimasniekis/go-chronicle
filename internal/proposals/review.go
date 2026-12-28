@@ -68,6 +68,10 @@ func (s *Service) decide(ctx context.Context, p Proposal, r Reviewer, note strin
 				return apperr.New(apperr.CodeConflict, "proposal #%d is no longer pending", p.Number)
 			}
 		}
+		if p.Operation == OpMove {
+			// As in begin, for one that fails before it is written.
+			set += `, send_updates = 'none'`
+		}
 		if err := s.transition(ctx, tx, p, Approved, set, args...); err != nil {
 			return err
 		}

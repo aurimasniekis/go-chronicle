@@ -204,7 +204,7 @@ time.
 | Tool | Agent API | Arguments |
 | --- | --- | --- |
 | `create_event` | `POST /events` | `calendar`, `event` (`title`, `description`, `location`, `start`, `end`, `attendees`, `visibility`, `transparency`, `recurrence`, `reminders`, `conference`) |
-| `update_event` | `PATCH /events/{ref}` | `changes` (any of `title`, `description`, `location`, `start`, `end`, `attendees` (the full new list), `visibility`, `transparency`, `recurrence`, `reminders`), `scope` |
+| `update_event` | `PATCH /events/{ref}` | `changes` (any of `title`, `description`, `location`, `start`, `end`, `attendees` (the [full new list](#guest-lists)), `visibility`, `transparency`, `recurrence`, `reminders`), `scope` |
 | `delete_event` | `POST /events/{ref}/delete` | `scope` |
 | `move_event` | `POST /events/{ref}/move` | `calendar` (destination); single events only |
 | `respond_to_event` | `POST /events/{ref}/respond` | `response` (`accepted`, `declined`, `tentative`), `scope` |
@@ -228,7 +228,19 @@ end keeps the duration.
 `create_event` and `update_event` validate: title required (≤ 1024
 characters), description ≤ 64 KiB, start and end required and of the same
 kind (both dates or both times), known time zones, attendee addresses
-containing `@`, at most 200 attendees.
+containing `@`, at most 200 attendees. A guest who is on the event already may
+have an address without `@`, such as the placeholder of a guest who has none.
+Line endings in titles, descriptions and locations may be LF, CRLF or CR; they
+are compared as equal and written to CalDAV as line breaks.
+
+### Guest lists
+
+The `attendees` of `update_event` are the whole new list: a guest who is not in
+it is removed. Of a guest who stays, `name`, `response` and `optional` that are
+left out stay as they are, so an entry with only the address changes nothing
+about them. Guests who share an address are told apart by `name`. A list that
+does not say which of them it means is refused: list each of them with the name
+the event has.
 
 A refused change is an error, not an outcome: `404` when the calendar or
 event is hidden from the client, `403` with the reason otherwise, `422`
@@ -293,12 +305,16 @@ pending ──approve──▶ approved ──▶ applying ──▶ applied
   provider is called. If the answer is lost, the proposal stays `applying`
   and the reconciler asks the provider: creates are looked up by their
   stable new ID; a move is looked up there and at the original; a change of
-  this and future occurrences at the old series and its new part; other
-  changes at the event. The proposal is applied only when the provider shows
-  everything the change writes. It is written again when nothing has written to
-  the event since, and ends `stale` when someone changed it. While the provider
+  this and future occurrences at the old series and its new part; a change of
+  one occurrence at Google at that occurrence; other changes at the event. The
+  proposal is applied only when the provider shows everything the change
+  writes. It is written again when nothing has written to the event since, and
+  ends `stale` when someone changed it. A create is sent again, with the same
+  ID, only when its calendar can be read without the event. While the provider
   cannot tell, the reconciler asks again for an hour, then the proposal ends
-  `failed`. See [below](#changes-in-two-steps) for changes with two steps.
+  `failed`; so does a retry of a create that is answered "not found" while the
+  calendar cannot be read. See [below](#changes-in-two-steps) for changes with
+  two steps.
 - **Answers with an error.** A provider can make a change and still answer with
   an error. After a conflict, a "not found" or a server error, Chronicle looks
   at the event: a change that is there is applied. After a server error that
@@ -344,7 +360,8 @@ A provider can carry out a step of a move and still answer with an error, so
 after an error answer Chronicle asks what both calendars hold. The original and
 the copy are each there, gone or unknown. An event is gone when Google has it as
 cancelled, or when it is not found while its calendar can be read (at Google, by
-an account with the role `reader`, `writer` or `owner`); a calendar that is out
+an account with the role `reader`, `writerWithoutPrivateAccess`, `writer` or
+`owner`); a calendar that is out
 of reach leaves it unknown.
 
 | Original | Copy | The move ends |
@@ -424,7 +441,20 @@ An update, a response or a delete of occurrences whose answer was lost stays
 after the last attempt it ends `failed`, says that the outcome could not be
 confirmed, and can be retried. Check the event before you retry it. A retry is
 `stale` when the stored event has changed or the provider refuses the old
-version of it; otherwise the same values are written.
+version of it; otherwise the same values are written. One occurrence at Google
+is written on the condition of its own ETag, and a retry keeps the ETag of the
+first attempt, so it does not replace a newer change of that occurrence.
+
+Two limits remain:
+
+- An ETag shows that an event is as it was, not that nobody wrote to it. A
+  CalDAV server that derives the ETag from the content, such as Radicale, gives
+  an event that someone deleted and restored byte for byte the same ETag: a
+  delete whose answer was lost then deletes it again.
+- Google's documentation does not say whether a request that is sent again
+  e-mails the guests again. With `send_updates`, Chronicle sends a change again
+  only when it finds no trace of it, so a second e-mail is unlikely but cannot
+  be ruled out.
 
 Some CalDAV servers hide a single private event of a shared calendar from an
 account that may not see it: reading it answers "not found" and the calendar's

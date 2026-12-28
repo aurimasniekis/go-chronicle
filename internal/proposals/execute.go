@@ -1,6 +1,7 @@
 package proposals
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -147,6 +148,9 @@ func (s *Service) executeLocked(ctx context.Context, id string, found held) (Pro
 	if !pl.cal.Writable() || p.Operation == OpMove && !pl.target.Writable() {
 		return s.abandon(ctx, p, Failed, "Chronicle cannot write to this calendar", found)
 	}
+	if ended, err := s.readOccurrence(ctx, &p, pl); err != nil || ended {
+		return p, err
+	}
 	execID, err := s.begin(ctx, p, pl, found)
 	if err != nil {
 		return p, err
@@ -288,6 +292,51 @@ func (s *Service) lock(p Proposal) (unlock func()) {
 	}
 }
 
+// readOccurrence makes the occurrence the target of a change of one, where the
+// provider keeps it as an object of its own. The change is then conditional on
+// the occurrence's ETag: the one an earlier attempt was conditional on, else the
+// one stored, else the one just read. ended: it cannot be read, and the proposal
+// is finished.
+func (s *Service) readOccurrence(ctx context.Context, p *Proposal, pl *plan) (ended bool, err error) {
+	if pl.scope != calendar.ScopeThisOccurrence || !changesInPlace(p.Operation, pl.scope) {
+		return false, nil
+	}
+	end := func(status Status, msg string) (bool, error) {
+		*p, err = s.finish(ctx, *p, status, msg, nil)
+		return true, err
+	}
+	asked, cancel := context.WithTimeout(ctx, applyTimeout)
+	defer cancel()
+	prov, err := s.provider(asked, pl.cal)
+	if err != nil {
+		return end(Failed, err.Error())
+	}
+	ref := prov.OccurrenceRef(pl.object.Ref, pl.recurrenceID)
+	if ref == "" {
+		return false, nil
+	}
+	obj, err := prov.Get(asked, pl.cal.ProviderID, ref)
+	switch {
+	case provider.KindOf(err) == provider.KindNotFound:
+		return end(Stale, "the event changed at the provider: "+err.Error())
+	case err != nil:
+		return end(Failed, err.Error())
+	case p.Operation != OpDelete && obj.Events[0].Status == calendar.StatusCancelled:
+		return end(Stale, "the occurrence is no longer in "+pl.cal.Alias)
+	}
+	var tried, stored string
+	err = s.st.Read().QueryRowContext(ctx, `SELECT
+		COALESCE((SELECT request ->> '$.occurrence_etag' FROM change_executions WHERE proposal_id = ? AND request ->> '$.occurrence_etag' IS NOT NULL
+			ORDER BY started_at DESC, rowid DESC LIMIT 1), ''),
+		COALESCE((SELECT etag FROM calendar_objects WHERE calendar_id = ? AND provider_ref = ?), '')`, p.ID, pl.cal.ID, ref).Scan(&tried, &stored)
+	if err != nil {
+		return false, err
+	}
+	obj.ETag = cmp.Or(tried, stored, obj.ETag)
+	pl.object, pl.occurrence = obj, true
+	return false, nil
+}
+
 // begin marks the proposal applying and writes the execution row before the
 // provider is called, so a crash leaves a trace to reconcile. A change that is
 // to be stopped becomes withdrawn instead, or failed when half of it is made.
@@ -305,6 +354,9 @@ func (s *Service) begin(ctx context.Context, p Proposal, pl *plan, found held) (
 	if pl.object != nil {
 		ref = pl.object.Ref
 		request["etag"] = pl.object.ETag
+		if pl.occurrence {
+			request["occurrence_etag"] = pl.object.ETag
+		}
 	}
 	var clientID any
 	if p.ClientID != "" {
@@ -494,10 +546,12 @@ func (s *Service) complete(ctx context.Context, p Proposal, pl *plan, execID str
 		return s.failedSplit(ctx, p, pl, execID, res, callErr)
 	case changesInPlace(p.Operation, pl.scope):
 		return s.failedChange(ctx, p, pl, execID, callErr)
+	case p.Operation == OpCreate && provider.KindOf(callErr) == provider.KindNotFound:
+		return s.failedCreate(ctx, p, pl, execID, callErr)
 	default:
 		status := Failed
 		switch {
-		case provider.KindOf(callErr) == provider.KindConflict || provider.KindOf(callErr) == provider.KindNotFound && p.Operation != OpCreate:
+		case provider.KindOf(callErr) == provider.KindConflict || provider.KindOf(callErr) == provider.KindNotFound:
 			status = Stale
 		}
 		msg := callErr.Error()
@@ -945,26 +999,63 @@ func (s *Service) findOut(ctx context.Context, p Proposal) (again bool, found he
 	case p.Operation == OpDelete:
 		again, err = s.findDelete(ctx, p, cal, at)
 	default:
-		again, err = s.findCreate(ctx, p, cal)
+		again, err = s.findCreate(ctx, p, cal, at)
 	}
 	return again, held{}, err
 }
 
-func (s *Service) findCreate(ctx context.Context, p Proposal, cal catalog.Calendar) (again bool, err error) {
+// findCreate is findOut for a create. An event that is there makes it applied,
+// and one that is gone is created again, with the same ID. While the provider
+// cannot tell, it asks again, until giveUp has passed since the last attempt.
+func (s *Service) findCreate(ctx context.Context, p Proposal, cal catalog.Calendar, last *attempt) (again bool, err error) {
+	at, obj, err := s.lookCreate(ctx, p, cal)
+	switch at {
+	case there:
+		return false, s.resolved(ctx, p, cal, *obj)
+	case gone:
+		return true, nil
+	}
+	if s.mayAskAgain(ctx, last) {
+		return false, err
+	}
+	return false, s.endUnfinished(ctx, p, Failed, fmt.Sprintf("the outcome could not be confirmed: %v; the event may be in %s", err, cal.Alias))
+}
+
+// lookCreate asks the provider about the event a create makes.
+func (s *Service) lookCreate(ctx context.Context, p Proposal, cal catalog.Calendar) (presence, *provider.Object, error) {
+	ctx, cancel := context.WithTimeout(ctx, applyTimeout)
+	defer cancel()
 	prov, err := s.provider(ctx, cal)
 	if err != nil {
-		return false, err
+		return unknown, nil, err
 	}
-	asked, cancel := context.WithTimeout(ctx, applyTimeout)
-	defer cancel()
-	obj, err := prov.Find(asked, cal.ProviderID, NewID(p.ID))
+	return locate(ctx, prov, cal, prov.NewRef(cal.ProviderID, NewID(p.ID)))
+}
+
+// failedCreate finishes a create that was answered with not found, which is
+// also the answer for a calendar that cannot be read. An earlier attempt may
+// have made the event, so the proposal ends by what the provider holds.
+func (s *Service) failedCreate(ctx context.Context, p Proposal, pl *plan, execID string, callErr error) (Proposal, error) {
+	msg := callErr.Error()
+	tried, err := attempted(ctx, s.st.Read(), p, execID)
 	if err != nil {
-		return false, err
+		return p, err
 	}
-	if obj != nil {
-		return false, s.resolved(ctx, p, cal, *obj)
+	if tried {
+		switch at, obj, err := s.lookCreate(ctx, p, pl.cal); at {
+		case there:
+			if err := s.resolved(ctx, p, pl.cal, *obj); err != nil {
+				return p, err
+			}
+			return s.Get(ctx, p.ID)
+		case unknown:
+			return s.unanswered(ctx, p, execID, msg, err)
+		}
 	}
-	return true, nil
+	if err := s.endExecution(ctx, execID, "failed", msg); err != nil {
+		return p, err
+	}
+	return s.finish(ctx, p, Failed, msg, nil)
 }
 
 // findDelete is findOut for the delete of an event or a whole series. An event
@@ -985,8 +1076,8 @@ func (s *Service) findDelete(ctx context.Context, p Proposal, cal catalog.Calend
 	case there:
 		// The delete is conditional on the ETag: it is written again only
 		// when the event is as it was.
-		if s.unchanged(ctx, p, last, obj) {
-			return true, nil
+		if same, err := s.unchanged(ctx, p, last, obj); err != nil || same {
+			return same, err
 		}
 		return false, s.endUnfinished(ctx, p, Stale, "the event changed and is still in "+cal.Alias)
 	default:

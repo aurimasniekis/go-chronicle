@@ -425,7 +425,7 @@ func (w *timeWriter) setFields(c *ical.Component, before, after *calendar.Event,
 			c.Props.Del(name)
 			return
 		}
-		c.Props.SetText(name, v)
+		c.Props.SetText(name, calendar.Lines(v))
 	}
 	if want(calendar.FieldTitle) {
 		setText(ical.PropSummary, after.Title)
@@ -569,7 +569,7 @@ func (w *timeWriter) setFields(c *ical.Component, before, after *calendar.Event,
 				} else {
 					a.Props.SetText(ical.PropAction, "DISPLAY")
 				}
-				a.Props.SetText(ical.PropDescription, after.Title)
+				a.Props.SetText(ical.PropDescription, calendar.Lines(after.Title))
 				t := ical.NewProp(ical.PropTrigger)
 				t.SetDuration(-time.Duration(r.Minutes) * time.Minute)
 				a.Props.Set(t)

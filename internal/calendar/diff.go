@@ -39,6 +39,13 @@ type FieldChange struct {
 	Responses []string `json:"responses,omitempty"`
 }
 
+// Lines is s with every line ending written as LF. Providers differ in which
+// they keep, and iCalendar text holds no CR, so it is how texts are compared and
+// written to CalDAV.
+func Lines(s string) string { return lineEndings.Replace(s) }
+
+var lineEndings = strings.NewReplacer("\r\n", "\n", "\r", "\n") //nolint:gochecknoglobals // constant
+
 // Diff returns the meaningful differences from a to b, in a fixed field
 // order. A nil a means everything of b is new; a nil b that a is removed.
 func Diff(a, b *Event) []FieldChange {
@@ -53,7 +60,7 @@ func Diff(a, b *Event) []FieldChange {
 	}
 	var out []FieldChange
 	str := func(field, x, y string) {
-		if x != y {
+		if Lines(x) != Lines(y) {
 			out = append(out, FieldChange{Field: field, Before: x, After: y})
 		}
 	}
@@ -166,6 +173,7 @@ func ContentHash(e *Event) string {
 	}
 	c := e.Clone()
 	c.Created, c.Updated, c.Sequence, c.URL, c.ProviderID = time.Time{}, time.Time{}, 0, "", ""
+	c.Title, c.Description, c.Location = Lines(c.Title), Lines(c.Description), Lines(c.Location)
 	sort.SliceStable(c.Attendees, func(i, j int) bool {
 		return strings.ToLower(c.Attendees[i].Email) < strings.ToLower(c.Attendees[j].Email)
 	})

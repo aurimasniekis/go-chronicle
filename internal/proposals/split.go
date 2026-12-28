@@ -58,8 +58,10 @@ type attempt struct {
 	// etag is the event's ETag that the attempt was conditional on.
 	ref, etag           string
 	scope, recurrenceID string
-	split               *split
-	started             time.Time
+	// occurrence is the ETag of an occurrence that is an object of its own.
+	occurrence string
+	split      *split
+	started    time.Time
 }
 
 // lastAttempt is the latest attempt to write a proposal, nil when there is none.
@@ -79,12 +81,14 @@ func (s *Service) lastAttempt(ctx context.Context, proposalID string) (*attempt,
 		Scope        string `json:"scope"`
 		RecurrenceID string `json:"recurrence_id"`
 		ETag         string `json:"etag"`
+		Occurrence   string `json:"occurrence_etag"`
 		Split        *split `json:"split"`
 	}
 	if err := json.Unmarshal([]byte(request), &r); err != nil {
 		return nil, fmt.Errorf("reading the last attempt: %w", err)
 	}
 	at.etag, at.scope, at.recurrenceID, at.split, at.started = r.ETag, r.Scope, r.RecurrenceID, r.Split, sqlitedb.FromMillis(started)
+	at.occurrence = r.Occurrence
 	return &at, nil
 }
 
@@ -358,7 +362,10 @@ func (s *Service) findSplit(ctx context.Context, p Proposal, cal catalog.Calenda
 	if lost := lostSplit(p, h); lost != "" {
 		return false, held{}, s.endUnfinished(ctx, p, Stale, lost)
 	}
-	if s.unchanged(ctx, p, at, h.series) {
+	switch same, err := s.unchanged(ctx, p, at, h.series); {
+	case err != nil:
+		return false, held{}, err
+	case same:
 		return true, h, nil
 	}
 	return false, held{}, s.endUnfinished(ctx, p, Stale, "the event changed; "+notSplit(p))
@@ -366,13 +373,22 @@ func (s *Service) findSplit(ctx context.Context, p Proposal, cal catalog.Calenda
 
 // unchanged tells whether nothing has written to an event since the last attempt,
 // so that the change can be written again. An event that someone restored counts as
-// changed, although it is as it was.
-func (s *Service) unchanged(ctx context.Context, p Proposal, at *attempt, obj *provider.Object) bool {
-	if at.etag != "" && obj.ETag != at.etag {
-		return false
+// changed, although it is as it was. An error means that the store cannot tell.
+func (s *Service) unchanged(ctx context.Context, p Proposal, at *attempt, obj *provider.Object) (bool, error) {
+	if at.etag != "" && obj.ETag != at.etag && at.occurrence == "" {
+		return false, nil
 	}
 	pl, err := s.plan(ctx, p.Request, p.Proposed)
-	return err == nil && pl.before != nil && calendar.ContentHash(pl.before) == p.baseHash && obj.ETag == pl.object.ETag
+	if apperr.CodeOf(err) == apperr.CodeInternal {
+		return false, err
+	}
+	// Any other error says that the event is not there to be changed like this.
+	planned := err == nil && pl.before != nil && calendar.ContentHash(pl.before) == p.baseHash
+	if planned && at.occurrence != "" {
+		// The stored object is the series.
+		return obj.ETag == at.occurrence, nil
+	}
+	return planned && obj.ETag == pl.object.ETag, nil
 }
 
 // changesInPlace tells whether a change alters an event in one step and keeps it:
@@ -396,8 +412,22 @@ func (s *Service) lookChange(ctx context.Context, p Proposal, cal catalog.Calend
 	if err != nil {
 		return unknown, nil, false, err
 	}
-	is, obj, err = locate(ctx, prov, cal, at.ref)
+	ref, own := at.ref, ""
+	if at.scope == calendar.ScopeThisOccurrence {
+		if own = prov.OccurrenceRef(at.ref, at.recurrenceID); own != "" {
+			// Also what the caller finishes the change with.
+			ref, at.ref = own, own
+		}
+	}
+	is, obj, err = locate(ctx, prov, cal, ref)
 	if obj == nil {
+		if is == gone && own != "" && p.Operation == OpDelete {
+			// A cancelled occurrence says that its series leaves it out.
+			if obj, err = prov.Get(ctx, cal.ProviderID, own); err != nil && provider.KindOf(err) != provider.KindNotFound {
+				return unknown, nil, false, err
+			}
+			return is, obj, true, nil
+		}
 		// Without the event, its occurrences are gone too.
 		return is, nil, is == gone && p.Operation == OpDelete, err
 	}
@@ -405,6 +435,8 @@ func (s *Service) lookChange(ctx context.Context, p Proposal, cal catalog.Calend
 	switch {
 	case p.Operation == OpDelete && at.scope == calendar.ScopeThisAndFuture:
 		made = endsBefore(obj, at.recurrenceID, loc)
+	case p.Operation == OpDelete && own != "":
+		// It is there, so it is not cancelled.
 	case p.Operation == OpDelete:
 		master := component(obj, "")
 		made = master != nil && component(obj, at.recurrenceID) == nil && calendar.Excludes(master, at.recurrenceID, loc)
@@ -479,7 +511,11 @@ func (s *Service) findChange(ctx context.Context, p Proposal, cal catalog.Calend
 		return false, s.endUnfinished(ctx, p, Failed, fmt.Sprintf("the outcome could not be confirmed: %v; check the event in %s", err, cal.Alias))
 	case is == gone:
 		return false, s.endUnfinished(ctx, p, Stale, "the event is no longer in "+cal.Alias)
-	case s.unchanged(ctx, p, at, obj):
+	}
+	switch same, err := s.unchanged(ctx, p, at, obj); {
+	case err != nil:
+		return false, err
+	case same:
 		return true, nil
 	}
 	return false, s.endUnfinished(ctx, p, Stale, "the outcome could not be confirmed and the event has changed since; check it at the provider")

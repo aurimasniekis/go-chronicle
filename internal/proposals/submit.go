@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -33,7 +34,7 @@ type Patch struct {
 	Location     *string               `json:"location,omitempty"`
 	Start        *calendar.EventTime   `json:"start,omitempty"`
 	End          *calendar.EventTime   `json:"end,omitempty"`
-	Attendees    *[]calendar.Attendee  `json:"attendees,omitempty"`
+	Attendees    *[]Guest              `json:"attendees,omitempty"`
 	Visibility   *string               `json:"visibility,omitempty"`
 	Transparency *string               `json:"transparency,omitempty"`
 	Recurrence   *[]string             `json:"recurrence,omitempty"`
@@ -65,7 +66,11 @@ func (p *Patch) apply(ev *calendar.Event, loc *time.Location) (*calendar.Event, 
 	set(&out.Visibility, p.Visibility)
 	set(&out.Transparency, p.Transparency)
 	if p.Attendees != nil {
-		out.Attendees = guests(ev.Attendees, *p.Attendees)
+		list, err := guests(ev.Attendees, *p.Attendees)
+		if err != nil {
+			return nil, err
+		}
+		out.Attendees = list
 	}
 	if p.Recurrence != nil {
 		out.Recurrence = slices.Clone(*p.Recurrence)
@@ -93,33 +98,102 @@ func (p *Patch) apply(ev *calendar.Event, loc *time.Location) (*calendar.Event, 
 	return out, nil
 }
 
-// guests returns list, the full new guest list. Of a guest who is on the event
-// already, a name or response the list leaves out stays. Guests who share an
-// address are matched by name, else in order; a new e-mail address listed
-// twice is added once.
-func guests(now, list []calendar.Attendee) []calendar.Attendee {
-	left := slices.Clone(now)
-	out := make([]calendar.Attendee, 0, len(list))
-	for _, a := range list {
-		same := func(n calendar.Attendee) bool { return strings.EqualFold(n.Email, a.Email) }
-		j := slices.IndexFunc(left, func(n calendar.Attendee) bool { return same(n) && n.Name == a.Name })
-		if j < 0 {
-			j = slices.IndexFunc(left, same)
+// Guest is a guest in the new guest list of an update.
+type Guest struct {
+	Email    string `json:"email"`
+	Name     string `json:"name,omitempty"`
+	Response string `json:"response,omitempty"`
+	// Optional, when left out, stays as it is for a guest who is on the event.
+	Optional  *bool `json:"optional,omitempty"`
+	Organizer bool  `json:"organizer,omitempty"`
+	Self      bool  `json:"self,omitempty"`
+	Resource  bool  `json:"resource,omitempty"`
+}
+
+// onto is the guest with what a says about them.
+func (a Guest) onto(kept calendar.Attendee) calendar.Attendee {
+	kept.Name = cmp.Or(a.Name, kept.Name)
+	kept.Response = cmp.Or(a.Response, kept.Response)
+	if a.Optional != nil {
+		kept.Optional = *a.Optional
+	}
+	return kept
+}
+
+func (a Guest) added() calendar.Attendee {
+	return calendar.Attendee{Email: a.Email, Name: a.Name, Response: a.Response, Optional: a.Optional != nil && *a.Optional,
+		Organizer: a.Organizer, Self: a.Self, Resource: a.Resource}
+}
+
+// guests returns list, the full new guest list, as it applies to the guests on
+// the event: of one who stays, what the list leaves out stays. Guests who
+// share an address are told apart by name; a list that does not say which of
+// them it means is refused. A new e-mail address listed twice is added once.
+func guests(now []calendar.Attendee, list []Guest) ([]calendar.Attendee, error) {
+	// match is the guest on the event each entry is about, -1 for none.
+	match := make([]int, len(list))
+	taken := make([]bool, len(now))
+	for i, a := range list {
+		match[i] = -1
+		for j, n := range now {
+			if a.Name != "" && !taken[j] && strings.EqualFold(n.Email, a.Email) && n.Name == a.Name {
+				match[i], taken[j] = j, true
+				break
+			}
 		}
-		if j < 0 {
-			if !strings.Contains(a.Email, "@") || !slices.ContainsFunc(out, same) {
-				out = append(out, a)
+	}
+	for i, a := range list {
+		if match[i] >= 0 {
+			// Guests of one name and address who differ cannot be told apart
+			// by a list that has fewer of them.
+			for j, n := range now {
+				m := now[match[i]]
+				if !taken[j] && strings.EqualFold(n.Email, m.Email) && n.Name == m.Name && n != m {
+					return nil, sharedAddress(a.Email)
+				}
 			}
 			continue
 		}
-		kept := left[j]
-		left = slices.Delete(left, j, j+1)
-		kept.Name = cmp.Or(a.Name, kept.Name)
-		kept.Response = cmp.Or(a.Response, kept.Response)
-		kept.Optional = a.Optional
-		out = append(out, kept)
+		var rest []int
+		for j, n := range now {
+			if !taken[j] && strings.EqualFold(n.Email, a.Email) {
+				rest = append(rest, j)
+			}
+		}
+		if len(rest) == 0 {
+			continue
+		}
+		// Which of them an entry is about does not matter when they are alike,
+		// or when the list keeps them all and says the same of each.
+		alike := !slices.ContainsFunc(rest, func(j int) bool { return now[j] != now[rest[0]] })
+		unnamed, same := 0, true
+		for k, b := range list {
+			if match[k] < 0 && strings.EqualFold(b.Email, a.Email) {
+				unnamed++
+				same = same && !slices.ContainsFunc(rest, func(j int) bool { return b.onto(now[j]) != a.onto(now[j]) })
+			}
+		}
+		if !alike && (!same || unnamed < len(rest)) {
+			return nil, sharedAddress(a.Email)
+		}
+		match[i], taken[rest[0]] = rest[0], true
 	}
-	return out
+	out := make([]calendar.Attendee, 0, len(list))
+	for i, a := range list {
+		if j := match[i]; j >= 0 {
+			out = append(out, a.onto(now[j]))
+			continue
+		}
+		same := func(n calendar.Attendee) bool { return strings.EqualFold(n.Email, a.Email) }
+		if !strings.Contains(a.Email, "@") || !slices.ContainsFunc(out, same) {
+			out = append(out, a.added())
+		}
+	}
+	return out, nil
+}
+
+func sharedAddress(email string) error {
+	return fmt.Errorf("attendees: several guests share the address %q and the list does not say which of them it means: list each of them with the name the event has", email)
 }
 
 func keepDuration(ev *calendar.Event, start calendar.EventTime, loc *time.Location) (calendar.EventTime, error) {
@@ -176,6 +250,8 @@ type plan struct {
 	recurrenceID  string
 	scope         string
 	series        bool
+	// occurrence: object is the occurrence changed, not its series.
+	occurrence bool
 	// split is set for a change of this and future occurrences, ended when its
 	// old series has ended already.
 	split      *split
@@ -521,8 +597,9 @@ func (pl *plan) times(loc *time.Location) error {
 	return nil
 }
 
-// validate checks the wanted event of a create or update.
-func validateEvent(ev *calendar.Event) error {
+// validateEvent checks the wanted event of a create or update. on is what the
+// event has: an address of a guest who is there is not checked again.
+func validateEvent(ev *calendar.Event, on ...*calendar.Event) error {
 	if ev == nil {
 		return nil
 	}
@@ -539,8 +616,13 @@ func validateEvent(ev *calendar.Event) error {
 			v.Check(err == nil, "time_zone", "unknown time zone %q", tz)
 		}
 	}
+	there := func(email string) bool {
+		return slices.ContainsFunc(on, func(e *calendar.Event) bool {
+			return e != nil && slices.ContainsFunc(e.Attendees, func(a calendar.Attendee) bool { return strings.EqualFold(a.Email, email) })
+		})
+	}
 	for _, a := range ev.Attendees {
-		v.Check(strings.Contains(a.Email, "@"), "attendees", "%q is not an e-mail address", a.Email)
+		v.Check(strings.Contains(a.Email, "@") || there(a.Email), "attendees", "%q is not an e-mail address", a.Email)
 	}
 	v.Check(len(ev.Attendees) <= 200, "attendees", "too many attendees")
 	return v.Err()
@@ -706,7 +788,7 @@ func (s *Service) Submit(ctx context.Context, sub Submission) (Proposal, error) 
 		return Proposal{}, errRespondFuture
 	}
 	if req.Operation == OpCreate || req.Operation == OpUpdate {
-		if err := validateEvent(pl.after); err != nil {
+		if err := validateEvent(pl.after, pl.shown, pl.before); err != nil {
 			return Proposal{}, err
 		}
 	}

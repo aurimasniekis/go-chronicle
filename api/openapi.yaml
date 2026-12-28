@@ -1734,6 +1734,26 @@ components:
         - start_at
         - end_at
       type: object
+    ProposalsGuest:
+      additionalProperties: false
+      properties:
+        email:
+          type: string
+        name:
+          type: string
+        optional:
+          type: boolean
+        organizer:
+          type: boolean
+        resource:
+          type: boolean
+        response:
+          type: string
+        self:
+          type: boolean
+      required:
+        - email
+      type: object
     ProposalsHistoryEntry:
       additionalProperties: false
       properties:
@@ -1757,7 +1777,7 @@ components:
       properties:
         attendees:
           items:
-            $ref: "#/components/schemas/CalendarAttendee"
+            $ref: "#/components/schemas/ProposalsGuest"
           type: array
         description:
           type: string

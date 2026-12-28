@@ -88,7 +88,7 @@ func (s *Service) storeEdit(ctx context.Context, tx *sqlitedb.Tx, p Proposal, ed
 	if err != nil {
 		return err
 	}
-	if err := validateEvent(pl.after); err != nil {
+	if err := validateEvent(pl.after, pl.shown, pl.before); err != nil {
 		return err
 	}
 	conflicts, err := s.conflicts(ctx, pl)

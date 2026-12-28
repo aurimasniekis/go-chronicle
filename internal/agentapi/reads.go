@@ -4,7 +4,6 @@ import (
 	"context"
 	"net/http"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -124,33 +123,26 @@ func (a *api) list(ctx context.Context, c clients.Client, names []string, from, 
 	if len(accs) == 0 {
 		return out, nil
 	}
-	occ, err := a.Agenda.List(ctx, agenda.Query{CalendarIDs: ids(accs), From: from, To: to, Text: text, Limit: limit + 1})
+	// Text does not match what the client cannot see, so that the limit counts
+	// only what it gets.
+	hidden := map[string][]string{}
+	for _, acc := range accs {
+		hidden[acc.Calendar.ID] = acc.Calendar.Restrictions.HiddenFields
+	}
+	occ, err := a.Agenda.List(ctx, agenda.Query{CalendarIDs: ids(accs), From: from, To: to, Text: text, Hidden: hidden, NoPrivate: true,
+		Limit: limit + 1})
 	if err != nil {
 		return out, err
 	}
 	m := byID(accs)
 	for _, o := range occ {
-		acc := m[o.CalendarID]
-		// Text must not match fields the client cannot see.
-		if text != "" && !matches(eventView(o, acc, ""), text) {
-			continue
-		}
 		if len(out.Events) == limit {
 			out.Truncated = true
 			break
 		}
-		out.Events = append(out.Events, eventView(o, acc, c.ID))
+		out.Events = append(out.Events, eventView(o, m[o.CalendarID], c.ID))
 	}
 	return out, nil
-}
-
-func matches(v EventView, text string) bool {
-	if v.Content == nil {
-		return false
-	}
-	t := strings.ToLower(text)
-	return strings.Contains(strings.ToLower(v.Content.Title), t) || strings.Contains(strings.ToLower(v.Content.Description), t) ||
-		strings.Contains(strings.ToLower(v.Content.Location), t)
 }
 
 func (a *api) reads() {

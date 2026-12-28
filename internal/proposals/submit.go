@@ -289,6 +289,9 @@ type plan struct {
 	series        bool
 	// occurrence: object is the occurrence changed, not its series.
 	occurrence bool
+	// private is set when the client sees something that the change is about
+	// only as busy time.
+	private bool
 	// shared is an address that several of the guests a new list applies to
 	// have, else "".
 	shared string
@@ -430,6 +433,12 @@ func (s *Service) plan(ctx context.Context, req Request, proposed *calendar.Even
 			}
 		default:
 			return nil, apperr.New(apperr.CodeInvalid, "scope must be this_occurrence, this_and_future or entire_series")
+		}
+	}
+	pl.private = pl.before.Private() || pl.shown.Private() || named.Private()
+	if !pl.private && pl.series && req.Patch != nil && req.Patch.Visibility != nil {
+		if pl.private, err = s.agenda.ChangedPrivate(ctx, rec); err != nil {
+			return nil, err
 		}
 	}
 	// unmet is why the change cannot be made, returned with the plan.
@@ -827,7 +836,28 @@ func changeOf(req Request, pl *plan, clientID string, conflicts bool) policy.Cha
 			ch.AttendeesChanged = true
 		}
 	}
+	if clientID != "" {
+		ch.Reveals = reveals(req, pl)
+	}
 	return ch
+}
+
+// reveals is how the change would let a client see more of the event than it
+// does. It depends on what the client knows and on the calendars' settings, not
+// on what is hidden, so that the outcome tells nothing of that.
+func reveals(req Request, pl *plan) policy.Reveal {
+	switch {
+	case req.Operation == OpUpdate && req.Patch != nil && req.Patch.Visibility != nil && !pl.after.Private() &&
+		(pl.private || pl.shown.Private()):
+		return policy.RevealPrivate
+	case req.Operation == OpMove && !pl.before.Private():
+		for _, field := range policy.HideableFields {
+			if pl.cal.Restrictions.Hides(field) && !pl.target.Restrictions.Hides(field) {
+				return policy.RevealTarget
+			}
+		}
+	}
+	return ""
 }
 
 // errRespondFuture refuses a response to this and future occurrences. It would

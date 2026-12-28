@@ -165,7 +165,9 @@ accepted elsewhere.
 
 Every admin API operation declares exactly one permission
 (`internal/httpapi`). Private and confidential events are masked as busy for
-callers without `events:private`. The change feed (`/api/v1/changes`) only
+callers without `events:private`, also in the answers to decisions and in a
+proposal's history, where recorded reasons and errors are withheld, and their
+searches do not match them. The change feed (`/api/v1/changes`) only
 shows a change to callers whose permissions cover its kind
 (`internal/httpapi/visibility.go`).
 

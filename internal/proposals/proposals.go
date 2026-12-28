@@ -320,6 +320,8 @@ type Filter struct {
 	// From and To select proposals whose event overlaps [From, To).
 	From, To time.Time
 	Search   string
+	// NoPrivate keeps proposals about private events from matching Search.
+	NoPrivate bool
 	// Before pages by number (exclusive).
 	Before int64
 	Limit  int
@@ -355,6 +357,12 @@ func (s *Service) List(ctx context.Context, f Filter) ([]Proposal, error) {
 		where = append(where, `(p.title LIKE ? ESCAPE '\' OR p.justification LIKE ? ESCAPE '\')`)
 		like := "%" + strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(f.Search) + "%"
 		args = append(args, like, like)
+		if f.NoPrivate {
+			for _, visibility := range []string{`p.original, '$.visibility'`, `p.proposed, '$.event.visibility'`, `p.proposed, '$.client.visibility'`} {
+				where = append(where, `COALESCE(json_extract(`+visibility+`), '') NOT IN (?, ?)`)
+				args = append(args, calendar.VisibilityPrivate, calendar.VisibilityConfidential)
+			}
+		}
 	}
 	if f.Before > 0 {
 		where = append(where, `p.number < ?`)

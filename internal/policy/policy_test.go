@@ -82,6 +82,9 @@ func TestDecide(t *testing.T) {
 		{"conflict warned", policy.AutoApprove, def, policy.Change{Op: policy.OpCreate, Conflicts: true}, policy.Apply, false},
 		{"series refused", policy.AutoApprove, noSeries, policy.Change{Op: policy.OpUpdate, Series: true}, policy.Refused, false},
 		{"invitations off by default", policy.AutoApprove, def, policy.Change{Op: policy.OpCreate, NotifyAttendees: true}, policy.Refused, false},
+		{"showing a private event reviewed", policy.AutoApprove, def, policy.Change{Op: policy.OpUpdate, Reveals: policy.RevealPrivate}, policy.Propose, false},
+		{"showing more by a move reviewed", policy.AutoApprove, destructiveOK, policy.Change{Op: policy.OpMoveOut, Reveals: policy.RevealTarget}, policy.Propose, false},
+		{"refused stays refused", policy.AutoApprove, own, policy.Change{Op: policy.OpUpdate, Reveals: policy.RevealPrivate}, policy.Refused, false},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

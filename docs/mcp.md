@@ -134,6 +134,17 @@ refused; a conflict with `conflicts: reject` → refused; policy
 otherwise applied. A move is decided on both calendars (move-out on the
 source, move-in on the target) and takes the stricter result.
 
+Two changes that the policy would not refuse always wait for a person, also
+under `auto_approve`, as they would let the client see more of an event:
+
+- giving an event that it sees only as busy time (private or confidential, or a
+  series with such an occurrence) a visibility that is neither;
+- moving an event that is not private to a calendar whose `hidden_fields` lack
+  a field that the event's calendar hides, whether or not the event has it.
+
+The person reviewing reads which of the two it is. Like every approval by the
+policy alone, the decision is taken again right before the write.
+
 Conflicts are checked against busy, timed occurrences on **every** active
 calendar, not only the target calendar and not only those the client can
 see. All-day and transparent events never conflict.
@@ -177,7 +188,7 @@ calendar IDs are accepted too.
 | `list_calendars` | `GET /calendars` | none | `calendars[]` (`id` = alias, `name`, `description` if readable, `color`, `timezone`, `primary`, `access`, `can_read`, `can_change`, `apply_at_once`, `allowed[]`) and the owner's `timezone`. Only calendars with at least busy-time access. |
 | `get_calendar` | `GET /calendars/{calendar}` | `calendar` | One calendar as above. |
 | `list_events` | `GET /events` | `calendars[]` (default: all readable), `from` (default now), `to` (default from + 7 days, at most 92 days), `limit` (1–1000, default 200) | `events[]` (occurrences, series expanded, by start), `truncated`, `notice`. |
-| `search_events` | `GET /events/search` | `q` (2–200 chars), `calendars[]`, `from` (default 30 days ago), `to` (default 180 days ahead), `limit` | Same as `list_events`; matches title, description and location, but never fields the client cannot see. |
+| `search_events` | `GET /events/search` | `q` (2–200 chars), `calendars[]`, `from` (default 30 days ago), `to` (default 180 days ahead), `limit` | Same as `list_events`; matches title, description and location, but never fields the client cannot see, and no private events. What it cannot see changes neither the results, their order nor `truncated`. |
 | `get_event` | `GET /events/{ref}` | `ref` (occurrence ref, or the event ID of a series) | `event`, `notice`. |
 | `list_occurrences` | `GET /events/{ref}/occurrences` | `ref`, `from` (default now), `to` (default 3 months), `limit` (default 100) | Occurrences of one series, including cancelled ones. |
 | `get_agenda` | `GET /agenda` | `date` (`YYYY-MM-DD`, default today), `days` (1–31, default 1), `calendars[]` | `days[]` (`date`, `events[]`) in the owner's zone. |

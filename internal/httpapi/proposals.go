@@ -7,6 +7,7 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 
+	"github.com/aurimasniekis/go-x/apperr"
 	"github.com/aurimasniekis/go-x/auth/webapi"
 	"github.com/aurimasniekis/go-x/humakit"
 
@@ -65,49 +66,83 @@ func reviewer(ctx context.Context) proposals.Reviewer {
 	return proposals.Reviewer{UserID: p.UserID, Name: name}
 }
 
+// withheld stands for what was recorded about a private event, which can quote
+// it, for those who may not see such events.
+const withheld = "details are withheld: the event is private"
+
+// masked reports whether the caller reads p as about busy time only.
+func masked(ctx context.Context, p proposals.Proposal) bool {
+	return Can(identity.EventsPrivate).Check(ctx) != nil && (p.Original.Private() || p.Proposed.Private() || p.ClientProposed.Private())
+}
+
 // maskProposal shows private events as busy time to those who may not see
-// them.
+// them. Every answer with a proposal goes through it.
 func maskProposal(ctx context.Context, p proposals.Proposal) proposals.Proposal {
 	if Can(identity.EventsPrivate).Check(ctx) == nil {
 		return p
 	}
-	private := func(e *calendar.Event) bool {
-		return e.Private()
-	}
-	if !private(p.Original) && !private(p.Proposed) {
-		for i, c := range p.Conflicts {
-			if c.Private {
-				p.Conflicts[i].Title = "Busy"
-			}
+	for i, c := range p.Conflicts {
+		if c.Private {
+			p.Conflicts[i].Title = "Busy"
 		}
+	}
+	if !masked(ctx, p) {
 		return p
 	}
 	mask := func(e *calendar.Event) *calendar.Event {
 		if e == nil {
 			return nil
 		}
-		m := maskPrivate(*e)
+		m := *e
 		m.Visibility = calendar.VisibilityPrivate
+		m = maskPrivate(m)
 		return &m
 	}
 	p.Original, p.Proposed, p.ClientProposed = mask(p.Original), mask(p.Proposed), mask(p.ClientProposed)
 	p.Title = "Busy"
 	p.Justification = ""
+	p.Request.Event, p.Request.Patch = nil, nil
+	if p.LastError != "" {
+		p.LastError = withheld
+	}
 	p.Changes = calendar.Diff(p.Original, p.Proposed)
 	return p
 }
 
+// maskHistory is the history of a proposal that the caller reads as busy time.
+// What a person wrote or the policy said on deciding stays, as in the proposal.
+func maskHistory(items []proposals.HistoryEntry) []proposals.HistoryEntry {
+	for _, h := range items {
+		delete(h.Details, "fields")
+		for _, key := range []string{"reason", "error", "warning"} {
+			if text, ok := h.Details[key].(string); ok && text != "" && h.Action != "approved" && h.Action != "rejected" {
+				h.Details[key] = withheld
+			}
+		}
+	}
+	return items
+}
+
+// decided answers a decision on the proposal that was before it, masked like a
+// read. What is wrong with a change can quote the event, so it is withheld too.
+func decided(ctx context.Context, before, p proposals.Proposal, err error) (*Versioned[proposals.Proposal], error) {
+	if err != nil {
+		if apperr.CodeOf(err) == apperr.CodeInvalid && masked(ctx, before) {
+			err = apperr.New(apperr.CodeInvalid, "%s", withheld)
+		}
+		return nil, err
+	}
+	return versioned(maskProposal(ctx, p), nil)
+}
+
 // checkVersion checks If-Match against the proposal's current version and
-// returns that version.
-func checkVersion(ctx context.Context, svc *proposals.Service, in DecisionInput) (int64, error) {
+// returns the proposal at that version.
+func checkVersion(ctx context.Context, svc *proposals.Service, in DecisionInput) (proposals.Proposal, error) {
 	p, err := svc.Get(ctx, in.ID)
 	if err != nil {
-		return 0, err
+		return p, err
 	}
-	if err := humakit.IfMatch(in.IfMatch, etagOf(p)); err != nil {
-		return 0, err
-	}
-	return p.Version, nil
+	return p, humakit.IfMatch(in.IfMatch, etagOf(p))
 }
 
 // AddProposals declares the approval queue.
@@ -117,7 +152,8 @@ func AddProposals(ops *Operations, d Proposals) {
 	Add(ops, huma.Operation{OperationID: "list-proposals", Method: http.MethodGet, Path: "/proposals", Summary: "List proposals",
 		Description: "Newest first. Every change of an MCP client is a proposal, also the ones a calendar applies without approval.", Tags: tags}, read,
 		func(ctx context.Context, in *proposalListInput) (*List[proposals.Proposal], error) {
-			f := proposals.Filter{CalendarID: in.Calendar, ClientID: in.Client, From: in.From, To: in.To, Search: in.Q, Before: in.Before, Limit: in.Limit}
+			f := proposals.Filter{CalendarID: in.Calendar, ClientID: in.Client, From: in.From, To: in.To, Search: in.Q, Before: in.Before, Limit: in.Limit,
+				NoPrivate: Can(identity.EventsPrivate).Check(ctx) != nil}
 			for _, s := range in.Status {
 				f.Statuses = append(f.Statuses, proposals.Status(s))
 			}
@@ -148,6 +184,9 @@ func AddProposals(ops *Operations, d Proposals) {
 				return nil, err
 			}
 			items, err := d.Proposals.History(ctx, p.ID)
+			if masked(ctx, p) {
+				items = maskHistory(items)
+			}
 			return listOf(items), err
 		})
 	Add(ops, huma.Operation{OperationID: "approve-proposal", Method: http.MethodPost, Path: "/proposals/{id}/approve", Summary: "Approve and apply a proposal",
@@ -157,11 +196,12 @@ func AddProposals(ops *Operations, d Proposals) {
 			DecisionInput
 			Body decisionBody
 		}) (*Versioned[proposals.Proposal], error) {
-			v, err := checkVersion(ctx, d.Proposals, in.DecisionInput)
+			before, err := checkVersion(ctx, d.Proposals, in.DecisionInput)
 			if err != nil {
 				return nil, err
 			}
-			return versioned(d.Proposals.Approve(ctx, in.ID, v, reviewer(ctx), in.Body.Note))
+			p, err := d.Proposals.Approve(ctx, in.ID, before.Version, reviewer(ctx), in.Body.Note)
+			return decided(ctx, before, p, err)
 		})
 	Add(ops, huma.Operation{OperationID: "edit-and-approve-proposal", Method: http.MethodPost, Path: "/proposals/{id}/edit-approve",
 		Summary: "Change a proposal, then approve and apply it", Description: "For creates and updates. The client's version is kept beside yours.",
@@ -170,36 +210,44 @@ func AddProposals(ops *Operations, d Proposals) {
 			DecisionInput
 			Body editApproveBody
 		}) (*Versioned[proposals.Proposal], error) {
-			v, err := checkVersion(ctx, d.Proposals, in.DecisionInput)
+			before, err := checkVersion(ctx, d.Proposals, in.DecisionInput)
 			if err != nil {
 				return nil, err
 			}
-			return versioned(d.Proposals.EditAndApprove(ctx, in.ID, v, reviewer(ctx), in.Body.Patch, in.Body.Note))
+			p, err := d.Proposals.EditAndApprove(ctx, in.ID, before.Version, reviewer(ctx), in.Body.Patch, in.Body.Note)
+			return decided(ctx, before, p, err)
 		})
 	Add(ops, huma.Operation{OperationID: "reject-proposal", Method: http.MethodPost, Path: "/proposals/{id}/reject", Summary: "Reject a proposal", Tags: tags}, review,
 		func(ctx context.Context, in *struct {
 			DecisionInput
 			Body rejectBody
 		}) (*Versioned[proposals.Proposal], error) {
-			v, err := checkVersion(ctx, d.Proposals, in.DecisionInput)
+			before, err := checkVersion(ctx, d.Proposals, in.DecisionInput)
 			if err != nil {
 				return nil, err
 			}
-			return versioned(d.Proposals.Reject(ctx, in.ID, v, reviewer(ctx), in.Body.Reason))
+			p, err := d.Proposals.Reject(ctx, in.ID, before.Version, reviewer(ctx), in.Body.Reason)
+			return decided(ctx, before, p, err)
 		})
 	Add(ops, huma.Operation{OperationID: "withdraw-proposal", Method: http.MethodPost, Path: "/proposals/{id}/withdraw", Summary: "Withdraw an approved change that waits",
 		Description: "For a proposal with `waiting` true. A change that was never attempted is not written and ends as withdrawn. One with an earlier attempt, which may have reached the calendar, ends as failed, says what may be there and can be retried.",
 		Tags:        tags}, review,
 		func(ctx context.Context, in *DecisionInput) (*Versioned[proposals.Proposal], error) {
-			v, err := checkVersion(ctx, d.Proposals, *in)
+			before, err := checkVersion(ctx, d.Proposals, *in)
 			if err != nil {
 				return nil, err
 			}
-			return versioned(d.Proposals.WithdrawWaiting(ctx, in.ID, v, reviewer(ctx)))
+			p, err := d.Proposals.WithdrawWaiting(ctx, in.ID, before.Version, reviewer(ctx))
+			return decided(ctx, before, p, err)
 		})
 	Add(ops, huma.Operation{OperationID: "retry-proposal", Method: http.MethodPost, Path: "/proposals/{id}/retry", Summary: "Apply a failed proposal again", Tags: tags}, review,
 		func(ctx context.Context, in *ByID) (*Versioned[proposals.Proposal], error) {
-			return versioned(d.Proposals.Retry(ctx, in.ID, reviewer(ctx)))
+			before, err := d.Proposals.Get(ctx, in.ID)
+			if err != nil {
+				return nil, err
+			}
+			p, err := d.Proposals.Retry(ctx, in.ID, reviewer(ctx))
+			return decided(ctx, before, p, err)
 		})
 }
 

@@ -9,6 +9,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -66,6 +67,11 @@ type Query struct {
 	From, To    time.Time
 	// Text matches title, location and description (case-insensitive).
 	Text string
+	// Hidden are, by calendar ID, the fields Text is not matched in, and
+	// NoPrivate keeps private events from matching it: what the reader does
+	// not see counts for nothing, also not against Limit.
+	Hidden    map[string][]string
+	NoPrivate bool
 	// IncludeCancelled keeps cancelled occurrences.
 	IncludeCancelled bool
 	Limit            int
@@ -105,12 +111,29 @@ func (a *Agenda) List(ctx context.Context, q Query) ([]Occurrence, error) {
 	if !q.IncludeCancelled {
 		sqlq += ` AND o.status != 'cancelled'`
 	}
-	if t := strings.TrimSpace(q.Text); t != "" {
-		like := "%" + strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(strings.ToLower(t)) + "%"
-		sqlq += ` AND (lower(json_extract(COALESCE(ov.data, e.data), '$.title')) LIKE ? ESCAPE '\'
-			OR lower(COALESCE(json_extract(COALESCE(ov.data, e.data), '$.location'), '')) LIKE ? ESCAPE '\'
-			OR lower(COALESCE(json_extract(COALESCE(ov.data, e.data), '$.description'), '')) LIKE ? ESCAPE '\')`
-		args = append(args, like, like, like)
+	if q.Text != "" {
+		like := "%" + strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(strings.ToLower(q.Text)) + "%"
+		if q.NoPrivate {
+			sqlq += ` AND COALESCE(json_extract(COALESCE(ov.data, e.data), '$.visibility'), '') NOT IN (?, ?)`
+			args = append(args, calendar.VisibilityPrivate, calendar.VisibilityConfidential)
+		}
+		var in []string
+		for _, field := range []string{calendar.FieldTitle, calendar.FieldLocation, calendar.FieldDescription} {
+			match := `lower(COALESCE(json_extract(COALESCE(ov.data, e.data), '$.` + field + `'), '')) LIKE ? ESCAPE '\'`
+			args = append(args, like)
+			var not []any
+			for id, hidden := range q.Hidden {
+				if slices.Contains(hidden, field) {
+					not = append(not, id)
+				}
+			}
+			if len(not) > 0 {
+				match = "(" + match + " AND o.calendar_id NOT IN (" + placeholders(len(not)) + "))"
+				args = append(args, not...)
+			}
+			in = append(in, match)
+		}
+		sqlq += " AND (" + strings.Join(in, " OR ") + ")"
 	}
 	sqlq += ` ORDER BY o.start_at, o.end_at, o.event_id LIMIT ?`
 	args = append(args, q.Limit)
@@ -221,6 +244,15 @@ func (a *Agenda) Changed(ctx context.Context, master EventRecord) ([]string, err
 		AND (uid = ? OR provider_id = ? || '_' || recurrence_id) ORDER BY recurrence_id`,
 		master.CalendarID, master.Event.UID, master.Event.ProviderID)
 	return store.Collect(rows, err, func(r *sql.Rows) (key string, err error) { return key, r.Scan(&key) })
+}
+
+// ChangedPrivate reports whether an occurrence of the series that was changed
+// on its own is private.
+func (a *Agenda) ChangedPrivate(ctx context.Context, master EventRecord) (private bool, err error) {
+	err = a.st.Read().QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM calendar_events WHERE calendar_id = ? AND recurrence_id != ''
+		AND (uid = ? OR provider_id = ? || '_' || recurrence_id) AND json_extract(data, '$.visibility') IN (?, ?))`,
+		master.CalendarID, master.Event.UID, master.Event.ProviderID, calendar.VisibilityPrivate, calendar.VisibilityConfidential).Scan(&private)
+	return private, err
 }
 
 // Occurrence reads one occurrence by reference.

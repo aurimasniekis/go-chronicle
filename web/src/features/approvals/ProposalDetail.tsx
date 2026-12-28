@@ -175,7 +175,8 @@ export function ProposalDetail({ proposal: p, calendars, prefs, canReview, busy,
 
 function Outcome({ p, canReview, busy, onRetry, onWithdraw }: { p: Proposal; canReview: boolean; busy: boolean; onRetry: () => void; onWithdraw: () => void }) {
   const s = STATUSES[p.status]
-  if (p.status === 'pending') return null
+  // Why it waits for a person.
+  if (p.status === 'pending') return p.decision_reason ? <Notice tone="neutral" className="break-words">{p.decision_reason}</Notice> : null
   // An applied change with a message is one that needs a look.
   const tone = p.status === 'applied' && !p.last_error ? 'success' : p.status === 'failed' ? 'danger' : p.status === 'stale' || p.status === 'applied' ? 'warning' : 'neutral'
   return (

@@ -188,7 +188,7 @@ func AddProposals(ops *Operations, d Proposals) {
 			return versioned(d.Proposals.Reject(ctx, in.ID, v, reviewer(ctx), in.Body.Reason))
 		})
 	Add(ops, huma.Operation{OperationID: "withdraw-proposal", Method: http.MethodPost, Path: "/proposals/{id}/withdraw", Summary: "Withdraw an approved change that waits",
-		Description: "The change is not written. For a proposal with `waiting` true. A change that an earlier attempt may have half made ends as failed and can be retried.",
+		Description: "For a proposal with `waiting` true. A change that was never attempted is not written and ends as withdrawn. One with an earlier attempt, which may have reached the calendar, ends as failed, says what may be there and can be retried.",
 		Tags:        tags}, review,
 		func(ctx context.Context, in *DecisionInput) (*Versioned[proposals.Proposal], error) {
 			v, err := checkVersion(ctx, d.Proposals, *in)

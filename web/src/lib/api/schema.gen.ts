@@ -856,7 +856,7 @@ export interface paths {
         put?: never;
         /**
          * Withdraw an approved change that waits
-         * @description The change is not written. For a proposal with `waiting` true. A change that an earlier attempt may have half made ends as failed and can be retried.
+         * @description For a proposal with `waiting` true. A change that was never attempted is not written and ends as withdrawn. One with an earlier attempt, which may have reached the calendar, ends as failed, says what may be there and can be retried.
          *
          *     Requires `proposals:review`.
          */

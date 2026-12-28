@@ -82,7 +82,7 @@ func TestUnfinishedOccurrenceAtGoogle(t *testing.T) {
 							t.Errorf("%+v, %d writes after %d", p, s.writes(), writes)
 						}
 					case off:
-						if p.Status != "withdrawn" || s.writes() != writes {
+						if p.Status != "failed" || !strings.Contains(p.LastError, "the change may have been made") || s.writes() != writes {
 							t.Errorf("%+v, %d writes after %d", p, s.writes(), writes)
 						}
 					default:

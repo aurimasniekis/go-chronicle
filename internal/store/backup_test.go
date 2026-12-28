@@ -40,7 +40,7 @@ func TestBackupThatCannotBeWritten(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.ExecContext(t.Context(), "CREATE TABLE t (b BLOB); INSERT INTO t VALUES (randomblob(1048576))"); err != nil {
+	if _, err := db.ExecContext(t.Context(), "CREATE TABLE t (b BLOB); INSERT INTO t VALUES (randomblob(1048576)), (randomblob(1048576))"); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Close(); err != nil {

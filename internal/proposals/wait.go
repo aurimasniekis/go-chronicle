@@ -64,19 +64,31 @@ func madeBy(p Proposal, uid string) bool { return strings.HasPrefix(uid, NewID(p
 // for it that long ends all the same, unwritten.
 func (s *Service) wait(ctx context.Context, p, first Proposal) (Proposal, error) {
 	return s.waitFor(ctx, p, fmt.Sprintf("change #%d of the same event is finished", first.Number),
-		fmt.Sprintf("not written: change #%d of the same event was not finished in time", first.Number))
+		fmt.Sprintf("change #%d of the same event was not finished in time", first.Number))
 }
 
 // waitFor leaves p approved until what until says is so. The reconciler executes
 // it again and again; a change that has waited for the same thing for giveUp
-// ends as failed, with late as the reason.
+// ends as failed, with late as the reason and what an earlier attempt may have
+// left.
 func (s *Service) waitFor(ctx context.Context, p Proposal, until, late string) (Proposal, error) {
 	reason := waits + until
 	if p.LastError == reason {
 		if s.Now().Sub(p.UpdatedAt) < giveUp {
 			return p, nil
 		}
-		return s.abandon(ctx, p, Failed, late, held{})
+		kept, err := s.mayBeLeft(ctx, s.st.Read(), p, held{})
+		if err != nil {
+			return p, err
+		}
+		if kept == "" {
+			return s.finish(ctx, p, Failed, "not written: "+late, nil)
+		}
+		// An earlier attempt may have reached the calendar.
+		if p.Operation == OpCreate {
+			return s.abandonCreate(ctx, p, Failed, late+"; "+kept)
+		}
+		return s.finish(ctx, p, Failed, late+"; "+kept, nil)
 	}
 	err := s.st.Tx(ctx, "proposal.waiting", func(tx *sqlitedb.Tx) error {
 		if err := s.transition(ctx, tx, p, Approved, `last_error = ?`, reason); err != nil {

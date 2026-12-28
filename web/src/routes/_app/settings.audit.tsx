@@ -1,6 +1,6 @@
 import * as React from 'react'
 import { createFileRoute } from '@tanstack/react-router'
-import { useInfiniteQuery, useMutation } from '@tanstack/react-query'
+import { useInfiniteQuery, useMutation, useQuery } from '@tanstack/react-query'
 import { ScrollText, ShieldCheck } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Chip } from '@/components/ui/chip'
@@ -14,11 +14,12 @@ import { AuditDetail } from '@/features/audit/AuditDetail'
 import { OutcomeBadge } from '@/features/audit/OutcomeBadge'
 import { SettingsPage } from '@/features/settings/SettingsPage'
 import { api, errorMessage } from '@/lib/api/client'
-import { auditQuery } from '@/lib/api/queries'
+import { auditQuery, usersQuery } from '@/lib/api/queries'
 import type { AuditEvent } from '@/lib/api/types'
 import { formatCount, formatDateTime } from '@/lib/format'
 import { requirePermission } from '@/lib/require'
-import { actionFrom } from '@/lib/utils'
+import { useCan } from '@/lib/session'
+import { actionFrom, filterName } from '@/lib/utils'
 
 const OUTCOMES = ['success', 'failure', 'denied'] as const
 const DAY = 86_400_000
@@ -61,7 +62,9 @@ function Audit() {
   if (start.period !== search.period) setStart({ period: search.period, since: sinceOf(search.period) })
   const q = useInfiniteQuery(auditQuery({ action: search.action, outcome: search.outcome, actor_id: search.actor, target_id: search.target, since: start.since }))
   const rows = React.useMemo(() => q.data?.pages.flatMap((p) => p.items ?? []), [q.data])
-  // An ID from the address is shown only when the log has it.
+  // An ID from the address is not shown itself: the chip names what the log has
+  // under it, or else the account.
+  const users = useQuery({ ...usersQuery, enabled: useCan('users:manage') && !!(search.actor || search.target) })
   const actor = rows?.find((e) => e.actor?.id === search.actor)?.actor
   const target = rows?.find((e) => e.target?.id === search.target)?.target
   const [selected, setSelected] = React.useState<AuditEvent>()
@@ -136,12 +139,12 @@ function Audit() {
           </NativeSelect>
           {search.actor && (
             <Chip onRemove={() => set({ actor: undefined })} removeLabel="actor filter">
-              Actor {actor ? actor.name || actor.id : '(unknown)'}
+              Actor {filterName(search.actor, actor, users.data)}
             </Chip>
           )}
           {search.target && (
             <Chip onRemove={() => set({ target: undefined })} removeLabel="target filter">
-              Target {target ? target.name || target.id : '(unknown)'}
+              Target {filterName(search.target, target, users.data)}
             </Chip>
           )}
           {filtered && (

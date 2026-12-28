@@ -276,7 +276,7 @@ A change returns `ChangeResult`:
 | `rejected` | `rejected` | A person rejected it (a replayed idempotency key returns the earlier proposal); `message` has their reason. |
 | `expired` | `expired` | Nobody decided before the approval deadline. |
 | `withdrawn` | `withdrawn` | The client, or the client's removal, withdrew it, a person withdrew it while it waited, or Chronicle stopped it before writing (see [below](#approval-and-writing)); `message` says why. |
-| `failed` | `failed` | The provider refused or the change could not be applied; `message` has the error. |
+| `failed` | `failed` | The provider refused or the change could not be applied, or a change with an earlier attempt was withdrawn or stopped; `message` has the error. |
 
 The proposal life cycle:
 
@@ -360,16 +360,20 @@ the same transaction as the step it allows.
    - *Only the policy approved it*: it is written while the client and its token
      work, it may use the tool, and the policy would still approve it for this
      client. Otherwise it ends `withdrawn`, with the reason in the proposal,
-     its history and the audit entry `proposal.withdrawn`.
+     its history and the audit entry `proposal.withdrawn`. After an earlier
+     attempt, which may have reached the calendar, it ends `failed` instead
+     (audit entry `proposal.failed`): the reason also says what may be there,
+     and a person can retry it.
 
 When the provider's answer was lost, Chronicle first finds out what happened
 there. A change that arrived is `applied`, a move too once its original is
-gone. Writing again counts as a new write, so the second check applies. A move
-stopped with the copy made and the original in place leaves the event in both
-calendars; the reason names them, so that a person can delete the extra copy.
-Where Chronicle has not asked the providers, the reason says that the event may
-be in both calendars. A move whose copy was deleted at Google ends `stale`, or
-`withdrawn` with the client off, with the original in place.
+gone. Writing again counts as a new write, so the second check applies, and a
+change stopped by it ends `failed`. A move stopped with the copy made and the
+original in place leaves the event in both calendars; the reason names them, so
+that a person can retry the move or delete the extra copy. Where Chronicle has
+not asked the providers, the reason says that the event may be in both
+calendars. A move whose copy was deleted at Google ends `stale`, or `failed`
+with the client off, with the original in place.
 
 A provider can carry out a step of a move and still answer with an error, so
 after an error answer Chronicle asks what both calendars hold. The original and
@@ -408,12 +412,15 @@ that the first one makes, waits for it: it stays `approved`, and `last_error`
 names the change it waits for. So does a person's retry. Once the first change
 has finished, the next one is checked like any other and ends `stale` when the
 event changed. A change that has waited an hour for the same change ends
-`failed`, unwritten; behind several unfinished changes it can wait longer.
+`failed`; behind several unfinished changes it can wait longer. Its reason says
+`not written` only when no attempt was made before.
 
 A person can withdraw a change that waits, in Approvals or with
-`POST /api/v1/proposals/{id}/withdraw` (If-Match, `proposals:review`). It is
-not written and ends `withdrawn`. A retry of a change that may be half made
-ends `failed` instead, so that it can still be retried.
+`POST /api/v1/proposals/{id}/withdraw` (If-Match, `proposals:review`). A
+change that was never attempted is not written and ends `withdrawn`. One with
+an earlier attempt, such as a retry, may have reached the calendar: it ends
+`failed`, and the reason keeps the warning of that attempt and says what may be
+there. A retry of it looks for what is already there.
 
 #### Changes in two steps
 

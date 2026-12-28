@@ -941,8 +941,8 @@ func TestUnknownOutcomeOfADisabledClient(t *testing.T) {
 		first, second  int
 	}{
 		{"created", "create", http.MethodPost, true, "applied", "", 2, 0},
-		{"not created", "create", http.MethodPost, false, "withdrawn", "the MCP client is turned off; nothing had changed when Chronicle last looked", 1, 0},
-		{"copied, original not deleted", "move", http.MethodDelete, false, "withdrawn", "", 1, 1},
+		{"not created", "create", http.MethodPost, false, "failed", "the MCP client is turned off; the event may be in ", 1, 0},
+		{"copied, original not deleted", "move", http.MethodDelete, false, "failed", "", 1, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a := newAgency(t, "Google")
@@ -960,6 +960,9 @@ func TestUnknownOutcomeOfADisabledClient(t *testing.T) {
 			reason := tc.reason
 			if tc.op == "move" {
 				reason = "the MCP client is turned off; " + a.inBoth()
+			}
+			if tc.name == "not created" {
+				reason += a.aliases[0]
 			}
 			if p.Status != tc.status || p.LastError != reason {
 				t.Errorf("stored %+v, want %s %q", p, tc.status, reason)
@@ -1123,7 +1126,7 @@ func TestStoppedHalfDoneMove(t *testing.T) {
 					want = "the MCP client is turned off; " + a.mayBeInBoth()
 				}
 				writes := a.writes()
-				if p := a.settle(id); p.Status != "withdrawn" || p.LastError != want {
+				if p := a.settle(id); p.Status != "failed" || p.LastError != want {
 					t.Errorf("stored %+v, want %q", p, want)
 				}
 				if got := a.events(); got != [2]int{1, 1} || a.writes() != writes {
@@ -1140,7 +1143,7 @@ func TestMoveKeepsTheOriginalWhenTheCopyIsDeleted(t *testing.T) {
 	for name, tc := range map[string]struct {
 		disabled     bool
 		status, says string
-	}{"client on": {status: "stale", says: "the event is still in "}, "client off": {true, "withdrawn", "nothing changed"}} {
+	}{"client on": {status: "stale", says: "the event is still in "}, "client off": {true, "failed", "the event may be in both calendars"}} {
 		t.Run(name, func(t *testing.T) {
 			a := newAgency(t, "Google")
 			g := a.google.events

@@ -237,6 +237,22 @@ describe('a decision that is answered late', () => {
     expect(s.sent).toHaveLength(1)
   })
 
+  it('enables Approve again when the decision fails after coming back', async () => {
+    const s = await approveLunch()
+    await s.leave()
+    await s.enter()
+    fireEvent.click(await screen.findByRole('button', { name: /Lunch/ }))
+    await shown('Lunch')
+    // Changed meanwhile, so the decision on its way is refused.
+    s.queue.find((p) => p.id === 'p1')!.version++
+    await act(async () => s.release())
+    await s.update()
+    fireEvent.click(await approve())
+    await waitFor(() => expect(s.sent).toHaveLength(2))
+    expect(s.sent[1]).toMatchObject({ route: 'POST /proposals/p1/approve', ifMatch: '"p1-2"' })
+    expect(screen.queryByText(/no longer waits for a decision/)).toBeNull()
+  })
+
   it('sends one decision for a click handled twice', async () => {
     const gate = held()
     const s = start({ late: gate.wait })

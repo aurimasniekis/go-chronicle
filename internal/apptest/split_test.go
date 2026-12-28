@@ -240,7 +240,10 @@ func (s *series) notDivided() string {
 	return fmt.Sprintf("the series in %s is not divided and has no new part", s.aliases[0])
 }
 
-const untouched = "the MCP client is turned off; nothing had changed when Chronicle last looked"
+// madeOrNot is why a change in one step is stopped after an unanswered attempt.
+func (s *series) madeOrNot() string {
+	return "the MCP client is turned off; the change may have been made: check the event in " + s.aliases[0]
+}
 
 // points are the moments an update of this and future occurrences can be
 // interrupted at, with what the calendar holds then.
@@ -313,10 +316,11 @@ func TestInterruptedSplit(t *testing.T) {
 						return
 					}
 					if before == whole {
-						s.check(id, "withdrawn", untouched, whole)
-						return
+						// The unanswered attempt can still be carried out.
+						s.check(id, "failed", "the MCP client is turned off; "+s.mayBeHalf()+retryMakes, whole)
+					} else {
+						s.check(id, "failed", "the MCP client is turned off; "+s.isHalf(), half)
 					}
-					s.check(id, "failed", "the MCP client is turned off; "+s.isHalf(), half)
 					s.retry(id)
 					s.check(id, "applied", "", divided)
 				})
@@ -632,8 +636,8 @@ func TestInterruptedChangeInPlace(t *testing.T) {
 						}
 						s.settle(id)
 						if how == "client off" && !made {
-							s.check(id, "withdrawn", untouched, whole)
-							return
+							s.check(id, "failed", s.madeOrNot(), whole)
+							s.retry(id)
 						}
 						s.check(id, "applied", "", op.wants)
 					})

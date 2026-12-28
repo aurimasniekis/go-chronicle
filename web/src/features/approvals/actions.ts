@@ -13,7 +13,7 @@ function outcome(p: Proposal, d: Decision): [string, 'success' | 'error' | 'info
   if (d.kind === 'reject') return [`${n} was rejected.`, 'success']
   if (d.kind === 'withdraw') {
     if (p.status === 'withdrawn') return [`${n} was withdrawn and is not written.`, 'success']
-    if (p.status === 'failed') return [`${n} was not written: ${p.last_error}.`, 'error']
+    if (p.status === 'failed') return [`${n} was withdrawn, but an earlier attempt may have reached the calendar: ${p.last_error}.`, 'error']
   }
   switch (p.status) {
     case 'applied':

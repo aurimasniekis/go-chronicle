@@ -256,18 +256,75 @@ func (s *Service) abandonCreate(ctx context.Context, p Proposal, to Status, reas
 			}
 			return s.Get(ctx, p.ID)
 		case unknown:
-			reason += "; the event may be in " + cal.Alias
+			if may := "the event may be in " + cal.Alias; !strings.Contains(reason, may) {
+				reason += "; " + may
+			}
 		}
 	}
 	return s.finish(ctx, p, to, reason, nil)
 }
 
+// mayBeLeft tells what is known after earlier attempts of a change that is ended
+// without another one: the warning that the last of them ended with, and what
+// may be there. "" when none was made.
+func (s *Service) mayBeLeft(ctx context.Context, q querier, p Proposal, found held) (string, error) {
+	if tried, err := attempted(ctx, q, p, ""); err != nil || !tried {
+		return "", err
+	}
+	warned, err := lastWarning(ctx, q, p)
+	if err != nil {
+		return "", err
+	}
+	there, err := s.left(ctx, q, p, found)
+	if err != nil {
+		return "", err
+	}
+	switch {
+	case there != "":
+	case splits(p.Operation, p.Scope):
+		there = mayBeHalfSplit(p)
+	case p.Operation == OpMove:
+		there = mayBeInBoth(p.Calendar, p.Target)
+	case p.Operation == OpCreate:
+		there = "the event may be in " + p.Calendar
+	default:
+		there = "the change may have been made: check the event in " + p.Calendar
+	}
+	if warned == "" {
+		return there, nil
+	}
+	kept := "an earlier attempt: " + warned
+	// A split that the warning already speaks of is not told of twice.
+	if strings.Contains(warned, there) || splits(p.Operation, p.Scope) && (strings.Contains(warned, halfSplit(p)) || strings.Contains(warned, mayBeHalfSplit(p))) {
+		return kept, nil
+	}
+	return kept + "; " + there, nil
+}
+
+// lastWarning is the reason that the last attempt of p ended as failed with, ""
+// when it has not. What was recorded after that ending, such as a withdrawal of
+// a retry, is not the attempt's.
+func lastWarning(ctx context.Context, q querier, p Proposal) (string, error) {
+	var warned string
+	err := q.QueryRowContext(ctx, `SELECT COALESCE(json_extract(details, '$.reason'), '') FROM proposal_history
+		WHERE proposal_id = ? AND action = 'failed'
+		AND id > (SELECT MAX(id) FROM proposal_history WHERE proposal_id = ? AND action = 'applying')
+		ORDER BY id LIMIT 1`, p.ID, p.ID).Scan(&warned)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return strings.TrimSuffix(warned, "; "+retryMakesPart), err
+}
+
+// querier is the store's reader or a transaction.
+type querier interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
 // left tells what an earlier attempt with two steps has left: the old series of a
 // split without its new part, or where the event of an unfinished move is, when an
 // attempt has or may have made the copy; else "".
-func (s *Service) left(ctx context.Context, q interface {
-	QueryRowContext(context.Context, string, ...any) *sql.Row
-}, p Proposal, found held) (string, error) {
+func (s *Service) left(ctx context.Context, q querier, p Proposal, found held) (string, error) {
 	if found.half() {
 		return halfSplit(p), nil
 	}
@@ -291,9 +348,7 @@ func (s *Service) left(ctx context.Context, q interface {
 
 // attempted tells whether an attempt other than the execution except has been
 // made to write p.
-func attempted(ctx context.Context, q interface {
-	QueryRowContext(context.Context, string, ...any) *sql.Row
-}, p Proposal, except string) (tried bool, err error) {
+func attempted(ctx context.Context, q querier, p Proposal, except string) (tried bool, err error) {
 	err = q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM change_executions WHERE proposal_id = ? AND id <> ?)`, p.ID, except).Scan(&tried)
 	return tried, err
 }
@@ -345,14 +400,7 @@ func (s *Service) readOccurrence(ctx context.Context, p *Proposal, pl *plan) (en
 	}
 	// unread: the occurrence cannot be read for now.
 	unread := func(cause error) (bool, error) {
-		late := "not written: the occurrence could not be read: " + cause.Error()
-		tried, err := attempted(ctx, s.st.Read(), *p, "")
-		if err != nil {
-			return false, err
-		}
-		if tried {
-			late += "; the change may have been made: check the event in " + pl.cal.Alias
-		}
+		late := "the occurrence could not be read: " + cause.Error()
 		s.log.Warn("reading an occurrence", "proposal", p.ID, "error", cause)
 		*p, err = s.waitFor(ctx, *p, "the occurrence can be read in "+pl.cal.Alias, late)
 		return true, err
@@ -425,7 +473,7 @@ func overwrites(op string, pl *plan, now *calendar.Event) bool {
 
 // begin marks the proposal applying and writes the execution row before the
 // provider is called, so a crash leaves a trace to reconcile. A change that is
-// to be stopped becomes withdrawn instead, or failed when half of it is made.
+// to be stopped becomes withdrawn instead, or failed after an earlier attempt.
 func (s *Service) begin(ctx context.Context, p Proposal, pl *plan, found held) (string, error) {
 	execID, err := ulid.NewPrefixed("exe")
 	if err != nil {
@@ -449,12 +497,12 @@ func (s *Service) begin(ctx context.Context, p Proposal, pl *plan, found held) (
 		clientID = p.ClientID
 	}
 	return execID, s.st.Tx(ctx, "proposal.applying", func(tx *sqlitedb.Tx) error {
-		if ended, err := s.stopped(ctx, tx, p, pl, found); err != nil {
+		if ended, tried, err := s.stopped(ctx, tx, p, pl, found); err != nil {
 			return err
 		} else if ended != nil {
 			to := Withdrawn
-			if found.half() {
-				// Occurrences are missing: a person can have them written.
+			if tried {
+				// A person can retry it, which looks for what is there.
 				to = Failed
 			}
 			return s.finishTx(ctx, tx, p, to, ended.Message, ended.Reason, System)
@@ -481,40 +529,32 @@ func (s *Service) begin(ctx context.Context, p Proposal, pl *plan, found held) (
 
 // stopped tells why an approved change is not written, as stored in tx: only
 // the policy approved it, and the client may not have it written any more. nil:
-// it is written.
-func (s *Service) stopped(ctx context.Context, tx *sqlitedb.Tx, p Proposal, pl *plan, found held) (*clients.Ended, error) {
+// it is written. tried: an earlier attempt may have reached the calendar, and
+// the reason says what may be there.
+func (s *Service) stopped(ctx context.Context, tx *sqlitedb.Tx, p Proposal, pl *plan, found held) (*clients.Ended, bool, error) {
 	if p.ClientID == "" || p.DecidedBy != policyApproval {
-		return nil, nil
+		return nil, false, nil
 	}
 	ended, err := s.clients.EndedTx(ctx, tx, p.ClientID, p.tokenID, toolFor[p.Operation])
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if ended == nil {
 		d, _, err := s.decideTx(ctx, tx, p.Request, pl, p.ClientID, len(p.Conflicts) > 0)
 		if err != nil || d.Outcome == policy.Apply {
-			return nil, err
+			return nil, false, err
 		}
 		ended = &clients.Ended{Reason: "calendar_access", Message: "the calendar's policy does not approve it: " + d.Reason}
 	}
-	kept, err := s.left(ctx, tx, p, found)
+	kept, err := s.mayBeLeft(ctx, tx, p, found)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	if kept == "" {
+	tried := kept != ""
+	if !tried {
 		kept = "nothing changed"
-		if p.Operation == OpCreate || splits(p.Operation, p.Scope) || changesInPlace(p.Operation, p.Scope) {
-			// An attempt that went unanswered can still be carried out.
-			tried, err := attempted(ctx, tx, p, "")
-			if err != nil {
-				return nil, err
-			}
-			if tried {
-				kept = "nothing had changed when Chronicle last looked"
-			}
-		}
 	}
-	return &clients.Ended{Reason: ended.Reason, Message: ended.Message + "; " + kept}, nil
+	return &clients.Ended{Reason: ended.Reason, Message: ended.Message + "; " + kept}, tried, nil
 }
 
 func (s *Service) provider(ctx context.Context, cal catalog.Calendar) (provider.Provider, error) {

@@ -57,8 +57,9 @@ generated from Conventional Commits by the release workflow.
   the audit log records `change.refused`.
 - A change that only the calendar's policy approved is checked again right before it is written: the client and its
   token have to work, the client has to have the tool, and the policy has to approve the change for this client.
-  Otherwise it ends as `withdrawn` with the reason, and the audit log records `proposal.withdrawn`. A change that a
-  person approved, or retried after it failed, is written.
+  Otherwise it ends as `withdrawn` with the reason, and the audit log records `proposal.withdrawn`; after an earlier
+  attempt that may have reached the calendar it ends `failed`, says what may be there and can be retried. A change that
+  a person approved, or retried after it failed, is written.
 - A change whose outcome at the provider is unknown is written again when the provider has no trace of it, while other
   work on that calendar goes on.
 - A move whose copy is deleted at Google before the original is deleted keeps the original.
@@ -83,7 +84,8 @@ generated from Conventional Commits by the release workflow.
   change ends `stale` and says so.
 - A change of an event waits while another change of the same event is `applying`, and is then checked against what is
   stored. It stays `approved` with the reason, for an hour at most for each change it waits for. A person's retry, and
-  changes of the original or the copy of a move, wait in the same way. A person can withdraw a change that waits.
+  changes of the original or the copy of a move, wait in the same way. A person can withdraw a change that waits; one
+  with an earlier attempt ends `failed` with what may be there, and can be retried.
 - The reason of a half-made change that can be retried says that a retry creates the missing part, so it must not also
   be created by hand.
 - A create in a calendar that no longer exists at the CalDAV server ends `failed` at once.

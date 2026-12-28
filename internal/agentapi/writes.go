@@ -151,16 +151,16 @@ func (a *api) target(ctx context.Context, c clients.Client, ref string) (string,
 
 // PatchInput changes fields of an event; leave out what stays.
 type PatchInput struct {
-	Title        *string              `json:"title,omitempty" maxLength:"1024"`
-	Description  *string              `json:"description,omitempty" maxLength:"65536"`
-	Location     *string              `json:"location,omitempty" maxLength:"2048"`
-	Start        *calendar.EventTime  `json:"start,omitempty" doc:"A new start without an end keeps the duration"`
-	End          *calendar.EventTime  `json:"end,omitempty"`
-	Attendees    *[]calendar.Attendee `json:"attendees,omitempty" doc:"The full new guest list"`
-	Visibility   *string              `json:"visibility,omitempty" enum:"default,public,private,confidential"`
-	Transparency *string              `json:"transparency,omitempty" enum:"opaque,transparent"`
-	Recurrence   *[]string            `json:"recurrence,omitempty" doc:"Only with scope entire_series"`
-	Reminders    *calendar.Reminders  `json:"reminders,omitempty"`
+	Title        *string             `json:"title,omitempty" maxLength:"1024"`
+	Description  *string             `json:"description,omitempty" maxLength:"65536"`
+	Location     *string             `json:"location,omitempty" maxLength:"2048"`
+	Start        *calendar.EventTime `json:"start,omitempty" doc:"A new start without an end keeps the duration"`
+	End          *calendar.EventTime `json:"end,omitempty"`
+	Attendees    *[]proposals.Guest  `json:"attendees,omitempty" doc:"The full new guest list. Of a guest who is on the event, what is left out stays"`
+	Visibility   *string             `json:"visibility,omitempty" enum:"default,public,private,confidential"`
+	Transparency *string             `json:"transparency,omitempty" enum:"opaque,transparent"`
+	Recurrence   *[]string           `json:"recurrence,omitempty" doc:"Only with scope entire_series"`
+	Reminders    *calendar.Reminders `json:"reminders,omitempty"`
 }
 
 func (p PatchInput) patch() *proposals.Patch {

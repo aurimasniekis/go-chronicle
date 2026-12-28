@@ -153,11 +153,13 @@ type Provider interface {
 	Sync(ctx context.Context, req SyncRequest) (SyncResult, error)
 	// Get reads one object, or returns an error of kind NotFound.
 	Get(ctx context.Context, calendarID, ref string) (*Object, error)
-	// Find reads the object a create with this NewID made, if any: how an
-	// uncertain create is reconciled. It returns nil, nil when none exists.
-	Find(ctx context.Context, calendarID, newID string) (*Object, error)
-	// NewRef is the ref of the object a create with this NewID makes.
+	// NewRef is the ref of the object a create with this NewID makes: where an
+	// uncertain create is looked for.
 	NewRef(calendarID, newID string) string
+	// OccurrenceRef is the ref of one occurrence of the series at ref, or of
+	// the occurrence itself, where an occurrence is an object of its own. ""
+	// when it is part of the object of its series.
+	OccurrenceRef(ref, recurrenceID string) string
 	// Locate reads one object, and returns nil, nil only when it is known not
 	// to exist: the calendar can be read at that moment and does not hold it.
 	// Any error means that the provider cannot tell. Not finding the object

@@ -2073,6 +2073,15 @@ export interface components {
             start_at: string;
             title: string;
         };
+        ProposalsGuest: {
+            email: string;
+            name?: string;
+            optional?: boolean;
+            organizer?: boolean;
+            resource?: boolean;
+            response?: string;
+            self?: boolean;
+        };
         ProposalsHistoryEntry: {
             action: string;
             actor: components["schemas"]["ProposalsActor"];
@@ -2083,7 +2092,7 @@ export interface components {
             };
         };
         ProposalsPatch: {
-            attendees?: components["schemas"]["CalendarAttendee"][];
+            attendees?: components["schemas"]["ProposalsGuest"][];
             description?: string;
             end?: components["schemas"]["CalendarEventTime"];
             location?: string;

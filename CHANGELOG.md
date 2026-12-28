@@ -102,6 +102,23 @@ generated from Conventional Commits by the release workflow.
   stored roles.
 - Issuing, renaming, expiring or revoking an MCP client token, and deleting a client, takes effect only together with
   its audit entry; if the entry cannot be written, the request fails and changes nothing.
+- A create whose answer was lost is sent again only when its calendar can be read without the event. While it cannot,
+  the proposal stays `applying`; an hour after the last attempt it ends `failed` and says that the event may be there.
+  A retry uses the same event ID.
+- A create that a provider answers with an error is `applied` when the event is there. It ends `failed` or `stale`
+  only when the event is not there or the only request was refused; while Chronicle cannot tell, it stays `applying`.
+- One occurrence at Google is read before it is changed and written on the condition of its ETag. After a lost answer
+  Chronicle asks about that occurrence: a change that was made is not made again, and a newer one is not replaced.
+  When Chronicle has no stored version of the occurrence and it differs from what the change was planned from, the
+  change ends `stale`. While it cannot be read, the change stays `approved` for an hour at most.
+- In the `attendees` of an update, what is left out of a guest who stays is kept, `optional` included.
+- A guest list that removes, adds or changes one of several guests sharing an address is refused: change those in the
+  calendar app. Other changes of the list keep each of them.
+- An update is not refused because a guest who is on the event already has an address without `@`.
+- Line endings (LF, CRLF, CR) in titles, descriptions and locations are compared as equal and written to CalDAV as line
+  breaks.
+- A Google calendar with the role `writerWithoutPrivateAccess` counts as readable.
+- While the database cannot be read, an unfinished change stays `applying` and is asked about again.
 
 ### Fixed
 

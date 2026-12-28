@@ -941,7 +941,7 @@ func TestUnknownOutcomeOfADisabledClient(t *testing.T) {
 		first, second  int
 	}{
 		{"created", "create", http.MethodPost, true, "applied", "", 2, 0},
-		{"not created", "create", http.MethodPost, false, "withdrawn", "the MCP client is turned off; nothing changed", 1, 0},
+		{"not created", "create", http.MethodPost, false, "withdrawn", "the MCP client is turned off; nothing had changed when Chronicle last looked", 1, 0},
 		{"copied, original not deleted", "move", http.MethodDelete, false, "withdrawn", "", 1, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -409,17 +409,11 @@ func (c *Client) Get(ctx context.Context, _, ref string) (*provider.Object, erro
 	return &obj, nil
 }
 
-// Find reads the object a create with newID made.
-func (c *Client) Find(ctx context.Context, calendarID, newID string) (*provider.Object, error) {
-	obj, err := c.Get(ctx, calendarID, objectPath(calendarID, newID))
-	if provider.KindOf(err) == provider.KindNotFound {
-		return nil, nil
-	}
-	return obj, err
-}
-
 // NewRef is the path a create writes to.
 func (c *Client) NewRef(calendarID, newID string) string { return objectPath(calendarID, newID) }
+
+// OccurrenceRef is "": an object holds its series and every occurrence of it.
+func (c *Client) OccurrenceRef(_, _ string) string { return "" }
 
 // Locate reads one object, nil when the server lists the calendar without it.
 func (c *Client) Locate(ctx context.Context, calendarID, ref string) (*provider.Object, error) {

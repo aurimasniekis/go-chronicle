@@ -209,17 +209,16 @@ func (c *Client) Get(ctx context.Context, calendarID, ref string) (*provider.Obj
 	return &obj, nil
 }
 
-// Find reads the event a create with newID made, or nil.
-func (c *Client) Find(ctx context.Context, calendarID, newID string) (*provider.Object, error) {
-	obj, err := c.Get(ctx, calendarID, newID)
-	if provider.KindOf(err) == provider.KindNotFound {
-		return nil, nil
-	}
-	return obj, err
-}
-
 // NewRef is the ID a create asks for.
 func (c *Client) NewRef(_, newID string) string { return newID }
+
+// OccurrenceRef is the ID of the instance.
+func (c *Client) OccurrenceRef(ref, recurrenceID string) string {
+	if strings.HasSuffix(ref, instanceID("", recurrenceID)) {
+		return ref
+	}
+	return instanceID(ref, recurrenceID)
+}
 
 // Locate reads one event, nil when it is deleted: Google keeps it as cancelled
 // or does not find it in a calendar whose events the account can read.
@@ -231,7 +230,7 @@ func (c *Client) Locate(ctx context.Context, calendarID, ref string) (*provider.
 			return nil, classify(lerr, false)
 		}
 		switch list.AccessRole {
-		case "owner", "writer", "reader":
+		case "owner", "writer", "writerWithoutPrivateAccess", "reader":
 		default:
 			return nil, provider.Errorf(provider.KindForbidden, "the account may not be able to read the events of the calendar")
 		}
@@ -457,8 +456,11 @@ func (c *Client) delete(ctx context.Context, m provider.Mutation) (provider.Resu
 		}
 		return provider.Result{Deleted: []string{seriesID}}, nil
 	case calendar.ScopeThisOccurrence:
-		id := instanceID(seriesID, m.RecurrenceID)
-		ev, err := c.patch(ctx, m, id, "", &gcal.Event{Status: calendar.StatusCancelled})
+		id, etag := instanceID(seriesID, m.RecurrenceID), ""
+		if len(m.Target.Events) > 0 && m.Target.Events[0].RecurrenceID == m.RecurrenceID {
+			id, etag = m.Target.Ref, m.Target.ETag
+		}
+		ev, err := c.patch(ctx, m, id, etag, &gcal.Event{Status: calendar.StatusCancelled})
 		if err != nil {
 			return provider.Result{}, err
 		}

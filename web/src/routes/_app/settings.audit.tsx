@@ -18,6 +18,7 @@ import { auditQuery } from '@/lib/api/queries'
 import type { AuditEvent } from '@/lib/api/types'
 import { formatCount, formatDateTime } from '@/lib/format'
 import { requirePermission } from '@/lib/require'
+import { idFrom } from '@/lib/utils'
 
 const OUTCOMES = ['success', 'failure', 'denied'] as const
 const DAY = 86_400_000
@@ -132,12 +133,12 @@ function Audit() {
           </NativeSelect>
           {search.actor && (
             <Chip onRemove={() => set({ actor: undefined })} removeLabel="actor filter">
-              Actor {rows?.find((e) => e.actor?.id === search.actor)?.actor?.name ?? search.actor}
+              Actor {rows?.find((e) => e.actor?.id === search.actor)?.actor?.name ?? idFrom(search.actor) ?? '(unknown)'}
             </Chip>
           )}
           {search.target && (
             <Chip onRemove={() => set({ target: undefined })} removeLabel="target filter">
-              Target {rows?.find((e) => e.target?.id === search.target)?.target?.name || search.target}
+              Target {rows?.find((e) => e.target?.id === search.target)?.target?.name || (idFrom(search.target) ?? '(unknown)')}
             </Chip>
           )}
           {filtered && (

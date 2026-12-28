@@ -60,9 +60,16 @@ test('A refused Google connection says why on the calendars page', async ({ page
   await page.getByLabel('Username').fill(viewer.username)
   await page.getByLabel('Password').fill(viewer.password)
   await page.getByRole('button', { name: 'Sign in', exact: true }).click()
-  await expect(page.getByText('Google did not connect: you were signed out; connect the account again')).toBeVisible()
+  await expect(page.getByText('Google did not connect: you were signed out. Connect the account again.')).toBeVisible()
 
   await page.goto(callback)
   await expect(page.getByText('Google did not connect: this needs the permission accounts:manage')).toBeVisible()
+  await expect(page).toHaveURL(/\/calendars$/)
+
+  // Declined at Google, as someone who may connect accounts.
+  await page.context().clearCookies()
+  await signIn(page)
+  await page.goto('/api/v1/accounts/google/callback?error=access_denied&state=invented')
+  await expect(page.getByText('Google did not connect: access was declined at Google.')).toBeVisible()
   await expect(page).toHaveURL(/\/calendars$/)
 })

@@ -719,16 +719,15 @@ func TestAccessEndsDuringAProviderRequest(t *testing.T) {
 				t.Helper()
 				to := client.NoRedirects().Want(http.StatusSeeOther, "GET", callback, nil, nil).Get("Location")
 				dest, err := url.Parse(to)
-				if err != nil || dest.Host != "" || dest.Path != "/calendars" || !strings.Contains(dest.Query().Get("google_error"), want) {
-					t.Errorf("sent to %q, want google_error with %q", to, want)
+				if err != nil || dest.Host != "" || dest.Path != "/calendars" || dest.Query().Get("google_error") != want {
+					t.Errorf("sent to %q, want google_error %q", to, want)
 				}
 			}
-			want := map[string]string{"session_ended": "renewed or ended", "account_disabled": "disabled", "permission_missing": "accounts:manage"}
-			returns(c.browser, want[l.reason])
+			returns(c.browser, l.reason)
 			if accounts(d) != "" || d.sent() != 0 || len(d.refusals()) != 1 {
 				t.Errorf("accounts %q, %d sent, %d refusals", accounts(d), d.sent(), len(d.refusals()))
 			}
-			returns(d.Anonymous(), "you were signed out")
+			returns(d.Anonymous(), "signed_out")
 		})
 		t.Run("CalDAV/"+l.name, func(t *testing.T) {
 			d := newDesk(t)

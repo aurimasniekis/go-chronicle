@@ -347,7 +347,7 @@ func (a *App) routes(info buildinfo.Info) error {
 	api := http.NewServeMux()
 	a.API = ops.Mount(api, info.Version)
 	api.Handle("GET "+httpapi.Prefix+"/changes", httpapi.SignedIn().Guard(a.changes()))
-	api.Handle("GET "+connector.CallbackPath, httpapi.GoogleCallback(a.Connector))
+	api.Handle("GET "+connector.CallbackPath, httpapi.GoogleCallback(a.Connector, a.log))
 
 	authed := a.authenticate(api)
 

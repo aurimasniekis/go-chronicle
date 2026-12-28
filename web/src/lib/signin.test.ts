@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { safeNext, ssoErrorText, ssoHref, stepFor } from './signin'
+import { googleErrorText, safeNext, ssoErrorText, ssoHref, stepFor } from './signin'
 
 describe('safeNext', () => {
   it.each(['/', '/runs?status=failed&page=2', '/tasks/parse-feed/runs/11#output', '/settings/users'])('keeps %s', (p) => expect(safeNext(p)).toBe(p))
@@ -26,4 +26,13 @@ it('builds single sign-on links with a safe target', () => {
   expect(ssoHref('corp', '//evil.example')).toBe('/api/v1/auth/sso/corp/start?next=%2F')
   expect(ssoErrorText(undefined)).toBeUndefined()
   expect(ssoErrorText('something_new')).toMatch(/failed/)
+})
+
+it('shows its own sentence for a code from an address, never the text', () => {
+  expect(googleErrorText('denied')).toContain('declined at Google')
+  expect(googleErrorText('session_ended')).toContain('Connect the account again')
+  for (const code of ['Call 000 to restore access', 'constructor', '__proto__']) {
+    expect(googleErrorText(code)).toBe('Google did not connect: something went wrong. Connect the account again.')
+    expect(ssoErrorText(code)).toBe('Single sign-on failed. Try again.')
+  }
 })

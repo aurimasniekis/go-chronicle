@@ -385,6 +385,32 @@ func (c *Connector) StartGoogle(ctx context.Context, userID, sessionID, client s
 	return cfg.AuthCodeURL(state, oauth2.AccessTypeOffline, oauth2.ApprovalForce, oauth2.S256ChallengeOption(verifier)), nil
 }
 
+// GoogleError is why connecting a Google account failed, with the code the
+// calendars page shows a sentence for.
+type GoogleError struct {
+	Code string
+	Err  error
+}
+
+func (e *GoogleError) Error() string { return e.Err.Error() }
+
+// Unwrap returns the cause.
+func (e *GoogleError) Unwrap() error { return e.Err }
+
+func googleError(reason string, code apperr.Code, format string, args ...any) error {
+	return &GoogleError{Code: reason, Err: apperr.New(code, format, args...)}
+}
+
+// CancelGoogle ends a sign-in that Google answered with an error: its state
+// can't be used again. A state of another session stays.
+func (c *Connector) CancelGoogle(ctx context.Context, userID, sessionID, state string) error {
+	return c.st.Tx(ctx, "oauth.cancel", func(tx *sqlitedb.Tx) error {
+		_, err := tx.ExecContext(ctx, `DELETE FROM oauth_states WHERE state_hash = ? AND user_id = ? AND session_id = ?`,
+			stateHash(state), userID, sessionID)
+		return err
+	})
+}
+
 // FinishGoogle completes the connection with the code Google returned.
 func (c *Connector) FinishGoogle(ctx context.Context, userID, sessionID, state, code string) (catalog.Account, error) {
 	var owner, session, client string
@@ -394,7 +420,11 @@ func (c *Connector) FinishGoogle(ctx context.Context, userID, sessionID, state, 
 		err := tx.QueryRowContext(ctx, `SELECT user_id, session_id, verifier, google_client, expires_at FROM oauth_states WHERE state_hash = ?`,
 			stateHash(state)).Scan(&owner, &session, &sealed, &client, &expires)
 		if err != nil {
-			return apperr.New(apperr.CodeInvalid, "the sign-in with Google is unknown or was already used; start again")
+			return googleError("expired", apperr.CodeInvalid, "the sign-in with Google is unknown or was already used; start again")
+		}
+		// Another session can't use up the state.
+		if owner != userID || session != sessionID {
+			return googleError("expired", apperr.CodeForbidden, "the sign-in with Google was started in another session")
 		}
 		_, err = tx.ExecContext(ctx, `DELETE FROM oauth_states WHERE state_hash = ?`, stateHash(state))
 		return err
@@ -402,11 +432,8 @@ func (c *Connector) FinishGoogle(ctx context.Context, userID, sessionID, state, 
 	if err != nil {
 		return catalog.Account{}, err
 	}
-	if owner != userID || session != sessionID {
-		return catalog.Account{}, apperr.New(apperr.CodeForbidden, "the sign-in with Google was started in another session")
-	}
 	if time.Now().UnixMilli() > expires {
-		return catalog.Account{}, apperr.New(apperr.CodeInvalid, "the sign-in with Google took too long; start again")
+		return catalog.Account{}, googleError("expired", apperr.CodeInvalid, "the sign-in with Google took too long; start again")
 	}
 	verifier, err := c.st.Keys.Open(store.KeySecret, []byte("oauth:"+stateHash(state)), sealed)
 	if err != nil {
@@ -415,27 +442,27 @@ func (c *Connector) FinishGoogle(ctx context.Context, userID, sessionID, state, 
 	// The code is exchanged with the client the sign-in was started with.
 	cfg, g, err := c.oauthConfig(ctx, client)
 	if errors.As(err, new(unknownClientError)) {
-		return catalog.Account{}, apperr.New(apperr.CodeConflict, "the Google client was removed while you were signing in; start again")
+		return catalog.Account{}, googleError("client", apperr.CodeConflict, "the Google client was removed while you were signing in; start again")
 	}
 	if err != nil {
-		return catalog.Account{}, err
+		return catalog.Account{}, &GoogleError{Code: "client", Err: err}
 	}
 	xctx := context.WithValue(ctx, oauth2.HTTPClient, c.GoogleHTTP)
 	tok, err := cfg.Exchange(xctx, code, oauth2.VerifierOption(string(verifier)))
 	if err != nil {
 		var re *oauth2.RetrieveError
 		if errors.As(err, &re) {
-			return catalog.Account{}, apperr.New(apperr.CodeInvalid, "Google refused the authorization: %s", re.ErrorCode)
+			return catalog.Account{}, googleError("refused", apperr.CodeInvalid, "Google refused the authorization: %s", re.ErrorCode)
 		}
-		return catalog.Account{}, apperr.New(apperr.CodeUnavailable, "Google could not be reached")
+		return catalog.Account{}, googleError("unavailable", apperr.CodeUnavailable, "Google could not be reached")
 	}
 	if tok.RefreshToken == "" {
-		return catalog.Account{}, apperr.New(apperr.CodeInvalid, "Google returned no refresh token; remove Chronicle's access in your Google account and connect again")
+		return catalog.Account{}, googleError("no_refresh_token", apperr.CodeInvalid, "Google returned no refresh token; remove Chronicle's access in your Google account and connect again")
 	}
 	scopes, _ := tok.Extra("scope").(string)
 	write := g.Write && strings.Contains(scopes, google.ScopeEvents)
 	if scopes != "" && !strings.Contains(scopes, "calendar") {
-		return catalog.Account{}, apperr.New(apperr.CodeInvalid, "Chronicle was not given access to your calendars; allow it on Google's page")
+		return catalog.Account{}, googleError("no_calendar_access", apperr.CodeInvalid, "Chronicle was not given access to your calendars; allow it on Google's page")
 	}
 	cl, err := google.New(context.WithoutCancel(ctx), google.Config{OAuth: cfg, Token: tok, Write: write, APIBase: c.GoogleAPIBase, HTTP: c.GoogleHTTP})
 	if err != nil {
@@ -443,7 +470,7 @@ func (c *Connector) FinishGoogle(ctx context.Context, userID, sessionID, state, 
 	}
 	email, err := cl.PrimaryEmail(ctx)
 	if err != nil {
-		return catalog.Account{}, apperr.New(apperr.CodeUnavailable, "reading the Google account failed: %s", errorMessage(err))
+		return catalog.Account{}, googleError("unavailable", apperr.CodeUnavailable, "reading the Google account failed: %s", errorMessage(err))
 	}
 	stored, _ := json.Marshal(&oauth2.Token{RefreshToken: tok.RefreshToken, TokenType: tok.TokenType}) //nolint:gosec // G117: the refresh token is the credential, stored sealed
 	up, err := c.cat.UpsertAccount(ctx, catalog.NewAccount{

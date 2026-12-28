@@ -24,7 +24,8 @@ import (
 	"github.com/aurimasniekis/go-chronicle/internal/store"
 )
 
-// Origin says how Chronicle came to change an event.
+// Origin says how Chronicle came to change an event. It is about the last change
+// Chronicle wrote; who created the event is its owner, see SetOwner.
 type Origin struct {
 	ClientID   string `json:"client_id,omitempty"`
 	ProposalID string `json:"proposal_id,omitempty"`
@@ -483,6 +484,28 @@ func (s *Store) Rematerialize(ctx context.Context, tx *sqlitedb.Tx, cal catalog.
 		}
 	}
 	return nil
+}
+
+// OwnerColumn selects the owner of the event in row e of calendar_events. An
+// occurrence belongs to the owner of its series.
+const OwnerColumn = `COALESCE((SELECT s.owner FROM calendar_events s WHERE s.calendar_id = e.calendar_id AND s.uid = e.uid AND s.recurrence_id = ''), '')`
+
+// SetOwner stores the MCP client that created an event or series through
+// Chronicle. Syncs and later changes keep it for as long as the event is stored:
+// one that a sync removes and later brings back is a new event without an owner.
+func (s *Store) SetOwner(ctx context.Context, tx *sqlitedb.Tx, eventID, clientID string) error {
+	_, err := tx.ExecContext(ctx, `UPDATE calendar_events SET owner = ? WHERE id = ? AND recurrence_id = ''`, clientID, eventID)
+	return err
+}
+
+// Owner is the MCP client that created an event through Chronicle, as stored in
+// tx: "" when none did, it is not known or the event is not stored.
+func (s *Store) Owner(ctx context.Context, tx *sqlitedb.Tx, eventID string) (owner string, err error) {
+	err = tx.QueryRowContext(ctx, `SELECT `+OwnerColumn+` FROM calendar_events e WHERE e.id = ?`, eventID).Scan(&owner)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return owner, err
 }
 
 // Known returns the stored ETags of a calendar's objects by ref.

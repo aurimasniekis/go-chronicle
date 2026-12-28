@@ -369,6 +369,8 @@ type agency struct {
 	drop    func(calendar int)
 	// repeat turns the first calendar's event into a series there.
 	repeat func()
+	// updates counts the updates of belongs.
+	updates int
 }
 
 // providers are the two ways to set up an agency.

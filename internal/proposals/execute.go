@@ -306,7 +306,6 @@ func (s *Service) begin(ctx context.Context, p Proposal, pl *plan, found held) (
 		ref = pl.object.Ref
 		request["etag"] = pl.object.ETag
 	}
-	reqJSON, _ := json.Marshal(request)
 	var clientID any
 	if p.ClientID != "" {
 		clientID = p.ClientID
@@ -325,6 +324,14 @@ func (s *Service) begin(ctx context.Context, p Proposal, pl *plan, found held) (
 		if err := s.transition(ctx, tx, p, Applying, `last_error = ''`); err != nil {
 			return err
 		}
+		if p.Operation == OpMove || splits(p.Operation, p.Scope) {
+			// Noted now, as a sync can remove the original before the change is
+			// finished.
+			if request["owner"], err = s.ownerOfResult(ctx, tx, p); err != nil {
+				return err
+			}
+		}
+		reqJSON, _ := json.Marshal(request)
 		if _, err := tx.ExecContext(ctx, `INSERT INTO change_executions (id, proposal_id, client_id, calendar_id, operation, provider_ref, state,
 			request, started_at) VALUES (?, ?, ?, ?, ?, ?, 'running', ?, ?)`, execID, p.ID, clientID, pl.cal.ID, p.Operation, ref, string(reqJSON),
 			tx.NowMillis()); err != nil {
@@ -519,7 +526,10 @@ func (s *Service) complete(ctx context.Context, p Proposal, pl *plan, execID str
 	}
 	var eventID string
 	err := s.st.Tx(ctx, "proposal.applied", func(tx *sqlitedb.Tx) error {
-		var err error
+		owner, err := s.ownerOfResult(ctx, tx, p)
+		if err != nil {
+			return err
+		}
 		if eventID, err = s.storeTx(ctx, tx, p, pl, res); err != nil {
 			return err
 		}
@@ -528,7 +538,7 @@ func (s *Service) complete(ctx context.Context, p Proposal, pl *plan, execID str
 			string(result), tx.NowMillis(), execID); err != nil {
 			return err
 		}
-		return s.applied(ctx, tx, p, eventID)
+		return s.applied(ctx, tx, p, eventID, owner)
 	})
 	if err != nil {
 		return p, err
@@ -721,8 +731,33 @@ func (s *Service) warnOfGuests(p *Proposal) {
 	s.log.Warn("guests are missing after a response", "proposal", p.ID, "event", p.Ref)
 }
 
-// applied moves an applying proposal to applied.
-func (s *Service) applied(ctx context.Context, tx *sqlitedb.Tx, p Proposal, eventID string) error {
+// ownerOfResult is the MCP client that the event p makes belongs to: of a create,
+// the one that asked for it; of the copy of a move and the new part of a split, the
+// owner of the original, whoever asked. "" when it is nobody's, or p makes no event.
+// It is read before the original is removed.
+func (s *Service) ownerOfResult(ctx context.Context, tx *sqlitedb.Tx, p Proposal) (owner string, err error) {
+	switch {
+	case p.Operation == OpCreate:
+		return p.ClientID, nil
+	case p.Operation != OpMove && !splits(p.Operation, p.Scope):
+		return "", nil
+	}
+	err = tx.QueryRowContext(ctx, `SELECT request ->> '$.owner' FROM change_executions WHERE proposal_id = ? AND request ->> '$.owner' IS NOT NULL
+		ORDER BY started_at, rowid LIMIT 1`, p.ID).Scan(&owner)
+	if errors.Is(err, sql.ErrNoRows) {
+		return s.events.Owner(ctx, tx, p.EventID)
+	}
+	return owner, err
+}
+
+// applied moves an applying proposal to applied. eventID is the event it made or
+// changed; owner, when set, is who the event it made belongs to.
+func (s *Service) applied(ctx context.Context, tx *sqlitedb.Tx, p Proposal, eventID, owner string) error {
+	if owner != "" {
+		if err := s.events.SetOwner(ctx, tx, eventID, owner); err != nil {
+			return err
+		}
+	}
 	cur, err := s.get(ctx, tx, p.ID)
 	if err != nil {
 		return err
@@ -1030,6 +1065,10 @@ func (s *Service) resolved(ctx context.Context, p Proposal, cal catalog.Calendar
 	also ...func(*sqlitedb.Tx, eventstore.Options) error) error {
 	return s.st.Tx(ctx, "proposal.reconciled", func(tx *sqlitedb.Tx) error {
 		opts := eventstore.Options{Emit: true, Origin: eventstore.Origin{ClientID: p.ClientID, ProposalID: p.ID}, Window: s.Window()}
+		owner, err := s.ownerOfResult(ctx, tx, p)
+		if err != nil {
+			return err
+		}
 		if _, err := s.events.Put(ctx, tx, cal, obj, opts); err != nil {
 			return err
 		}
@@ -1047,7 +1086,7 @@ func (s *Service) resolved(ctx context.Context, p Proposal, cal catalog.Calendar
 			tx.NowMillis(), p.ID); err != nil {
 			return err
 		}
-		return s.applied(ctx, tx, p, eventID)
+		return s.applied(ctx, tx, p, eventID, owner)
 	})
 }
 
@@ -1061,7 +1100,7 @@ func (s *Service) resolvedDelete(ctx context.Context, p Proposal, cal catalog.Ca
 			tx.NowMillis(), p.ID); err != nil {
 			return err
 		}
-		return s.applied(ctx, tx, p, p.EventID)
+		return s.applied(ctx, tx, p, p.EventID, "")
 	})
 }
 

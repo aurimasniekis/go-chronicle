@@ -91,6 +91,11 @@ generated from Conventional Commits by the release workflow.
 - In a move, an event counts as gone only when Google has it as cancelled or its calendar can be read without it. While
   a calendar of an unfinished move cannot be read, the move stays `applying`; an hour after the last attempt it ends
   `failed`, says that the event may be in both calendars, and can be retried.
+- An event belongs to the MCP client that created it through Chronicle, whoever changes, divides or moves it later.
+  `own_events_only` and `created_by_you` go by that; an occurrence belongs to its series' creator. It is checked when a
+  change is stored and, for one that only the policy approved, right before it is written. A database migration takes
+  the creator of existing events from Chronicle's records. Where they do not tell, the event belongs to nobody, and
+  `own_events_only` refuses to change it (docs/mcp.md).
 - Deleting an MCP client revokes every token it has at that moment, and a token is issued only for a client that exists
   when the token is stored.
 - When reading the roles fails after an account changed, Chronicle tries again until the permissions in use follow the

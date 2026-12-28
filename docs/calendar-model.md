@@ -197,8 +197,9 @@ are not taken over.
 In a new guest list (`attendees`), a guest who is already on the event keeps
 their entry at the provider: the answer and name stay when the list leaves them
 out, and so does what Chronicle does not model. `optional` is taken from the
-list. Guests who share an address are matched by name, else in order, and a new
-e-mail address listed twice is added once.
+list. Guests who share an address cannot be changed here, so a list has to leave
+them as they are; each keeps their own entry. A new e-mail address listed twice
+is added once.
 
 Without a recurrence key in the ref, a change to a series is `entire_series`.
 `update_event` with `recurrence` is only meaningful with `entire_series`.

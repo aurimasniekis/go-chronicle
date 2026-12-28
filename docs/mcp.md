@@ -238,9 +238,12 @@ are compared as equal and written to CalDAV as line breaks.
 The `attendees` of `update_event` are the whole new list: a guest who is not in
 it is removed. Of a guest who stays, `name`, `response` and `optional` that are
 left out stay as they are, so an entry with only the address changes nothing
-about them. Guests who share an address are told apart by `name`. A list that
-does not say which of them it means is refused: list each of them with the name
-the event has.
+about them.
+
+Guests who share an address cannot be changed one by one. A list that removes,
+adds or changes one of them is refused before anything is stored: list each of
+them as they are, with the names the event has, or change the guest list in the
+calendar app.
 
 A refused change is an error, not an outcome: `404` when the calendar or
 event is hidden from the client, `403` with the reason otherwise, `422`
@@ -319,7 +322,16 @@ pending ──approve──▶ approved ──▶ applying ──▶ applied
   an error. After a conflict, a "not found" or a server error, Chronicle looks
   at the event: a change that is there is applied. After a server error that
   leaves open whether the change follows, the reason says to check the event. A
-  person's retry looks first, too.
+  person's retry looks first, too. A create ends `failed` or `stale` only when
+  the event is not there, or the provider refused the only request made for it.
+  While Chronicle cannot tell, it stays `applying` as above, and the reason it
+  ends with says that the event may be in the calendar.
+- **The first write of an occurrence at Google.** Chronicle reads the occurrence
+  before it writes it. When it has no stored version of that occurrence, what it
+  reads has to be what the change was planned from: for a delete all of it, for an
+  update the fields it writes. Else the change ends `stale`: propose it again.
+  While the occurrence cannot be read, the change stays `approved` and is tried
+  again; after an hour it ends `failed`.
 - **Expiry.** Pending proposals expire after **Settings → Approvals → Expire
   hours** (default 72; 0 = never), and, with *Expire past* (default on), once
   the start time stored with the proposal has passed.
@@ -445,8 +457,11 @@ version of it; otherwise the same values are written. One occurrence at Google
 is written on the condition of its own ETag, and a retry keeps the ETag of the
 first attempt, so it does not replace a newer change of that occurrence.
 
-Two limits remain:
+Three limits remain:
 
+- A CalDAV server has no trace of a deleted event. A create whose answer was
+  lost, and whose event someone deleted before Chronicle asked about it, is
+  therefore made again.
 - An ETag shows that an event is as it was, not that nobody wrote to it. A
   CalDAV server that derives the ETag from the content, such as Radicale, gives
   an event that someone deleted and restored byte for byte the same ETag: a

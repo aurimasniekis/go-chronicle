@@ -126,74 +126,81 @@ func (a Guest) added() calendar.Attendee {
 }
 
 // guests returns list, the full new guest list, as it applies to the guests on
-// the event: of one who stays, what the list leaves out stays. Guests who
-// share an address are told apart by name; a list that does not say which of
-// them it means is refused. A new e-mail address listed twice is added once.
+// the event: of one who stays, what the list leaves out stays. Guests who share
+// an address cannot be changed one by one, so a list has to leave all of them as
+// they are. A new e-mail address listed twice is added once.
 func guests(now []calendar.Attendee, list []Guest) ([]calendar.Attendee, error) {
-	// match is the guest on the event each entry is about, -1 for none.
-	match := make([]int, len(list))
-	taken := make([]bool, len(now))
-	for i, a := range list {
-		match[i] = -1
-		for j, n := range now {
-			if a.Name != "" && !taken[j] && strings.EqualFold(n.Email, a.Email) && n.Name == a.Name {
-				match[i], taken[j] = j, true
-				break
-			}
-		}
+	on := map[string][]calendar.Attendee{}
+	for _, n := range now {
+		key := strings.ToLower(n.Email)
+		on[key] = append(on[key], n)
 	}
-	for i, a := range list {
-		if match[i] >= 0 {
-			// Guests of one name and address who differ cannot be told apart
-			// by a list that has fewer of them.
-			for j, n := range now {
-				m := now[match[i]]
-				if !taken[j] && strings.EqualFold(n.Email, m.Email) && n.Name == m.Name && n != m {
-					return nil, sharedAddress(a.Email)
-				}
-			}
-			continue
+	listed := map[string][]Guest{}
+	for _, a := range list {
+		key := strings.ToLower(a.Email)
+		listed[key] = append(listed[key], a)
+	}
+	for _, n := range now {
+		key := strings.ToLower(n.Email)
+		if len(on[key]) > 1 && !leaves(on[key], listed[key]) {
+			return nil, sharedAddress(n.Email)
 		}
-		var rest []int
-		for j, n := range now {
-			if !taken[j] && strings.EqualFold(n.Email, a.Email) {
-				rest = append(rest, j)
-			}
-		}
-		if len(rest) == 0 {
-			continue
-		}
-		// Which of them an entry is about does not matter when they are alike,
-		// or when the list keeps them all and says the same of each.
-		alike := !slices.ContainsFunc(rest, func(j int) bool { return now[j] != now[rest[0]] })
-		unnamed, same := 0, true
-		for k, b := range list {
-			if match[k] < 0 && strings.EqualFold(b.Email, a.Email) {
-				unnamed++
-				same = same && !slices.ContainsFunc(rest, func(j int) bool { return b.onto(now[j]) != a.onto(now[j]) })
-			}
-		}
-		if !alike && (!same || unnamed < len(rest)) {
-			return nil, sharedAddress(a.Email)
-		}
-		match[i], taken[rest[0]] = rest[0], true
 	}
 	out := make([]calendar.Attendee, 0, len(list))
-	for i, a := range list {
-		if j := match[i]; j >= 0 {
-			out = append(out, a.onto(now[j]))
-			continue
-		}
-		same := func(n calendar.Attendee) bool { return strings.EqualFold(n.Email, a.Email) }
-		if !strings.Contains(a.Email, "@") || !slices.ContainsFunc(out, same) {
-			out = append(out, a.added())
+	taken := map[string]int{}
+	for _, a := range list {
+		key := strings.ToLower(a.Email)
+		switch there := on[key]; {
+		case len(there) > 1:
+			// In the order of the event, which is how they are compared.
+			out = append(out, there[taken[key]])
+			taken[key]++
+		case len(there) == 1 && taken[key] == 0:
+			out = append(out, a.onto(there[0]))
+			taken[key]++
+		default:
+			same := func(n calendar.Attendee) bool { return strings.EqualFold(n.Email, a.Email) }
+			if !strings.Contains(a.Email, "@") || !slices.ContainsFunc(out, same) {
+				out = append(out, a.added())
+			}
 		}
 	}
 	return out, nil
 }
 
+// leaves tells whether entries list each of the guests once and say nothing that
+// differs from what they are.
+func leaves(there []calendar.Attendee, entries []Guest) bool {
+	if len(there) != len(entries) {
+		return false
+	}
+	// entry is the entry matched with each guest, plus one. An entry can fit
+	// several guests, so an earlier match moves when that makes room.
+	entry := make([]int, len(there))
+	var match func(i int, seen []bool) bool
+	match = func(i int, seen []bool) bool {
+		for j, n := range there {
+			if seen[j] || entries[i].onto(n) != n {
+				continue
+			}
+			seen[j] = true
+			if entry[j] == 0 || match(entry[j]-1, seen) {
+				entry[j] = i + 1
+				return true
+			}
+		}
+		return false
+	}
+	for i := range entries {
+		if !match(i, make([]bool, len(there))) {
+			return false
+		}
+	}
+	return true
+}
+
 func sharedAddress(email string) error {
-	return fmt.Errorf("attendees: several guests share the address %q and the list does not say which of them it means: list each of them with the name the event has", email)
+	return fmt.Errorf("attendees: several guests share the address %q, and they cannot be changed here: list each of them as they are, with their names, or change the guest list in the calendar app", email)
 }
 
 func keepDuration(ev *calendar.Event, start calendar.EventTime, loc *time.Location) (calendar.EventTime, error) {

@@ -19,17 +19,22 @@ func TestGuests(t *testing.T) {
 		list []Guest
 		want []calendar.Attendee // nil: refused
 	}{
-		"by address only":       {[]calendar.Attendee{eve}, []Guest{{Email: "Eve@example.com"}}, []calendar.Attendee{eve}},
-		"made required":         {[]calendar.Attendee{eve}, []Guest{{Email: eve.Email, Optional: &no}}, []calendar.Attendee{optional(eve, false)}},
-		"shared, both by name":  {shared, []Guest{{Email: bob.Email, Name: "Bob"}, {Email: ann.Email, Name: "Ann", Optional: &yes}}, []calendar.Attendee{bob, optional(ann, true)}},
-		"shared, one removed":   {shared, []Guest{{Email: bob.Email, Name: "Bob"}}, []calendar.Attendee{bob}},
-		"shared, both unnamed":  {shared, []Guest{address, address}, shared},
-		"shared, all removed":   {shared, []Guest{}, []calendar.Attendee{}},
-		"shared, one unnamed":   {shared, []Guest{address}, nil},
-		"shared, which one":     {shared, []Guest{address, {Email: ann.Email, Optional: &yes}}, nil},
-		"shared, other name":    {shared, []Guest{{Email: ann.Email, Name: "Cid"}}, nil},
-		"one name, two answers": {[]calendar.Attendee{ann, optional(ann, true)}, []Guest{{Email: ann.Email, Name: "Ann"}}, nil},
-		"a new one twice":       {nil, []Guest{{Email: "new@example.com", Optional: &yes}, {Email: "New@example.com"}}, []calendar.Attendee{{Email: "new@example.com", Optional: true}}},
+		"by address only":         {[]calendar.Attendee{eve}, []Guest{{Email: "Eve@example.com"}}, []calendar.Attendee{eve}},
+		"made required":           {[]calendar.Attendee{eve}, []Guest{{Email: eve.Email, Optional: &no}}, []calendar.Attendee{optional(eve, false)}},
+		"shared, as they are":     {shared, []Guest{{Email: ann.Email, Name: "Ann"}, {Email: bob.Email, Name: "Bob"}}, shared},
+		"shared, reordered":       {shared, []Guest{{Email: bob.Email, Name: "Bob", Optional: &yes}, {Email: ann.Email, Name: "Ann"}}, shared},
+		"shared, both unnamed":    {shared, []Guest{address, address}, shared},
+		"shared, told by role":    {shared, []Guest{address, {Email: ann.Email, Optional: &yes}}, shared},
+		"shared, another changes": {[]calendar.Attendee{ann, bob, eve}, []Guest{address, address}, shared},
+		"shared, one removed":     {shared, []Guest{{Email: bob.Email, Name: "Bob"}}, nil},
+		"shared, one unnamed":     {shared, []Guest{address}, nil},
+		"shared, all removed":     {shared, []Guest{}, nil},
+		"shared, one added":       {shared, []Guest{address, address, address}, nil},
+		"shared, made optional":   {shared, []Guest{{Email: ann.Email, Name: "Ann", Optional: &yes}, {Email: bob.Email, Name: "Bob"}}, nil},
+		"shared, one twice":       {shared, []Guest{{Email: ann.Email, Name: "Ann"}, {Email: ann.Email, Name: "Ann"}}, nil},
+		"shared, other name":      {shared, []Guest{{Email: ann.Email, Name: "Cid"}, address}, nil},
+		"one name, two roles":     {[]calendar.Attendee{ann, optional(ann, true)}, []Guest{{Email: ann.Email, Name: "Ann"}}, nil},
+		"a new one twice":         {nil, []Guest{{Email: "new@example.com", Optional: &yes}, {Email: "New@example.com"}}, []calendar.Attendee{{Email: "new@example.com", Optional: true}}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			got, err := guests(tc.now, tc.list)

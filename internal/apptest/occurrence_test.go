@@ -4,6 +4,7 @@ import (
 	"context"
 	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -151,4 +152,114 @@ func TestUnfinishedDeleteWithAStoreThatCannotBeRead(t *testing.T) {
 	a.unfinished(id)
 	a.settle(id)
 	a.isDeleted(id)
+}
+
+// The first write of an occurrence at Google does not replace what was changed
+// there and not synchronized yet, and needs nothing but that the occurrence is as
+// the change was planned from it.
+func TestFirstWriteOfAnOccurrence(t *testing.T) {
+	change := map[string]map[string]any{"update": {"title": "Renamed"}, "delete": nil}
+	for _, k := range seriesKinds {
+		for op, changes := range change {
+			t.Run(k.name+"/"+op+"/unchanged", func(t *testing.T) {
+				s := invited(t, "Google", k, false)
+				c := s.http(s.agent(), s.on(op, k.key(k.starts(t)[1]), "this_occurrence", changes)).change(t)
+				if p := s.stored(c.Proposal.ID); p.Status != "applied" {
+					t.Errorf("%+v", p)
+				}
+			})
+		}
+	}
+	k := seriesKinds[0]
+	// What Google adds or orders by itself is no change.
+	for _, op := range []string{"update", "delete"} {
+		t.Run(op+"/touched by Google", func(t *testing.T) {
+			s := invited(t, "Google", k, false)
+			key := k.key(k.starts(t)[1])
+			at := "meeting_" + key
+			s.edit(at)
+			s.google.events.set(func() {
+				e := s.google.events.calendars[firstGoogle][at]
+				e["summary"], e["sequence"], e["updated"] = "Meeting", 3, "2026-01-02T10:00:00Z"
+				e["htmlLink"], e["visibility"], e["transparency"] = "https://example.com/event", "default", "opaque"
+				guests := slices.Clone(e["attendees"].([]any))
+				slices.Reverse(guests)
+				e["attendees"] = guests
+			})
+			c := s.http(s.agent(), s.on(op, key, "this_occurrence", change[op])).change(t)
+			if p := s.stored(c.Proposal.ID); p.Status != "applied" {
+				t.Errorf("%+v", p)
+			}
+		})
+	}
+	for _, op := range []string{"update", "delete"} {
+		for field, value := range map[string]any{"summary": "Theirs", "location": "Elsewhere"} {
+			t.Run(op+"/changed "+field, func(t *testing.T) {
+				s := invited(t, "Google", k, false)
+				key := k.key(k.starts(t)[1])
+				at := "meeting_" + key
+				s.edit(at)
+				s.google.events.set(func() {
+					e := s.google.events.calendars[firstGoogle][at]
+					e["summary"] = "Meeting"
+					e[field] = value
+				})
+				writes := s.writes()
+				c := s.http(s.agent(), s.on(op, key, "this_occurrence", change[op])).change(t)
+				p := s.stored(c.Proposal.ID)
+				// An update of the title leaves their location.
+				if op == "update" && field == "location" {
+					if p.Status != "applied" || s.googleField(at, field) != value {
+						t.Errorf("%+v, %v", p, s.googleField(at, field))
+					}
+					return
+				}
+				if p.Status != "stale" || s.writes() != writes || s.googleField(at, field) != value {
+					t.Errorf("%+v, %d writes after %d, %v", p, s.writes(), writes, s.googleField(at, field))
+				}
+			})
+		}
+	}
+}
+
+// An occurrence that cannot be read leaves the change waiting, for an hour at
+// most, and a retry of one that may have been made says so.
+func TestOccurrenceThatCannotBeRead(t *testing.T) {
+	k := seriesKinds[0]
+	t.Run("first attempt", func(t *testing.T) {
+		s := invited(t, "Google", k, false)
+		key := k.key(k.starts(t)[1])
+		g := s.google.events
+		g.set(func() { g.down = true })
+		writes := s.writes()
+		id := s.http(s.agent(), s.on("update", key, "this_occurrence", map[string]any{"title": "Renamed"})).change(t).Proposal.ID
+		if p := s.stored(id); p.Status != "approved" || s.writes() != writes {
+			t.Fatalf("%+v", p)
+		}
+		g.set(func() { g.down = false })
+		if p := s.settle(id); p.Status != "applied" {
+			t.Errorf("%+v", p)
+		}
+	})
+	t.Run("retry", func(t *testing.T) {
+		s, _, id, _ := lostOccurrence(t, "update", true)
+		s.hide(0)
+		s.age(id)
+		if p := s.settle(id); p.Status != "failed" {
+			t.Fatalf("%+v", p)
+		}
+		s.reveal()
+		g := s.google.events
+		g.set(func() { g.down = true })
+		s.admin.Want(http.StatusOK, "POST", "/api/v1/proposals/"+id+"/retry", nil, nil)
+		if p := s.stored(id); p.Status != "approved" {
+			t.Fatalf("%+v", p)
+		}
+		if _, err := s.Store.Write().ExecContext(t.Context(), `UPDATE proposals SET updated_at = 1 WHERE id = ?`, id); err != nil {
+			t.Fatal(err)
+		}
+		if p := s.settle(id); p.Status != "failed" || !strings.Contains(p.LastError, "; the change may have been made: check the event in "+s.aliases[0]) {
+			t.Errorf("%+v", p)
+		}
+	})
 }

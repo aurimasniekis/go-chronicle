@@ -205,7 +205,8 @@ func attendeesTo(in []calendar.Attendee) []*gcal.EventAttendee {
 
 // keepGuests is list, the new guest list, with the entry Google has now for
 // each guest who was on the event before. Only what the change from before to
-// after says about such a guest is written to it.
+// after says about such a guest is written to it. Guests who share an address
+// keep their entries as they are, each told by its name.
 func keepGuests(now, list []*gcal.EventAttendee, before, after []calendar.Attendee) []*gcal.EventAttendee {
 	find := func(in []calendar.Attendee, email string) (calendar.Attendee, bool) {
 		i := slices.IndexFunc(in, func(a calendar.Attendee) bool { return strings.EqualFold(a.Email, email) })
@@ -215,7 +216,27 @@ func keepGuests(now, list []*gcal.EventAttendee, before, after []calendar.Attend
 		return in[i], true
 	}
 	out := slices.Clone(list)
+	taken := make([]bool, len(now))
 	for i, g := range list {
+		if shared(before, g.Email) {
+			// A list leaves them as they are.
+			is := func(named bool) int {
+				for j, n := range now {
+					if !taken[j] && strings.EqualFold(n.Email, g.Email) && (!named || n.DisplayName == g.DisplayName && n.Optional == g.Optional) {
+						return j
+					}
+				}
+				return -1
+			}
+			j := is(true)
+			if j < 0 {
+				j = is(false)
+			}
+			if j >= 0 {
+				out[i], taken[j] = now[j], true
+			}
+			continue
+		}
 		j := slices.IndexFunc(now, func(n *gcal.EventAttendee) bool { return strings.EqualFold(n.Email, g.Email) })
 		if j < 0 {
 			continue
@@ -233,6 +254,17 @@ func keepGuests(now, list []*gcal.EventAttendee, before, after []calendar.Attend
 		out[i] = &kept
 	}
 	return out
+}
+
+// shared tells whether more than one of the guests has the address.
+func shared(in []calendar.Attendee, email string) bool {
+	n := 0
+	for _, a := range in {
+		if strings.EqualFold(a.Email, email) {
+			n++
+		}
+	}
+	return n > 1
 }
 
 func remindersTo(r *calendar.Reminders) *gcal.EventReminders {

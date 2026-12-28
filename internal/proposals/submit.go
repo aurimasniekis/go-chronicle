@@ -1174,6 +1174,25 @@ func keyUsed(ctx context.Context, tx *sqlitedb.Tx, sub Submission) (used bool, e
 	return used, err
 }
 
+// Repeated is the request that the client made with the idempotency key, and
+// false for a key it has not used.
+func (s *Service) Repeated(ctx context.Context, clientID, key string) (Request, bool, error) {
+	var resp string
+	err := s.st.Read().QueryRowContext(ctx, `SELECT response FROM idempotency_records WHERE client_id = ? AND key = ?`, clientID, key).Scan(&resp)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Request{}, false, nil
+	}
+	if err != nil {
+		return Request{}, false, err
+	}
+	var r struct {
+		ProposalID string `json:"proposal_id"`
+	}
+	_ = json.Unmarshal([]byte(resp), &r)
+	p, err := s.Get(ctx, r.ProposalID)
+	return p.Request, err == nil, err
+}
+
 // replay returns the proposal an earlier request with the same idempotency
 // key made.
 func (s *Service) replay(ctx context.Context, clientID, key, hash string) (Proposal, bool, error) {

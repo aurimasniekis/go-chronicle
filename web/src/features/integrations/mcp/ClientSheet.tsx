@@ -434,7 +434,7 @@ function Tokens({ client, manage }: { client: McpClient; manage: boolean }) {
 function EditToken({ client, token, onClose }: { client: McpClient; token: McpToken; onClose: () => void }) {
   const [name, setName] = React.useState(token.name)
   const [ttl, setTtl] = React.useState('keep')
-  // The name the dialog opened with; the token itself follows the list.
+  // The name when the dialog opened: a rename is sent only when the name differs from it.
   const [opened] = React.useState(token.name)
   const renamed = name !== opened
   const save = useAppMutation({

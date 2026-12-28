@@ -225,7 +225,7 @@ is refused) and `synchronous=FULL`. Times are Unix milliseconds in UTC.
 | `accounts` | Provider accounts; credentials sealed; the MCP policy their calendars follow. | 0002, 0007 |
 | `calendars`, `calendar_sync_state` | Calendar configuration and sync state (kept apart so a sync never changes the calendar's version). | 0002 |
 | `calendar_objects` | Provider objects as last read (Google JSON or iCalendar), with ETag. | 0002 |
-| `calendar_events` | Normalized components (single event, series master, override). | 0002 |
+| `calendar_events` | Normalized components (single event, series master, override), with the client that created the event (`owner`) and the last change Chronicle wrote (`origin`). | 0002, 0010 |
 | `calendar_occurrences` | Materialized occurrences. | 0002 |
 | `oauth_states` | In-progress Google connections (hashed state, sealed PKCE verifier). | 0002 |
 | `mcp_clients`, `mcp_grants`, `mcp_account_grants` | MCP clients, per-calendar grants (`none` included) and per-account grants. | 0003, 0007, 0009 |

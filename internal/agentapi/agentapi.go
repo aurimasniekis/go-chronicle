@@ -252,7 +252,7 @@ type EventView struct {
 func eventView(o agenda.Occurrence, a clients.Access, clientID string) EventView {
 	v := EventView{Ref: o.Ref, EventID: o.EventID, RecurrenceID: o.RecurrenceID, Calendar: a.Calendar.Alias, Start: o.Start, End: o.End,
 		StartAt: o.StartAt, EndAt: o.EndAt, AllDay: o.AllDay, Status: o.Status, Busy: o.Busy, Recurring: o.Recurring, Modified: o.Modified,
-		CreatedByYou: clientID != "" && o.Origin.ClientID == clientID}
+		CreatedByYou: clientID != "" && o.Owner == clientID}
 	ev := o.Event
 	if ev.Private() {
 		v.Private = true
@@ -396,7 +396,7 @@ func (a *api) occurrence(ctx context.Context, c clients.Client, ref string) (age
 		}
 		o = agenda.Occurrence{Ref: rec.ID, EventID: rec.ID, CalendarID: rec.CalendarID, Start: rec.Event.Start, End: rec.Event.End,
 			AllDay: rec.Event.AllDay(), Status: rec.Event.Status, Busy: rec.Event.Busy(), Recurring: rec.Event.IsRecurring(), Event: rec.Event,
-			Origin: rec.Origin}
+			Origin: rec.Origin, Owner: rec.Owner}
 		loc, _ := a.zone(ctx)
 		o.StartAt, _ = rec.Event.Start.Instant(loc)
 		o.EndAt, _ = rec.Event.End.Instant(loc)

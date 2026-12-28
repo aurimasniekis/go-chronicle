@@ -134,10 +134,10 @@ and start the previous build.
 Rolling back is not a downgrade. Migrations are not undone by starting an
 earlier build, which refuses to start on a database with a migration it does
 not know: v0.1.1 and earlier after migration 0008 (several Google clients),
-v0.2.1 and earlier after 0009 (creators of MCP clients and webhooks). To roll
-back past one, stop the server and restore a copy
-taken before the upgrade: the snapshot in `snapshots/` next to the database, or
-a backup from `chronicle backup` taken before upgrading (see
+v0.2.1 and earlier after 0009 (creators of MCP clients and webhooks) or 0010
+(the client that created an event). To roll back past one, stop the server and
+restore a copy taken before the upgrade: the snapshot in `snapshots/` next to
+the database, or a backup from `chronicle backup` taken before upgrading (see
 [backup](backup.md#restoring)). Only the three most recent snapshots are kept,
 and whatever was changed after the copy is lost with it, so keep a backup of
 your own before upgrading. That includes access removed since the upgrade: an

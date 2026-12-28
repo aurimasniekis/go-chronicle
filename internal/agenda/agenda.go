@@ -42,6 +42,8 @@ type Occurrence struct {
 	Event calendar.Event `json:"event"`
 	// Origin is set when Chronicle created or changed the event.
 	Origin eventstore.Origin `json:"origin"`
+	// Owner is the MCP client that created the event through Chronicle.
+	Owner string `json:"-"`
 }
 
 // Ref builds an occurrence reference.
@@ -92,7 +94,7 @@ func (a *Agenda) List(ctx context.Context, q Query) ([]Occurrence, error) {
 		q.Limit = 5000
 	}
 	sqlq := `SELECT o.event_id, o.recurrence_id, o.calendar_id, o.start_at, o.end_at, o.all_day, o.start_date, o.end_date, o.status, o.transparent,
-		e.recurring, o.override_id IS NOT NULL, COALESCE(ov.data, e.data), COALESCE(ov.origin, e.origin)
+		e.recurring, o.override_id IS NOT NULL, COALESCE(ov.data, e.data), COALESCE(ov.origin, e.origin), e.owner
 		FROM calendar_occurrences o JOIN calendar_events e ON e.id = o.event_id LEFT JOIN calendar_events ov ON ov.id = o.override_id
 		WHERE o.calendar_id IN (` + placeholders(len(q.CalendarIDs)) + `) AND o.start_at < ? AND (o.end_at > ? OR (o.end_at = o.start_at AND o.start_at >= ?))`
 	args := make([]any, 0, len(q.CalendarIDs)+6)
@@ -124,7 +126,7 @@ func scanOccurrence(r *sql.Rows) (Occurrence, error) {
 	var startDate, endDate, data, origin string
 	var transparent bool
 	if err := r.Scan(&o.EventID, &o.RecurrenceID, &o.CalendarID, &start, &end, &o.AllDay, &startDate, &endDate, &o.Status, &transparent,
-		&o.Recurring, &o.Modified, &data, &origin); err != nil {
+		&o.Recurring, &o.Modified, &data, &origin, &o.Owner); err != nil {
 		return o, err
 	}
 	if err := json.Unmarshal([]byte(data), &o.Event); err != nil {
@@ -163,6 +165,7 @@ type EventRecord struct {
 	Event        calendar.Event    `json:"event"`
 	ContentHash  string            `json:"content_hash"`
 	Origin       eventstore.Origin `json:"origin"`
+	Owner        string            `json:"-"`
 	CreatedAt    time.Time         `json:"created_at"`
 	UpdatedAt    time.Time         `json:"updated_at"`
 	Version      int64             `json:"version"`
@@ -179,8 +182,8 @@ func (a *Agenda) Event(ctx context.Context, id string) (EventRecord, error) {
 	var data, origin string
 	var created, updated int64
 	err := a.st.Read().QueryRowContext(ctx, `SELECT e.id, e.calendar_id, e.object_id, o.etag, e.data, e.content_hash, e.origin, e.created_at, e.updated_at,
-		e.version, e.recurrence_id FROM calendar_events e JOIN calendar_objects o ON o.id = e.object_id WHERE e.id = ?`, id).
-		Scan(&r.ID, &r.CalendarID, &r.ObjectID, &r.ETag, &data, &r.ContentHash, &origin, &created, &updated, &r.Version, &r.RecurrenceID)
+		e.version, e.recurrence_id, `+eventstore.OwnerColumn+` FROM calendar_events e JOIN calendar_objects o ON o.id = e.object_id WHERE e.id = ?`, id).
+		Scan(&r.ID, &r.CalendarID, &r.ObjectID, &r.ETag, &data, &r.ContentHash, &origin, &created, &updated, &r.Version, &r.RecurrenceID, &r.Owner)
 	if errors.Is(err, sql.ErrNoRows) {
 		return r, ErrNotFound
 	}
@@ -214,7 +217,7 @@ func (a *Agenda) Override(ctx context.Context, master EventRecord, recurrenceID 
 func (a *Agenda) Occurrence(ctx context.Context, ref string) (Occurrence, error) {
 	eventID, rid := ParseRef(ref)
 	rows, err := a.st.Read().QueryContext(ctx, `SELECT o.event_id, o.recurrence_id, o.calendar_id, o.start_at, o.end_at, o.all_day, o.start_date,
-		o.end_date, o.status, o.transparent, e.recurring, o.override_id IS NOT NULL, COALESCE(ov.data, e.data), COALESCE(ov.origin, e.origin)
+		o.end_date, o.status, o.transparent, e.recurring, o.override_id IS NOT NULL, COALESCE(ov.data, e.data), COALESCE(ov.origin, e.origin), e.owner
 		FROM calendar_occurrences o JOIN calendar_events e ON e.id = o.event_id LEFT JOIN calendar_events ov ON ov.id = o.override_id
 		WHERE o.event_id = ? AND o.recurrence_id = ?`, eventID, rid)
 	list, err := store.Collect(rows, err, scanOccurrence)

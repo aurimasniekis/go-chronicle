@@ -247,7 +247,7 @@ func (s *Service) resume(ctx context.Context, p Proposal, cal catalog.Calendar, 
 	rec, err := s.agenda.Event(ctx, p.EventID)
 	switch {
 	case err == nil:
-		pl.rec = &rec
+		pl.rec, pl.owner = &rec, rec.Owner
 	case apperr.CodeOf(err) != apperr.CodeNotFound:
 		return nil, err
 	}

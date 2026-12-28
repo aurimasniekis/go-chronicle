@@ -28,7 +28,8 @@ const (
 
 // A database from the last release opens without losing rows, ends up with the
 // schema of a new one, and keeps its audit chain and credentials. MCP clients
-// and webhooks get their creator from its audit log, where it names one.
+// and webhooks get their creator from its audit log, where it names one, and events
+// the client that created them.
 func TestUpgradeFromReleasedDatabase(t *testing.T) {
 	var path string
 	var before map[string]int
@@ -52,6 +53,9 @@ func TestUpgradeFromReleasedDatabase(t *testing.T) {
 	}
 
 	db := openSQLite(t, path)
+	if got := strings.Join(column(t, db, `SELECT id || '=' || owner FROM calendar_events ORDER BY id`), " "); got != "evt_changed= evt_theirs=mcp_01mavdrxfw5kqb6nnyky7d6pse" {
+		t.Errorf("events and their owners: %s", got)
+	}
 	for table, n := range rowCounts(t, db) {
 		if table == "schema_migrations" { // one row more for every migration since
 			delete(before, table)
@@ -112,6 +116,17 @@ func loadReleasedDatabase(t *testing.T, path string) map[string]int {
 	exec(`INSERT INTO mcp_clients (id, slug, name, created_at, updated_at) VALUES ('mcp_unrecorded', 'unrecorded-agent', 'Unrecorded agent', 1, 1)`)
 	exec(`INSERT INTO webhooks (id, slug, name, url, secret, created_at, updated_at)
 		VALUES ('whk_unrecorded', 'unrecorded-hook', 'Unrecorded hook', 'https://hooks.example.com/', x'00', 1, 1)`)
+	// Two events that a client changed last. It created one of them.
+	exec(`INSERT INTO accounts (id, slug, provider, name, enabled, created_at, updated_at) VALUES ('acc_1', 'home', 'caldav', 'Home', 0, 1, 1)`)
+	exec(`INSERT INTO calendars (id, account_id, provider_id, created_at, updated_at) VALUES ('cal_1', 'acc_1', 'home', 1, 1)`)
+	for i, id := range []string{"evt_theirs", "evt_changed"} {
+		op := []string{"create", "update"}[i]
+		exec(`INSERT INTO calendar_objects (id, calendar_id, provider_ref, raw, synced_at) VALUES (?1, 'cal_1', ?1, x'00', 1)`, id)
+		exec(`INSERT INTO calendar_events (id, calendar_id, object_id, uid, start_at, end_at, data, content_hash, origin, created_at, updated_at)
+			VALUES (?1, 'cal_1', ?1, ?1, 1, 1, '{}', '', '{"client_id": "mcp_01mavdrxfw5kqb6nnyky7d6pse"}', 1, 1)`, id)
+		exec(`INSERT INTO proposals (id, number, operation, calendar_id, client_id, requester, status, request, result_event_id, created_at, updated_at)
+			VALUES (?1, ?2, ?1, 'cal_1', 'mcp_01mavdrxfw5kqb6nnyky7d6pse', '{}', 'applied', '{}', ?3, 1, 1)`, op, i+1, id)
+	}
 	now, later := time.Now().UnixMilli(), time.Now().Add(time.Hour).UnixMilli()
 	exec(`UPDATE auth_sessions SET auth_at = ?, created_at = ?, last_seen_at = ?, expires_at = ? WHERE revoked_at = 0`, now, now, now, later)
 	exec(`UPDATE auth_api_tokens SET expires_at = ? WHERE expires_at <> 0`, later)

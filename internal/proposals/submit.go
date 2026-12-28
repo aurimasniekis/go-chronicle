@@ -165,6 +165,8 @@ type plan struct {
 	cal, target catalog.Calendar
 	// rec is the stored event changed (a single event or a series master).
 	rec *agenda.EventRecord
+	// owner is the MCP client that created rec.
+	owner string
 	// object is the provider object of rec.
 	object *provider.Object
 	// before is the provider's Mutation.Before; shown is what the person
@@ -228,7 +230,7 @@ func (s *Service) plan(ctx context.Context, req Request, proposed *calendar.Even
 	if err != nil {
 		return nil, err
 	}
-	pl.rec, pl.object = &rec, obj
+	pl.rec, pl.owner, pl.object = &rec, rec.Owner, obj
 	pl.recurrenceID = rid
 	// named is the occurrence a change of the entire series names.
 	var named *calendar.Event
@@ -579,7 +581,7 @@ func (s *Service) conflicts(ctx context.Context, pl *plan) ([]Conflict, error) {
 func changeOf(req Request, pl *plan, clientID string, conflicts bool) policy.Change {
 	ch := policy.Change{Op: policy.Operation(req.Operation), Series: pl.series && pl.scope != calendar.ScopeThisOccurrence,
 		NotifyAttendees: req.SendUpdates != "" && req.SendUpdates != "none", Conflicts: conflicts}
-	if pl.rec != nil && clientID != "" && pl.rec.Origin.ClientID == clientID {
+	if clientID != "" && pl.owner == clientID {
 		ch.ByOwner = true
 	}
 	if req.Operation == OpUpdate || req.Operation == OpCreate {
@@ -623,8 +625,8 @@ func decide(req Request, pl *plan, clientID string, conflicts bool, access, targ
 	return policy.Combine(policy.Decide(access, pl.cal.Restrictions, out), policy.Decide(target, pl.target.Restrictions, in))
 }
 
-// decideTx is decide for an MCP client, with its access and the calendars as
-// stored in tx. It returns the access to the calendar changed too.
+// decideTx is decide for an MCP client, with its access, the calendars and the
+// event's owner as stored in tx. It returns the access to the calendar changed too.
 func (s *Service) decideTx(ctx context.Context, tx *sqlitedb.Tx, req Request, pl *plan, clientID string, conflicts bool) (policy.Decision, policy.Access, error) {
 	from, err := s.clients.AccessTx(ctx, tx, clientID, pl.cal.ID)
 	if err != nil {
@@ -632,6 +634,11 @@ func (s *Service) decideTx(ctx context.Context, tx *sqlitedb.Tx, req Request, pl
 	}
 	stored := *pl
 	stored.cal = from.Calendar
+	if pl.rec != nil {
+		if stored.owner, err = s.events.Owner(ctx, tx, pl.rec.ID); err != nil {
+			return policy.Decision{}, "", err
+		}
+	}
 	var to clients.Access
 	if req.Operation == OpMove {
 		if to, err = s.clients.AccessTx(ctx, tx, clientID, pl.target.ID); err != nil {

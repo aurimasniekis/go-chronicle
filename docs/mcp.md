@@ -120,7 +120,7 @@ calendar. A newly connected account starts with the defaults of
 | `allow_invitations` | off | `send_updates` other than `none` allowed. |
 | `allow_responses` | on | Answering invitations allowed. |
 | `allow_move_out` | on | Moving events to another calendar allowed (also needs `allow_delete`). |
-| `own_events_only` | off | Updates and deletes only of events the client created through Chronicle. |
+| `own_events_only` | off | Updates, deletes and moves only of events the client created through Chronicle; see [whose event it is](#whose-event-it-is). |
 | `approve_destructive` | on | Deletes and moves out need approval even under `auto_approve`. |
 | `conflicts` | `warn` | `warn`: report overlaps; `require_approval`: overlapping changes need approval; `reject`: refuse them. |
 | `hidden_fields` | none | Any of `description`, `location`, `attendees`, `conference`, `organizer`, left out of what clients read. |
@@ -137,6 +137,28 @@ source, move-in on the target) and takes the stricter result.
 Conflicts are checked against busy, timed occurrences on **every** active
 calendar, not only the target calendar and not only those the client can
 see. All-day and transparent events never conflict.
+
+### Whose event it is
+
+An event belongs to the MCP client that created it through Chronicle, once
+the create is applied. `own_events_only` and `created_by_you` go by that. An
+occurrence belongs to whoever created its series. Events that people made, in
+a calendar app or in Chronicle, belong to no client.
+
+| What happens | Whose it is then |
+| --- | --- |
+| Someone changes or answers it: another client, a person in Chronicle or in a calendar app | Still its creator's. A change never makes an event the client's own. |
+| Chronicle moves it to another calendar | The copy belongs to the original's creator, whoever asked for the move. |
+| An update of this and future occurrences divides a series | Both parts belong to the series' creator, whoever asked for it. |
+| A move or such an update is not finished, or fails | What it already made (an extra copy, a new part) belongs to nobody until the change is applied. |
+| A person moves it to another calendar or divides the series in a calendar app | The event this makes belongs to nobody. |
+| It is deleted and restored in a calendar app | Nobody's, once a synchronization has seen it gone. If none ran in between, still its creator's. |
+| Chronicle drops its copy of the event and reads it again later, for example when the calendar was not synchronized for longer than retention keeps it, or the event was older than the synchronized history | Nobody's. |
+| The client is deleted | No other client's, also not that of a new client with the same name. |
+
+So an agent can be refused a change of an event it once made. A person can
+still make the change. Events from before Chronicle stored this belong to
+the client whose create its records prove; the rest belong to nobody.
 
 <!-- #endregion access -->
 

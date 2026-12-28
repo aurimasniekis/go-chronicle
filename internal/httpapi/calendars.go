@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -257,11 +258,12 @@ func AddCalendars(ops *Operations, c Calendars) {
 			if err != nil {
 				return nil, err
 			}
-			occ, err := c.Agenda.List(ctx, agenda.Query{CalendarIDs: ids, From: in.From, To: in.To, Text: in.Q, IncludeCancelled: in.Cancelled})
+			private := Can(identity.EventsPrivate).Check(ctx) == nil
+			occ, err := c.Agenda.List(ctx, agenda.Query{CalendarIDs: ids, From: in.From, To: in.To, Text: strings.TrimSpace(in.Q),
+				NoPrivate: !private, IncludeCancelled: in.Cancelled})
 			if err != nil {
 				return nil, err
 			}
-			private := Can(identity.EventsPrivate).Check(ctx) == nil
 			for i := range occ {
 				if !private {
 					occ[i].Event = maskPrivate(occ[i].Event)

@@ -16,6 +16,13 @@ generated from Conventional Commits by the release workflow.
 
 ### Changed
 
+- `search_events` matches only what the client sees: hidden fields and private events change neither the results,
+  their order nor `truncated`.
+- A change by an MCP client that would let it see more of an event waits for a person, also under `auto_approve`:
+  making a private event it sees as busy time no longer private, and moving an event to a calendar that hides fewer
+  fields. The approval page shows why a pending proposal waits (docs/mcp.md).
+- Without `events:private`, the answers to approval decisions and a proposal's history treat private events as reading
+  a proposal does, recorded errors are withheld, and searches of proposals and occurrences do not match them.
 - What an MCP client is told about a change says nothing about the fields hidden from it, or about the details of a
   private event: reasons and warnings about them say only that a person can do it in the calendar app, and its
   proposals leave them out of `changed` and `title`. People who review proposals read the whole reason

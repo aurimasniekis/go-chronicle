@@ -232,7 +232,23 @@ type Change struct {
 	ByOwner bool
 	// Conflicts is true when the change makes a scheduling conflict.
 	Conflicts bool
+	// Reveals is set when the change would let the client see something of the
+	// event that is hidden from it now. A person decides such a change.
+	Reveals Reveal
 }
+
+// Reveal is how a change would let a client see more of an event.
+type Reveal string
+
+// Reveals.
+const (
+	// RevealPrivate: the client sees the event only as busy time, and the change
+	// would make it no longer private.
+	RevealPrivate Reveal = "private"
+	// RevealTarget: the destination of a move hides less than the calendar the
+	// event is in.
+	RevealTarget Reveal = "target"
+)
 
 // Outcome is what happens to a requested change.
 type Outcome string
@@ -305,6 +321,13 @@ func Decide(eff Access, r Restrictions, ch Change) Decision {
 	}
 	if ch.Conflicts && r.Conflicts == ConflictsReject {
 		return refuse("the change conflicts with other events, and this calendar refuses conflicting changes")
+	}
+	// Before the other reasons, so that the person deciding reads this one.
+	switch ch.Reveals {
+	case RevealPrivate:
+		return Decision{Outcome: Propose, Reason: "the client sees this event only as busy time, and the change would show it more: it needs approval"}
+	case RevealTarget:
+		return Decision{Outcome: Propose, Reason: "the client would see more of this event in the destination calendar: the move needs approval"}
 	}
 	if eff == ApprovalRequired {
 		return Decision{Outcome: Propose, Reason: "this calendar requires approval for changes"}

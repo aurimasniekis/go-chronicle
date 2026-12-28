@@ -84,6 +84,15 @@ beforeEach(() => {
 })
 afterEach(() => vi.unstubAllGlobals())
 
+describe('the preview of a pending proposal', () => {
+  it('says why it waits for a person', async () => {
+    const s = start()
+    Object.assign(s.queue[0]!, { decision_reason: 'the move needs approval' })
+    await shown('Lunch')
+    expect(await screen.findByText('the move needs approval')).toBeVisible()
+  })
+})
+
 describe('deciding while the queue changes', () => {
   it('keeps the shown proposal when a new one arrives before a click on Approve', async () => {
     const s = start()

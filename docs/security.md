@@ -168,11 +168,11 @@ Every admin API operation declares exactly one permission
 callers without `events:private`, also in the answers to decisions and in a
 proposal's history, where recorded reasons and errors are withheld (the reason
 given when a person approved or rejected it stays), and their searches do not
-match them. Such a caller cannot approve, or edit and approve, a change whose
-result would show a private event (`403`). In `GET /api/v1/audit-events` it
-reads `Busy` as the name in entries about a proposal for a private event, and
-about a proposal that no longer exists. The change feed (`/api/v1/changes`)
-only shows a change to callers whose permissions cover its kind
+match them. Such a caller cannot approve, edit and approve, or retry a change
+whose result would show a private event (`403`). In
+`GET /api/v1/audit-events` it reads `Busy` as the name in entries about a
+proposal for a private event, and about a proposal that no longer exists. The
+change feed (`/api/v1/changes`) only shows a change to callers whose permissions cover its kind
 (`internal/httpapi/visibility.go`).
 
 Authentication is go-x `auth/webapi` (`internal/app/app.go`):

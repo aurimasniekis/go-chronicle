@@ -144,8 +144,8 @@ under `auto_approve`, as they would let the client see more of an event:
 
 The person reviewing reads which of the two it is. For the first, the reason
 says that the change would show the client more of what it sees only as busy
-time, which for a series can be a single occurrence. Like every approval by the policy alone, the
-decision is taken again right before the write.
+time, which for a series can be a single occurrence. Like every approval by the
+policy alone, the decision is taken again right before the write.
 
 Conflicts are checked against busy, timed occurrences on **every** active
 calendar, not only the target calendar and not only those the client can

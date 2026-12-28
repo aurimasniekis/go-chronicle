@@ -8,12 +8,11 @@ generated from Conventional Commits by the release workflow.
 
 ### Changed
 
-- Without `events:private` (only custom API tokens can review or read the audit log without it), approving or editing and
-  approving a change whose result would show a private event answers `403`, and `GET /audit-events` names the entries
-  about proposals for private events, or proposals that no longer exist, `Busy`.
+- Without `events:private` (only custom API tokens can review or read the audit log without it), approving, editing and
+  approving, or retrying a change whose result would show a private event answers `403`, and `GET /audit-events` names
+  the entries about proposals for private events, or proposals that no longer exist, `Busy`.
 - The reason given when a change waits because it would show an MCP client more of what it sees only as busy time, and the
   answer to a reviewer whose change to a private event is not accepted, are worded more precisely.
-
 - For a move to another calendar Chronicle asks for nobody to be notified, whatever `send_updates` says (before,
   Google could be asked to tell the guests that the original was removed). `send_updates` has no effect on a move, so it
   no longer needs `allow_invitations`; the answer to the client says so and the proposal shows `none`. For a CalDAV

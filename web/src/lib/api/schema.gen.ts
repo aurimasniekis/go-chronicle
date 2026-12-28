@@ -838,7 +838,9 @@ export interface paths {
         put?: never;
         /**
          * Apply a failed proposal again
-         * @description Requires `proposals:review`.
+         * @description Without `events:private`, retrying a change that would show a private event answers 403.
+         *
+         *     Requires `proposals:review`.
          */
         post: operations["retry-proposal"];
         delete?: never;

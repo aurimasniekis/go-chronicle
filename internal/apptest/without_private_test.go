@@ -122,3 +122,47 @@ func TestAuditLogNamesOfPrivateEvents(t *testing.T) {
 		t.Errorf("after the proposal is gone, the narrow token reads %s", got)
 	}
 }
+
+// Without events:private, nobody retries a change whose result would show a
+// private event.
+func TestRetryThatShowsAPrivateEventNeedsThePermission(t *testing.T) {
+	for provider := range providers {
+		t.Run(provider, func(t *testing.T) {
+			a := newAgency(t, provider)
+			a.restrictions(0, "approval_required", nil)
+			a.makePrivate(provider)
+			narrow := a.narrow()
+			// failed is a proposal that the provider refused to apply.
+			failed := func(changes map[string]any) string {
+				t.Helper()
+				p := a.proposed(changes)
+				a.wire.set(func() { a.wire.refuse = true })
+				got := a.decideAs(a.admin, p, "approve", map[string]any{})
+				a.wire.set(func() { a.wire.refuse = false })
+				if got.status != http.StatusOK || !strings.Contains(got.body, `"status":"failed"`) {
+					t.Fatalf("approve: %d %s", got.status, got.body)
+				}
+				return p
+			}
+			retry := func(p string) response { return send(t.Context(), narrow, request{"POST", p + "/retry", nil, nil}) }
+			read := func(p string) string {
+				return a.admin.Want(http.StatusOK, "GET", p, nil, nil).Get("ETag")
+			}
+			shows := failed(map[string]any{"visibility": "default"})
+			keeps := failed(map[string]any{"location": "elsewhere"})
+
+			writes, before := a.writes(), read(shows)
+			if got := retry(shows); got.status != http.StatusForbidden || !strings.Contains(got.body, "retrying it needs events:private") {
+				t.Errorf("retry: %d %s", got.status, got.body)
+			}
+			if n := a.writes() - writes; n != 0 || read(shows) != before {
+				t.Errorf("after the refused retry: %d writes, version %s, was %s", n, read(shows), before)
+			}
+
+			// A result that stays private needs no more than the review.
+			if got := retry(keeps); got.status != http.StatusOK || !strings.Contains(got.body, `"status":"applied"`) {
+				t.Errorf("retry of a change that stays private: %d %s", got.status, got.body)
+			}
+		})
+	}
+}

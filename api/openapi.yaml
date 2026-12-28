@@ -4394,7 +4394,10 @@ paths:
       x-mcp-permission: proposals:review
   /proposals/{id}/retry:
     post:
-      description: Requires `proposals:review`.
+      description: |-
+        Without `events:private`, retrying a change that would show a private event answers 403.
+
+        Requires `proposals:review`.
       operationId: retry-proposal
       parameters:
         - in: path

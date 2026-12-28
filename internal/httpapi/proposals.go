@@ -75,10 +75,18 @@ func masked(ctx context.Context, p proposals.Proposal) bool {
 	return Can(identity.EventsPrivate).Check(ctx) != nil && (p.Original.Private() || p.Proposed.Private() || p.ClientProposed.Private())
 }
 
-// mayShow refuses to approve p, with the reviewer's patch, when the result
-// would show the caller what it reads as busy time.
+// mayShow refuses to approve or retry p, with the reviewer's patch, when the
+// result would show the caller what it reads as busy time.
 func mayShow(ctx context.Context, p proposals.Proposal, patch proposals.Patch) error {
-	if p.Status != proposals.Pending || p.Proposed == nil || !masked(ctx, p) {
+	verb := "approving"
+	switch p.Status {
+	case proposals.Pending:
+	case proposals.Failed:
+		verb = "retrying"
+	default:
+		return nil
+	}
+	if p.Proposed == nil || !masked(ctx, p) {
 		return nil
 	}
 	result := *p.Proposed
@@ -88,7 +96,7 @@ func mayShow(ctx context.Context, p proposals.Proposal, patch proposals.Patch) e
 	if result.Private() {
 		return nil
 	}
-	return apperr.New(apperr.CodeForbidden, "the change would show a private event: approving it needs %s", identity.EventsPrivate)
+	return apperr.New(apperr.CodeForbidden, "the change would show a private event: %s it needs %s", verb, identity.EventsPrivate)
 }
 
 // maskAudit withholds the names of private events from those who may not see
@@ -292,13 +300,17 @@ func AddProposals(ops *Operations, d Proposals) {
 			p, err := d.Proposals.WithdrawWaiting(ctx, in.ID, before.Version, reviewer(ctx))
 			return decided(ctx, before, p, err)
 		})
-	Add(ops, huma.Operation{OperationID: "retry-proposal", Method: http.MethodPost, Path: "/proposals/{id}/retry", Summary: "Apply a failed proposal again", Tags: tags}, review,
+	Add(ops, huma.Operation{OperationID: "retry-proposal", Method: http.MethodPost, Path: "/proposals/{id}/retry", Summary: "Apply a failed proposal again",
+		Description: "Without `events:private`, retrying a change that would show a private event answers 403.", Tags: tags}, review,
 		func(ctx context.Context, in *ByID) (*Versioned[proposals.Proposal], error) {
 			before, err := d.Proposals.Get(ctx, in.ID)
 			if err != nil {
 				return nil, err
 			}
-			p, err := d.Proposals.Retry(ctx, in.ID, reviewer(ctx))
+			if err := mayShow(ctx, before, proposals.Patch{}); err != nil {
+				return nil, err
+			}
+			p, err := d.Proposals.Retry(ctx, in.ID, before.Version, reviewer(ctx))
 			return decided(ctx, before, p, err)
 		})
 }

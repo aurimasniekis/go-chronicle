@@ -232,7 +232,8 @@ A change returns `ChangeResult`:
 | --- | --- | --- |
 | `applied` | `applied` | The provider has the change; `event` is the event as it is now. |
 | `pending_approval` | `pending` | Waits for a person. Nothing changed yet. Follow with `get_proposal`. |
-| `applying` | `applying` or `approved` | Sent, but the provider's answer was lost (timeout, crash). The reconciler finds out what happened; check `get_proposal` later. |
+| `applying` | `applying` | Sent, but the provider's answer was lost (timeout, crash). The reconciler finds out what happened; check `get_proposal` later. |
+| `applying` | `approved` | Not sent yet: another change of the same event has to finish first (see [below](#one-change-of-an-event-at-a-time)). Check `get_proposal` later. |
 | `stale` | `stale` | The event changed after it was read; read it again and make a new request. |
 | `rejected` | `rejected` | A person rejected it (a replayed idempotency key returns the earlier proposal); `message` has their reason. |
 | `expired` | `expired` | Nobody decided before the approval deadline. |
@@ -261,9 +262,18 @@ pending ──approve──▶ approved ──▶ applying ──▶ applied
 - **Uncertain results.** A change execution row is written before the
   provider is called. If the answer is lost, the proposal stays `applying`
   and the reconciler asks the provider: creates are looked up by their
-  stable new ID; a move is looked up there and at the original; other changes
-  compare the provider's current ETag with the stored one and either retry,
-  mark the proposal applied, or mark it stale.
+  stable new ID; a move is looked up there and at the original; a change of
+  this and future occurrences at the old series and its new part; other
+  changes at the event. The proposal is applied only when the provider shows
+  everything the change writes. It is written again when nothing has written to
+  the event since, and ends `stale` when someone changed it. While the provider
+  cannot tell, the reconciler asks again for an hour, then the proposal ends
+  `failed`. See [below](#changes-in-two-steps) for changes with two steps.
+- **Answers with an error.** A provider can make a change and still answer with
+  an error. After a conflict, a "not found" or a server error, Chronicle looks
+  at the event: a change that is there is applied. After a server error that
+  leaves open whether the change follows, the reason says to check the event. A
+  person's retry looks first, too.
 - **Expiry.** Pending proposals expire after **Settings → Approvals → Expire
   hours** (default 72; 0 = never), and, with *Expire past* (default on), once
   the start time stored with the proposal has passed.
@@ -327,6 +337,43 @@ of reach leaves it unknown.
   nothing. A person's retry of a failed move writes the event to the target
   calendar unless the copy is there or was deleted at Google. It makes no second
   copy.
+
+#### One change of an event at a time
+
+While a change is `applying`, nobody knows yet what it has left. Another change
+of the same event, of one of its occurrences, or of the copy or the new part
+that the first one makes, waits for it: it stays `approved`, and `last_error`
+names the change it waits for. So does a person's retry. Once the first change
+has finished, the next one is checked like any other and ends `stale` when the
+event changed. A change that has waited for an hour ends `failed`, unwritten.
+
+#### Changes in two steps
+
+An update or a response for this and future occurrences first ends the old
+series, then creates its new part. Chronicle asks for both by the same rule:
+
+| Old series | New part | The change ends |
+| --- | --- | --- |
+| ended, or gone | there | `applied` |
+| ended by this change, otherwise untouched | missing | Chronicle creates the new part. If the client may not write any more, or the provider refuses, `failed`: the series ends early and its new part is missing |
+| ended by this change, then changed by someone, with the same end | missing | `failed`, with the same reason |
+| ended by someone else, or ends elsewhere than this change ended it | missing | `stale`: nothing is created, also not by a retry |
+| goes on | there | `stale`: someone changed the old series, and both are there |
+| goes on | missing | written again when nothing wrote to the series since; otherwise `stale` or `failed`: the series is not divided |
+| gone | missing | `stale` |
+| either unknown | | asked again for an hour, then `failed`: the series may end early without its new part |
+
+Chronicle marks a series that it ends with an ID of the change: a private
+extended property at Google (`chronicleEndedBy`), an `X-CHRONICLE-ENDED-BY`
+property on CalDAV. Calendar apps do not show it. Only this mark proves that the
+change ended the series; an ETag conflict does not. When a CalDAV server or app
+drops the mark, Chronicle creates no new part and says so.
+
+A person's retry of a failed change creates only what is missing. It leaves the
+old series as it is and makes no second copy. Google keeps the ID of a deleted
+event, so a new part that was created and then deleted there cannot be created
+by a retry; the reason says to create a new event instead. A CalDAV server has
+no trace of a deleted event, so there the part is created again.
 
 A provider also answers "not found" to the delete of an event, or of a whole
 series, in a calendar that cannot be read. Chronicle then asks whether the event

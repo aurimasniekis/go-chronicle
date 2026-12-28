@@ -22,6 +22,9 @@
 // then is "uncertain", and the reconciler asks the provider what happened
 // before anything is tried again.
 //
+// Changes of one event are applied one at a time: while one is applying, the
+// others stay approved and wait.
+//
 // Right before the provider is called, a change that only the policy approved
 // is decided again: when the client or its token does not work, or the policy
 // would not approve the change, it is stopped and becomes withdrawn. What a

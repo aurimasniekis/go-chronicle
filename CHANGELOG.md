@@ -65,6 +65,20 @@ generated from Conventional Commits by the release workflow.
   answer was lost follows the same rule.
 - An update, a response or a delete of occurrences whose answer was lost ends `failed` an hour after the last attempt
   when the provider cannot tell what became of the event.
+- An update of this and future occurrences ends as `applied` only when the old series has ended and its new part is
+  there. When only the first step was made, Chronicle creates the new part, or ends the change as `failed` and says that
+  the series ends early and its new part is missing. A person's retry creates the missing part once.
+- A series counts as ended by an update of this and future occurrences only when it carries that change's mark: a private
+  extended property at Google, an `X-CHRONICLE-ENDED-BY` property on CalDAV. Calendar apps do not show it. When someone
+  else ended the series, at the same or an earlier occurrence, Chronicle creates no new part, also not on a retry: the
+  change ends `stale` and says so.
+- A change of an event waits while another change of the same event is `applying`, and is then checked against what is
+  stored. It stays `approved` with the reason, for an hour at most. A person's retry, and changes of the original or the
+  copy of a move, wait in the same way.
+- When the new part of a series was created and then deleted at Google, the reason says that a retry cannot create it
+  again and what to do instead. A change that fails before anything is sent does not say that the series may end early.
+- An update, a response or a delete of occurrences whose answer was lost, or that the provider answered with an error, is
+  `applied` only when the event has what the change writes. When someone else changed the event instead, it is `stale`.
 - In a move, an event counts as gone only when Google has it as cancelled or its calendar can be read without it. While
   a calendar of an unfinished move cannot be read, the move stays `applying`; an hour after the last attempt it ends
   `failed`, says that the event may be in both calendars, and can be retried.

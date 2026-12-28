@@ -355,6 +355,10 @@ func quoteETag(etag string) string {
 	return `"` + etag + `"`
 }
 
+// propEndedBy is the property of a series that holds provider.Object.EndedBy.
+// Calendar apps keep properties they do not know and do not show them.
+const propEndedBy = "X-CHRONICLE-ENDED-BY"
+
 func (c *Client) objectOf(ref, etag string, raw []byte) (provider.Object, error) {
 	etag = quoteETag(etag)
 	cal, err := decode(raw)
@@ -368,7 +372,13 @@ func (c *Client) objectOf(ref, etag string, raw []byte) (provider.Object, error)
 	for i := range evs {
 		evs[i].ProviderID = ref
 	}
-	return provider.Object{Ref: ref, ETag: etag, Raw: raw, Events: evs}, nil
+	obj := provider.Object{Ref: ref, ETag: etag, Raw: raw, Events: evs}
+	if master, _ := split(cal); master != nil {
+		if p := master.Props.Get(propEndedBy); p != nil {
+			obj.EndedBy = p.Value
+		}
+	}
+	return obj, nil
 }
 
 // Get reads one object.
@@ -545,11 +555,17 @@ func (c *Client) put(ctx context.Context, ref, etag string, cal *ical.Calendar) 
 		// The server changed the data as it stored it: read it back.
 		obj, err := c.Get(ctx, "", ref)
 		if err != nil {
-			return provider.Object{}, err
+			return provider.Object{}, &provider.Error{Kind: provider.KindTransient, Uncertain: true,
+				Msg: "the server took the change, but the event could not be read back", Err: err}
 		}
 		return *obj, nil
 	}
-	return c.objectOf(ref, newTag, raw)
+	obj, err := c.objectOf(ref, newTag, raw)
+	if err != nil {
+		return provider.Object{}, &provider.Error{Kind: provider.KindInvalid, Uncertain: true,
+			Msg: "the server took the change, but the event cannot be read", Err: err}
+	}
+	return obj, nil
 }
 
 // remove deletes an object. missing: the server does not find it.
@@ -689,7 +705,10 @@ func (c *Client) change(ctx context.Context, m provider.Mutation, w *timeWriter,
 			return provider.Result{}, provider.Errorf(provider.KindInvalid, "%v", err)
 		}
 	case calendar.ScopeThisAndFuture:
-		return c.splitSeries(ctx, m, w, cal, master, overrides, now)
+		if m.Op != "delete" {
+			return provider.Result{}, provider.Errorf(provider.KindUnsupported, "recurrence scope %q", scope)
+		}
+		return c.endSeries(ctx, m, w, cal, master, overrides, now)
 	default:
 		return provider.Result{}, provider.Errorf(provider.KindUnsupported, "recurrence scope %q", scope)
 	}
@@ -701,9 +720,8 @@ func (c *Client) change(ctx context.Context, m provider.Mutation, w *timeWriter,
 	return provider.Result{Objects: []provider.Object{obj}, UID: m.UID, RecurrenceID: m.RecurrenceID}, nil
 }
 
-// splitSeries ends the series before the occurrence and, for an update,
-// writes its continuation as a new object with a new UID.
-func (c *Client) splitSeries(ctx context.Context, m provider.Mutation, w *timeWriter, cal *ical.Calendar, master *ical.Component, overrides []*ical.Component, now time.Time) (provider.Result, error) {
+// endSeries ends the series before the occurrence.
+func (c *Client) endSeries(ctx context.Context, m provider.Mutation, w *timeWriter, cal *ical.Calendar, master *ical.Component, overrides []*ical.Component, now time.Time) (provider.Result, error) {
 	if master == nil {
 		return provider.Result{}, provider.Errorf(provider.KindNotFound, "the series is not in the object")
 	}
@@ -716,7 +734,7 @@ func (c *Client) splitSeries(ctx context.Context, m provider.Mutation, w *timeWr
 	if err != nil {
 		return provider.Result{}, provider.Errorf(provider.KindInvalid, "%v", err)
 	}
-	head, tail, err := calendar.SplitRecurrence(&ev, m.RecurrenceID, w.def)
+	head, _, err := calendar.SplitRecurrence(&ev, m.RecurrenceID, w.def)
 	if err != nil {
 		return provider.Result{}, provider.Errorf(provider.KindInvalid, "%v", err)
 	}
@@ -725,6 +743,9 @@ func (c *Client) splitSeries(ctx context.Context, m provider.Mutation, w *timeWr
 	if err := w.setFields(master, &ev, ended, now); err != nil {
 		return provider.Result{}, provider.Errorf(provider.KindInvalid, "%v", err)
 	}
+	mark := ical.NewProp(propEndedBy)
+	mark.Value = m.NewID
+	master.Props.Set(mark)
 	for _, ov := range overrides {
 		if r := ov.Props.Get(ical.PropRecurrenceID); r != nil {
 			if rt, err := timeProp(r, w.def); err == nil {
@@ -739,28 +760,7 @@ func (c *Client) splitSeries(ctx context.Context, m provider.Mutation, w *timeWr
 	if err != nil {
 		return provider.Result{}, err
 	}
-	res := provider.Result{Objects: []provider.Object{obj}, UID: m.UID}
-	if m.Op == "delete" {
-		return res, nil
-	}
-	next := m.After.Clone()
-	next.RecurrenceID = ""
-	next.UID = m.NewID + "@chronicle"
-	if len(next.Recurrence) == 0 || slices.Equal(next.Recurrence, ev.Recurrence) || (m.Before != nil && slices.Equal(next.Recurrence, m.Before.Recurrence)) {
-		next.Recurrence = tail
-	}
-	if len(next.Recurrence) == 0 {
-		// Nothing of the series is left after the cut: only the edited
-		// occurrence remains, as a single event.
-		next.Recurrence = nil
-	}
-	more, err := c.Apply(ctx, provider.Mutation{Op: "create", CalendarID: m.CalendarID, After: next, NewID: m.NewID, Zone: m.Zone})
-	if err != nil {
-		return res, fmt.Errorf("the series now ends before the change, but its new part could not be created: %w", err)
-	}
-	res.Objects = append(res.Objects, more.Objects...)
-	res.UID = more.UID
-	return res, nil
+	return provider.Result{Objects: []provider.Object{obj}, UID: m.UID}, nil
 }
 
 func split(cal *ical.Calendar) (master *ical.Component, overrides []*ical.Component) {
@@ -855,7 +855,7 @@ func classify(err error, mutating bool) error {
 		}
 		return &provider.Error{Kind: provider.KindTransient, Msg: msg, Uncertain: mutating, Err: err}
 	}
-	return &provider.Error{Kind: provider.KindPermanent, Msg: "the CalDAV request failed", Err: err}
+	return &provider.Error{Kind: provider.KindPermanent, Msg: "the CalDAV request failed", Uncertain: mutating, Err: err}
 }
 
 // nameRune reports whether r may appear in a generated object name.

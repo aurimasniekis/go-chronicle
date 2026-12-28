@@ -145,7 +145,11 @@ type plan struct {
 	recurrenceID  string
 	scope         string
 	series        bool
-	start, end    time.Time
+	// split is set for a change of this and future occurrences, ended when its
+	// old series has ended already.
+	split      *split
+	ended      *provider.Object
+	start, end time.Time
 }
 
 // loc is the zone of a calendar: its own, else Chronicle's.

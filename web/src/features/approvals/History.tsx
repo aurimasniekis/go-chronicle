@@ -15,6 +15,7 @@ const ACTIONS: Record<string, string> = {
   edit_approved: 'edited and approved it',
   rejected: 'rejected it',
   applying: 'started applying it',
+  waiting: 'is waiting to apply it',
   applied: 'applied it',
   failed: 'could not apply it',
   stale: 'found it stale',

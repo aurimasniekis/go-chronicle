@@ -174,6 +174,11 @@ func (c *Client) Sync(ctx context.Context, req provider.SyncRequest) (provider.S
 	return res, nil
 }
 
+// endedBy is the private extended property of a series that holds
+// provider.Object.EndedBy. Only this calendar's copy of the event has it, and
+// Google Calendar does not show it.
+const endedBy = "chronicleEndedBy"
+
 func objectOf(ev *gcal.Event) (provider.Object, error) {
 	n, err := normalize(ev)
 	if err != nil {
@@ -183,7 +188,11 @@ func objectOf(ev *gcal.Event) (provider.Object, error) {
 	if err != nil {
 		return provider.Object{}, err
 	}
-	return provider.Object{Ref: ev.Id, ETag: ev.Etag, Raw: raw, Events: []calendar.Event{n}}, nil
+	obj := provider.Object{Ref: ev.Id, ETag: ev.Etag, Raw: raw, Events: []calendar.Event{n}}
+	if ev.ExtendedProperties != nil {
+		obj.EndedBy = ev.ExtendedProperties.Private[endedBy]
+	}
+	return obj, nil
 }
 
 // Get reads one event.
@@ -285,17 +294,17 @@ func (c *Client) create(ctx context.Context, m provider.Mutation) (provider.Resu
 			// A cancelled event is one deleted since: the create did not
 			// succeed, so a move keeps its original.
 			obj, gerr := c.Get(ctx, m.CalendarID, g.Id)
-			if gerr == nil && obj.Events[0].Status != calendar.StatusCancelled {
+			switch {
+			case gerr == nil && obj.Events[0].Status != calendar.StatusCancelled:
 				return provider.Result{Objects: []provider.Object{*obj}, UID: obj.Events[0].UID}, nil
+			case gerr == nil:
+				return provider.Result{}, &provider.Error{Kind: provider.KindConflict, Status: ge.Code,
+					Msg: "an earlier attempt created the event, and it was deleted since", Err: provider.ErrDeleted}
 			}
 		}
 		return provider.Result{}, classify(err, true)
 	}
-	obj, err := objectOf(ev)
-	if err != nil {
-		return provider.Result{}, provider.Errorf(provider.KindInvalid, "Google returned an event that cannot be read")
-	}
-	return provider.Result{Objects: []provider.Object{obj}, UID: obj.Events[0].UID}, nil
+	return c.result(ev)
 }
 
 func (c *Client) patch(ctx context.Context, m provider.Mutation, id, etag string, p *gcal.Event) (*gcal.Event, error) {
@@ -348,50 +357,25 @@ func (c *Client) update(ctx context.Context, m provider.Mutation) (provider.Resu
 			return provider.Result{}, err
 		}
 		return c.result(ev)
-	case calendar.ScopeThisAndFuture:
-		return c.splitSeries(ctx, m, seriesID)
 	}
 	return provider.Result{}, provider.Errorf(provider.KindUnsupported, "recurrence scope %q", m.Scope)
 }
 
-// splitSeries ends the series before the occurrence and, for an update,
-// starts a new series from it with the changes. The two calls are not
-// atomic: if the second fails, the series has ended early and the error says
-// so.
-func (c *Client) splitSeries(ctx context.Context, m provider.Mutation, seriesID string) (provider.Result, error) {
-	if _, err := calendar.ParseRecurrenceKey(m.RecurrenceID); err != nil {
-		return provider.Result{}, provider.Errorf(provider.KindInvalid, "recurrence ID %q", m.RecurrenceID)
+// endSeries ends the series before the occurrence.
+func (c *Client) endSeries(ctx context.Context, m provider.Mutation) (provider.Result, error) {
+	if len(m.Target.Events) == 0 {
+		return provider.Result{}, provider.Errorf(provider.KindInvalid, "the series is not in the event")
 	}
-	master, err := c.Get(ctx, m.CalendarID, seriesID)
-	if err != nil {
-		return provider.Result{}, err
-	}
-	cur := master.Events[0]
-	ended, tail, err := calendar.SplitRecurrence(&cur, m.RecurrenceID, m.Zone)
+	head, _, err := calendar.SplitRecurrence(&m.Target.Events[0], m.RecurrenceID, m.Zone)
 	if err != nil {
 		return provider.Result{}, provider.Errorf(provider.KindInvalid, "%v", err)
 	}
-	p := &gcal.Event{Recurrence: ended}
-	ev, err := c.patch(ctx, m, master.Ref, master.ETag, p)
+	ev, err := c.patch(ctx, m, m.Target.Ref, m.Target.ETag, &gcal.Event{Recurrence: head,
+		ExtendedProperties: &gcal.EventExtendedProperties{Private: map[string]string{endedBy: m.NewID}}})
 	if err != nil {
 		return provider.Result{}, err
 	}
-	res, err := c.result(ev)
-	if err != nil || m.Op == "delete" {
-		return res, err
-	}
-	next := m.After.Clone()
-	next.RecurrenceID, next.UID, next.ProviderID = "", "", ""
-	if len(next.Recurrence) == 0 || slices.Equal(next.Recurrence, cur.Recurrence) || (m.Before != nil && slices.Equal(next.Recurrence, m.Before.Recurrence)) {
-		next.Recurrence = tail
-	}
-	more, err := c.create(ctx, provider.Mutation{CalendarID: m.CalendarID, After: next, NewID: m.NewID, SendUpdates: m.SendUpdates, Zone: m.Zone})
-	if err != nil {
-		return res, fmt.Errorf("the series now ends before the change, but its new part could not be created: %w", err)
-	}
-	res.Objects = append(res.Objects, more.Objects...)
-	res.UID = more.UID
-	return res, nil
+	return c.result(ev)
 }
 
 func (c *Client) delete(ctx context.Context, m provider.Mutation) (provider.Result, error) {
@@ -423,15 +407,17 @@ func (c *Client) delete(ctx context.Context, m provider.Mutation) (provider.Resu
 		}
 		return c.result(ev)
 	case calendar.ScopeThisAndFuture:
-		return c.splitSeries(ctx, m, seriesID)
+		return c.endSeries(ctx, m)
 	}
 	return provider.Result{}, provider.Errorf(provider.KindUnsupported, "recurrence scope %q", m.Scope)
 }
 
+// result is what a change that Google made has left.
 func (c *Client) result(ev *gcal.Event) (provider.Result, error) {
 	obj, err := objectOf(ev)
 	if err != nil {
-		return provider.Result{}, provider.Errorf(provider.KindInvalid, "Google returned an event that cannot be read")
+		return provider.Result{}, &provider.Error{Kind: provider.KindInvalid, Uncertain: true,
+			Msg: "Google took the change, but returned an event that cannot be read", Err: err}
 	}
 	return provider.Result{Objects: []provider.Object{obj}, UID: obj.Events[0].UID, RecurrenceID: obj.Events[0].RecurrenceID}, nil
 }
@@ -499,7 +485,8 @@ func classify(err error, mutating bool) error {
 	if errors.As(err, &ue) || errors.As(err, &ne) || errors.Is(err, context.DeadlineExceeded) {
 		return &provider.Error{Kind: provider.KindTransient, Msg: "Google could not be reached", Uncertain: mutating, Err: err}
 	}
-	return &provider.Error{Kind: provider.KindPermanent, Msg: "Google request failed", Err: err}
+	// Such as an answer that cannot be read.
+	return &provider.Error{Kind: provider.KindPermanent, Msg: "Google request failed", Uncertain: mutating, Err: err}
 }
 
 func googleMessage(ge *googleapi.Error) string {

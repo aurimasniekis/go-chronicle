@@ -100,6 +100,14 @@ func (s *Server) open() error {
 	return nil
 }
 
+// For has tb report what goes wrong at the server, such as a subtest of the test
+// that started it, until tb ends. The server itself stops with that test.
+func (s *Server) For(tb testing.TB) {
+	started := s.tb
+	s.tb = tb
+	tb.Cleanup(func() { s.tb = started })
+}
+
 // Restart stops the server and starts it again on the same data, at the same
 // address, as an upgrade or a crash and restart would. Callers answered
 // meanwhile get 503.

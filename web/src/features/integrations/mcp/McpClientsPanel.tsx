@@ -168,6 +168,8 @@ export function McpClientsPanel({ selected, onSelect }: { selected: Selection; o
 
       {current && (
         <ClientSheet
+          // Unsaved choices belong to one client: another starts anew.
+          key={current.id}
           client={current}
           tab={selected.tab ?? 'details'}
           onTab={(tab) => onSelect({ client: current.id, tab: tab === 'details' ? undefined : tab })}

@@ -89,6 +89,14 @@ generated from Conventional Commits by the release workflow.
 - Issuing, renaming, expiring or revoking an MCP client token, and deleting a client, takes effect only together with
   its audit entry; if the entry cannot be written, the request fails and changes nothing.
 
+### Fixed
+
+- Saving the MCP policy of an account or the calendars of an MCP client is refused when the record changed after you
+  started editing. What you chose stays on screen until you reload.
+- Choosing another MCP client starts its calendars form anew.
+- On Approvals, the proposal shown stays selected when new ones arrive, and a decision applies to the proposal and
+  version you saw.
+
 ## [0.2.1] - 2026-12-26
 
 ### Changed

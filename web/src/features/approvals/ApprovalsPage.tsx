@@ -4,6 +4,7 @@ import { Inbox } from 'lucide-react'
 import { PageContainer, PageHeader } from '@/components/shell/PageHeader'
 import { Badge } from '@/components/ui/badge'
 import { EmptyState, ErrorState, Skeleton } from '@/components/ui/feedback'
+import { Notice } from '@/components/ui/notice'
 import { Sheet, SheetContent } from '@/components/ui/sheet'
 import { useDisplayPrefs } from '@/features/calendar/prefs'
 import { calendarsQuery } from '@/lib/api/queries'
@@ -24,6 +25,9 @@ export interface ApprovalsSearch {
   proposal?: string
 }
 
+/** How long after a decision moved on the next proposal cannot be decided, so a second click or key press does nothing. */
+const SETTLE_MS = 600
+
 interface Props {
   search: ApprovalsSearch
   onSearch: (s: ApprovalsSearch, replace?: boolean) => void
@@ -42,30 +46,53 @@ export function ApprovalsPage({ search, onSearch }: Props) {
   const byId = React.useMemo(() => new Map<string, Calendar>((calendars.data ?? []).map((c) => [c.id, c])), [calendars.data])
   const items = list.data ?? []
 
-  // On wide screens the first proposal opens by itself.
-  const selectedId = search.proposal ?? (wide ? items[0]?.id : undefined)
+  // On wide screens the first proposal opens by itself, and stays: one that
+  // arrives later never takes its place under the pointer.
+  const [opened, setOpened] = React.useState<{ filter: FilterId; id: string }>()
+  if (wide && !search.proposal && items[0] && opened?.filter !== filter.id) setOpened({ filter: filter.id, id: items[0].id })
+  const selectedId = search.proposal ?? (wide && opened?.filter === filter.id ? opened.id : undefined)
   const fallback = items.find((p) => p.id === selectedId)
   const one = useQuery({ ...proposalQuery(selectedId ?? ''), enabled: !!selectedId })
   const selected: Proposal | undefined = one.data?.data ?? fallback
   const etag = one.data?.etag
 
-  const [dialog, setDialog] = React.useState<'edit' | 'reject'>()
+  // A dialog keeps the proposal and the version it was opened with.
+  const [dialog, setDialog] = React.useState<{ kind: 'edit' | 'reject'; proposal: Proposal; etag: string }>()
+  const latest = useQuery({ ...proposalQuery(dialog?.proposal.id ?? ''), enabled: !!dialog }).data
+  const changed = !!dialog && !!latest && latest.etag !== dialog.etag
+  const open = (kind: 'edit' | 'reject') => selected && etag && setDialog({ kind, proposal: selected, etag })
   const { decide, pending } = useDecision()
+  const [settling, setSettling] = React.useState(false)
+  React.useEffect(() => {
+    if (!settling) return
+    const t = setTimeout(() => setSettling(false), SETTLE_MS)
+    return () => clearTimeout(t)
+  }, [settling])
+  // The proposal shown while it waited, to say so when someone else ends the wait.
+  const [waiting, setWaiting] = React.useState<string>()
+  if (selected?.status === 'pending' && waiting !== selected.id) setWaiting(selected.id)
+  const decidedElsewhere = !!selected && selected.status !== 'pending' && waiting === selected.id && !pending
   const select = (p: Proposal | undefined, replace = false) => onSearch({ ...search, proposal: p?.id }, replace)
 
-  const run = async (d: Decision) => {
-    if (!selected || !etag) return false
-    const index = items.findIndex((p) => p.id === selected.id)
-    const ok = await decide(selected, etag, d)
+  const run = async (d: Decision, on = selected && etag ? { proposal: selected, etag } : undefined) => {
+    if (!on) return false
+    const { proposal } = on
+    const index = items.findIndex((p) => p.id === proposal.id)
+    const ok = await decide(proposal, on.etag, d)
+    if (!ok) return false
+    setWaiting(undefined)
     // Deciding moves on to the next proposal that still waits.
-    if (ok && filter.id === 'pending' && d.kind !== 'retry') {
+    if (filter.id === 'pending' && d.kind !== 'retry') {
       const next = items[index + 1] ?? items[index - 1]
-      select(next && next.id !== selected.id ? next : undefined, true)
+      setOpened(undefined)
+      setSettling(true)
+      select(next && next.id !== proposal.id ? next : undefined, true)
     }
-    return ok
+    return true
   }
 
-  const decidable = !!selected && selected.status === 'pending' && canReview && !!etag && !pending && !dialog
+  const busy = pending || settling || !etag
+  const decidable = !!selected && selected.status === 'pending' && canReview && !busy && !dialog
   const move = (n: number) => {
     const i = items.findIndex((p) => p.id === selectedId)
     const next = items[Math.min(items.length - 1, Math.max(0, i + n))]
@@ -74,24 +101,33 @@ export function ApprovalsPage({ search, onSearch }: Props) {
   useShortcut('j', () => move(1), { description: 'Next proposal', scope: 'Approvals' })
   useShortcut('k', () => move(-1), { description: 'Previous proposal', scope: 'Approvals' })
   useShortcut('a', () => void run({ kind: 'approve' }), { description: 'Approve', scope: 'Approvals' }, decidable)
-  useShortcut('e', () => setDialog('edit'), { description: 'Edit and approve', scope: 'Approvals' }, decidable && !!selected && editable(selected))
-  useShortcut('r', () => setDialog('reject'), { description: 'Reject', scope: 'Approvals' }, decidable)
+  useShortcut('e', () => open('edit'), { description: 'Edit and approve', scope: 'Approvals' }, decidable && !!selected && editable(selected))
+  useShortcut('r', () => open('reject'), { description: 'Reject', scope: 'Approvals' }, decidable)
 
   const total = (ids: readonly string[]) => (counts.data ? (ids.length ? ids.reduce((n, s) => n + (counts.data[s] ?? 0), 0) : Object.values(counts.data).reduce((a, b) => a + b, 0)) : undefined)
   const visibleFilters = FILTERS.filter((f) => f.id !== 'failed' || (total(f.status) ?? 0) > 0 || filter.id === 'failed')
 
   const detail = selected && (
-    <ProposalDetail
-      proposal={selected}
-      calendars={byId}
-      prefs={prefs}
-      canReview={canReview}
-      busy={pending || !etag}
-      onApprove={() => void run({ kind: 'approve' })}
-      onEdit={() => setDialog('edit')}
-      onReject={() => setDialog('reject')}
-      onRetry={() => void run({ kind: 'retry' })}
-    />
+    <>
+      {decidedElsewhere && (
+        <div role="status">
+          <Notice tone="warning" className="mx-5 mb-4 lg:mx-0">
+            #{selected.number} no longer waits for a decision: it changed elsewhere while it was shown here.
+          </Notice>
+        </div>
+      )}
+      <ProposalDetail
+        proposal={selected}
+        calendars={byId}
+        prefs={prefs}
+        canReview={canReview}
+        busy={busy}
+        onApprove={() => void run({ kind: 'approve' })}
+        onEdit={() => open('edit')}
+        onReject={() => open('reject')}
+        onRetry={() => void run({ kind: 'retry' })}
+      />
+    </>
   )
 
   return (
@@ -168,10 +204,10 @@ export function ApprovalsPage({ search, onSearch }: Props) {
         </Sheet>
       )}
 
-      {selected && dialog === 'edit' && (
-        <EditApproveDialog proposal={selected} prefs={prefs} onClose={() => setDialog(undefined)} onSubmit={(patch, note) => run({ kind: 'edit', patch, note })} />
+      {dialog?.kind === 'edit' && (
+        <EditApproveDialog proposal={dialog.proposal} changed={changed} prefs={prefs} onClose={() => setDialog(undefined)} onSubmit={(patch, note) => run({ kind: 'edit', patch, note }, dialog)} />
       )}
-      {selected && dialog === 'reject' && <RejectDialog proposal={selected} onClose={() => setDialog(undefined)} onSubmit={(reason) => run({ kind: 'reject', reason })} />}
+      {dialog?.kind === 'reject' && <RejectDialog proposal={dialog.proposal} changed={changed} onClose={() => setDialog(undefined)} onSubmit={(reason) => run({ kind: 'reject', reason }, dialog)} />}
     </PageContainer>
   )
 }

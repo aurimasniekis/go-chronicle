@@ -14,6 +14,7 @@ import type { CalDAVInput } from '@/lib/api/types'
 import { firstError, submitTo } from '@/lib/form'
 import { useAppMutation } from '@/lib/mutation'
 import { useCan } from '@/lib/session'
+import { googleErrorText } from '@/lib/signin'
 import { startGoogle, useGoogleClients } from './googleClients'
 
 type Open = 'caldav' | 'google-setup' | undefined
@@ -189,5 +190,5 @@ function CalDAVDialog({ onClose }: { onClose: () => void }) {
 /** reportGoogle shows what Google's redirect back to /calendars said. */
 export function reportGoogle(connected: string | undefined, error: string | undefined) {
   if (connected) announce(`The Google account is connected. Its calendars are being synchronized.`, 'success')
-  if (error) announce(`Google did not connect: ${error}`, 'error')
+  if (error) announce(googleErrorText(error), 'error')
 }

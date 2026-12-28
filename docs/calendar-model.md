@@ -189,6 +189,17 @@ A change to an occurrence of a series takes a **scope**:
 | `this_and_future` | The named occurrence and every later one: the series is split. |
 | `entire_series` | The whole series. If the change names an occurrence and moves its time, the master moves by the same offset. |
 
+An update with `this_and_future` that names a changed occurrence gives the new
+part the series' own fields at that occurrence's place in the series, plus what
+the update asks for; the changed occurrence's own title, time and other fields
+are not taken over.
+
+In a new guest list (`attendees`), a guest who is already on the event keeps
+their entry at the provider: the answer and name stay when the list leaves them
+out, and so does what Chronicle does not model. `optional` is taken from the
+list. Guests who share an address are matched by name, else in order, and a new
+e-mail address listed twice is added once.
+
 Without a recurrence key in the ref, a change to a series is `entire_series`.
 `update_event` with `recurrence` is only meaningful with `entire_series`.
 Recurring events cannot be moved to another calendar.
@@ -230,8 +241,22 @@ show that it is gone, as a calendar that is out of reach answers the same; see
 
 `respond_to_event` sets the response of the attendee entry marked `self`
 (Google's `self` flag; for CalDAV the entry matching the account's email). It
-fails when the calendar's owner is not an attendee. It accepts the same
-scopes as updates.
+fails when the calendar's owner is not an attendee, and changes nothing else of
+the event: the other guests' entries stay as they are. Its scope is
+`this_occurrence` or `entire_series`. An answer to the entire series leaves the
+answer of an already changed occurrence as it is, also when that occurrence is
+the one named.
+`this_and_future` is refused, as dividing the series would make the one who
+answers the organizer of a new one; named with the first occurrence it means
+the entire series.
+
+A patch of Google replaces the guest list, so a response sends the whole list as
+read right before the write, with only the owner's answer changed, on the
+condition that the event is still the same. The owner's entry goes alone only
+when Google says that it left guests out of what was read. If the event
+afterwards lacks a guest it listed before, the response is `applied` with a
+message (`last_error`) that names the event to check. Chronicle writes nothing
+back, as that could send invitations.
 
 ### Creating events
 

@@ -37,6 +37,8 @@ generated from Conventional Commits by the release workflow.
 - The live update stream sends a change only to a caller who may see it at that moment. It ends when the session or API
   token does, or the account is disabled or deleted: at once, or within 30 seconds. An MCP listen request ends in the
   same way with its client or token. Clients reconnect and resume after the last change they received.
+- A Google connection that is refused, or whose browser is signed out, returns to the calendars page and says why.
+- A request whose session is renewed while it runs is refused with a message that says it can be sent again.
 - Every Terraform operation confirms the API token's access, as stored, before it answers.
 - A password sign-in that overlaps a password reset or a disable of the account is refused and leaves no session.
 - Linking a single sign-on identity needs the second factor when two-factor is on. A link that cannot start (rate
@@ -96,6 +98,14 @@ generated from Conventional Commits by the release workflow.
 - Issuing, renaming, expiring or revoking an MCP client token, and deleting a client, takes effect only together with
   its audit entry; if the entry cannot be written, the request fails and changes nothing.
 
+### Fixed
+
+- Answering an invitation changes only your participation: with `entire_series` the series keeps its times and title,
+  on CalDAV an answer to one occurrence no longer answers the others, and `this_and_future`, which divided the series,
+  is refused. Other guests' entries stay as they are, after a response and after an update of the guest list, and a
+  response that leaves a guest missing says which event to check. An update of the entire series no longer copies a
+  changed occurrence's other fields to it, and neither does the new part of an update of this and future occurrences. A
+  waiting update of a series that may hold such a copy ends `stale`: propose it again.
 
 ## [0.2.1] - 2026-12-26
 

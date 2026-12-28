@@ -87,7 +87,8 @@ func (g *writableGoogle) RoundTrip(r *http.Request) (*http.Response, error) {
 	return g.oauthGoogle.RoundTrip(r)
 }
 
-// davServer is a CalDAV server without calendars.
+// davServer is a CalDAV server without calendars. It refuses the password
+// "wrong".
 type davServer struct {
 	*httptest.Server
 	mu sync.Mutex
@@ -104,6 +105,10 @@ func newDAVServer(t *testing.T) *davServer {
 		d.mu.Unlock()
 		if during != nil {
 			during()
+		}
+		if _, password, _ := r.BasicAuth(); password == "wrong" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
 		}
 		w.Header().Set("Content-Type", "application/xml")
 		w.WriteHeader(http.StatusMultiStatus)
@@ -519,6 +524,11 @@ var operations = []operation{
 		_, cal := d.connected()
 		return request{"POST", "/api/v1/calendars/" + cal + "/sync", nil, nil}
 	}},
+	{"synchronize every calendar", 202, 0, "", func(d *desk) request {
+		_, cal := d.connected()
+		d.configure(cal, map[string]any{"sync_enabled": true})
+		return request{"POST", "/api/v1/calendars/sync", nil, nil}
+	}},
 
 	{"approve proposal", 200, 1, "", func(d *desk) request {
 		p := d.proposal()
@@ -601,6 +611,9 @@ func TestChangesNeedAccessAtTheWrite(t *testing.T) {
 
 					if got.status != l.status {
 						t.Errorf("%s: got %d, want %d: %s", l.name, got.status, l.status, got.body)
+					}
+					if l.reason == "session_ended" && !strings.Contains(got.body, "renewed or ended; send the request again") {
+						t.Errorf("%s: %s", l.name, got.body)
 					}
 					for _, result := range []string{`"secret":`, `"token":`, `"url":`} {
 						if strings.Contains(got.body, result) {
@@ -700,11 +713,21 @@ func TestAccessEndsDuringAProviderRequest(t *testing.T) {
 				t.Fatal(err)
 			}
 			d.google.during = lose(d, c)
-			got := send(t.Context(), c.browser.NoRedirects(), request{method: "GET",
-				path: "/api/v1/accounts/google/callback?code=one&state=" + url.QueryEscape(consent.Query().Get("state"))})
-			if got.status != l.status || accounts(d) != "" || d.sent() != 0 || len(d.refusals()) != 1 {
-				t.Errorf("got %d: %s; accounts %q, %d sent, %d refusals", got.status, got.body, accounts(d), d.sent(), len(d.refusals()))
+			callback := "/api/v1/accounts/google/callback?code=one&state=" + url.QueryEscape(consent.Query().Get("state"))
+			// The browser is sent to the calendars page, which says why.
+			returns := func(client *apptest.Client, want string) {
+				t.Helper()
+				to := client.NoRedirects().Want(http.StatusSeeOther, "GET", callback, nil, nil).Get("Location")
+				dest, err := url.Parse(to)
+				if err != nil || dest.Host != "" || dest.Path != "/calendars" || dest.Query().Get("google_error") != want {
+					t.Errorf("sent to %q, want google_error %q", to, want)
+				}
 			}
+			returns(c.browser, l.reason)
+			if accounts(d) != "" || d.sent() != 0 || len(d.refusals()) != 1 {
+				t.Errorf("accounts %q, %d sent, %d refusals", accounts(d), d.sent(), len(d.refusals()))
+			}
+			returns(d.Anonymous(), "signed_out")
 		})
 		t.Run("CalDAV/"+l.name, func(t *testing.T) {
 			d := newDesk(t)

@@ -14,6 +14,7 @@ import (
 	"github.com/aurimasniekis/go-x/sqlitedb"
 	"github.com/aurimasniekis/go-x/ulid"
 
+	"github.com/aurimasniekis/go-chronicle/internal/agenda"
 	"github.com/aurimasniekis/go-chronicle/internal/calendar"
 	"github.com/aurimasniekis/go-chronicle/internal/catalog"
 	"github.com/aurimasniekis/go-chronicle/internal/clients"
@@ -130,6 +131,13 @@ func (s *Service) executeLocked(ctx context.Context, id string, found held) (Pro
 	}
 	if pl.before != nil && calendar.ContentHash(pl.before) != p.baseHash {
 		return s.abandon(ctx, p, Stale, "the event changed after the proposal was made", found)
+	}
+	if reason := s.outdated(ctx, p, pl); reason != "" {
+		return s.abandon(ctx, p, Stale, reason, found)
+	}
+	if dividesByResponse(p.Operation, pl) {
+		// Stored before such a response was refused.
+		return s.abandon(ctx, p, Failed, errRespondFuture.Message, found)
 	}
 	if splits(p.Operation, pl.scope) && pl.split == nil {
 		if pl.split, err = newSplit(pl.before, pl.after, pl.recurrenceID, s.loc(pl.cal)); err != nil {
@@ -494,6 +502,21 @@ func (s *Service) complete(ctx context.Context, p Proposal, pl *plan, execID str
 		}
 		return s.finish(ctx, p, status, msg, nil)
 	}
+	if p.Operation == OpRespond {
+		missing := res.GuestsMissing
+		// An earlier attempt may have written already, before the list that
+		// this one read.
+		again, err := attempted(ctx, s.st.Read(), p, execID)
+		if err != nil {
+			return p, err
+		}
+		if again && len(res.Objects) > 0 {
+			missing = missing || lacksGuests(p, &res.Objects[0])
+		}
+		if missing {
+			s.warnOfGuests(&p)
+		}
+	}
 	var eventID string
 	err := s.st.Tx(ctx, "proposal.applied", func(tx *sqlitedb.Tx) error {
 		var err error
@@ -680,22 +703,40 @@ func (s *Service) storeObject(ctx context.Context, p Proposal, cal catalog.Calen
 	})
 }
 
+// lacksGuests reports whether the event changed, as obj has it, lacks a guest
+// who was on it when the change was asked for.
+func lacksGuests(p Proposal, obj *provider.Object) bool {
+	rid := ""
+	if p.Scope == calendar.ScopeThisOccurrence {
+		_, rid = agenda.ParseRef(p.Ref)
+	}
+	ev := component(obj, rid)
+	return ev != nil && p.Original != nil && calendar.Lacks(p.Original.Attendees, ev.Attendees)
+}
+
+// warnOfGuests makes an applied response say that the guest list needs a look.
+// Nothing is written back, as that could send invitations.
+func (s *Service) warnOfGuests(p *Proposal) {
+	p.warning = fmt.Sprintf("the event no longer lists every guest it listed before the response: check the guest list of event %s in %s", p.Ref, p.Calendar)
+	s.log.Warn("guests are missing after a response", "proposal", p.ID, "event", p.Ref)
+}
+
 // applied moves an applying proposal to applied.
 func (s *Service) applied(ctx context.Context, tx *sqlitedb.Tx, p Proposal, eventID string) error {
 	cur, err := s.get(ctx, tx, p.ID)
 	if err != nil {
 		return err
 	}
-	if err := s.transition(ctx, tx, cur, Applied, `result_event_id = ?, last_error = ''`, eventID); err != nil {
+	if err := s.transition(ctx, tx, cur, Applied, `result_event_id = ?, last_error = ?`, eventID, p.warning); err != nil {
 		return err
 	}
-	if err := s.history(ctx, tx, p.ID, "applied", System, map[string]any{"event_id": eventID}); err != nil {
+	if err := s.history(ctx, tx, p.ID, "applied", System, map[string]any{"event_id": eventID, "warning": p.warning}); err != nil {
 		return err
 	}
 	if err := s.st.Audit.RecordTx(ctx, tx, auditEvent("proposal.applied", cur)); err != nil {
 		return err
 	}
-	return s.emit(ctx, tx, cur, "applied", Applied, "", "", cur.DecidedBy)
+	return s.emit(ctx, tx, cur, "applied", Applied, p.warning, "", cur.DecidedBy)
 }
 
 func (s *Service) store(ctx context.Context, p Proposal, pl *plan, res provider.Result, _ error) error {

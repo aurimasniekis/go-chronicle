@@ -281,6 +281,11 @@ func scan(r interface{ Scan(...any) error }) (Proposal, error) {
 	if p.Conflicts == nil {
 		p.Conflicts = []Conflict{}
 	}
+	// An earlier version stored what a move asked for. One that is still to be
+	// written notifies nobody, and is shown so.
+	if p.Operation == OpMove && (p.Status == Pending || p.Status == Approved) {
+		p.SendUpdates = "none"
+	}
 	p.Waiting = waiting(p)
 	if original.Valid {
 		_ = json.Unmarshal([]byte(original.String), &p.Original)

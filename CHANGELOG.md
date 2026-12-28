@@ -6,6 +6,14 @@ generated from Conventional Commits by the release workflow.
 
 ## [Unreleased]
 
+### Changed
+
+- For a move to another calendar Chronicle asks for nobody to be notified, whatever `send_updates` says (before,
+  Google could be asked to tell the guests that the original was removed). `send_updates` has no effect on a move, so it
+  no longer needs `allow_invitations`; the answer to the client says so and the proposal shows `none`. For a CalDAV
+  original the server is also asked to send no reply to the organizer (`Schedule-Reply: F`). A CalDAV server that sends
+  messages itself may still do so.
+
 ## [0.3.0] - 2026-12-28
 
 ### Before you update

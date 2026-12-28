@@ -812,7 +812,8 @@ func (s *Service) conflicts(ctx context.Context, pl *plan) ([]Conflict, error) {
 
 func changeOf(req Request, pl *plan, clientID string, conflicts bool) policy.Change {
 	ch := policy.Change{Op: policy.Operation(req.Operation), Series: pl.series && pl.scope != calendar.ScopeThisOccurrence,
-		NotifyAttendees: req.SendUpdates != "" && req.SendUpdates != "none", Conflicts: conflicts}
+		// A move stored by an earlier version may still ask to notify.
+		NotifyAttendees: req.Operation != OpMove && req.SendUpdates != "" && req.SendUpdates != "none", Conflicts: conflicts}
 	if clientID != "" && pl.owner == clientID {
 		ch.ByOwner = true
 	}
@@ -965,6 +966,11 @@ func (s *Service) submit(ctx context.Context, sub Submission) (Proposal, error) 
 		if p, ok, err := s.replay(ctx, sub.ClientID, sub.IdempotencyKey, hash); err != nil || ok {
 			return p, err
 		}
+	}
+	// Nobody is notified of a move, whatever is asked for. It is noted after
+	// the request is hashed, so that a key sent again still matches.
+	if req.Operation == OpMove {
+		req.SendUpdates, sub.Request.SendUpdates = "none", "none"
 	}
 	// unmet is a refusal that the client is told in neutral words. The policy is
 	// asked first, so that its answer does not depend on what the event holds.

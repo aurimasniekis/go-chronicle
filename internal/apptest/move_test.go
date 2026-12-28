@@ -1,9 +1,11 @@
 package apptest_test
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -132,6 +134,173 @@ func TestSeriesIsNotMoved(t *testing.T) {
 			}
 		}
 	})
+}
+
+// quietMove is what a move asks of each provider: the create of the copy, then
+// the delete of the original.
+var quietMove = map[string][]string{
+	"Google": {"POST sendUpdates=none", "DELETE sendUpdates=none"},
+	"CalDAV": {"PUT", "DELETE Schedule-Reply=F"},
+}
+
+const notifiesNobody = "send_updates has no effect on a move: Chronicle asks for nobody to be notified. " +
+	"A CalDAV server that sends messages itself may still do so."
+
+// wrote checks what was asked of the provider since its first n changes.
+func (a *agency) wrote(n int, want []string) {
+	a.t.Helper()
+	var got []string
+	a.wire.set(func() { got = slices.Clone(a.wire.sent[n:]) })
+	if !slices.Equal(got, want) {
+		a.t.Errorf("sent %q, want %q", got, want)
+	}
+}
+
+func (a *agency) writesSoFar() (n int) {
+	a.wire.set(func() { n = len(a.wire.sent) })
+	return n
+}
+
+// Nobody is notified of a move, whatever send_updates says, and a calendar that
+// does not allow invitations takes it.
+func TestMoveNotifiesNobody(t *testing.T) {
+	for provider, want := range quietMove {
+		for _, send := range []string{"", "none", "all", "external"} {
+			t.Run(provider+" "+cmp.Or(send, "unset"), func(t *testing.T) {
+				a := newAgency(t, provider)
+				for _, id := range a.calendars {
+					a.configure(id, map[string]any{"policy": "auto_approve", "sync_enabled": true, "restrictions": map[string]any{
+						"allow_create": true, "allow_update": true, "allow_delete": true, "allow_attendee_changes": true,
+						"allow_series_changes": true, "allow_invitations": false, "allow_responses": true, "allow_move_out": true,
+						"own_events_only": false, "approve_destructive": false, "conflicts": "warn", "hidden_fields": []string{}}})
+				}
+				move := a.moveOf("")
+				if send != "" {
+					move.args["send_updates"] = send
+				}
+				n := a.writesSoFar()
+				c := a.http(a.agent(), move).change(t)
+				if c.Outcome != "applied" {
+					t.Fatalf("%+v", c)
+				}
+				if told := strings.Contains(c.Message, notifiesNobody); told != (send == "all" || send == "external") {
+					t.Errorf("message %q", c.Message)
+				}
+				if p := a.stored(c.Proposal.ID); p.SendUpdates != "none" {
+					t.Errorf("send_updates %q", p.SendUpdates)
+				}
+				a.wrote(n, want)
+			})
+		}
+	}
+}
+
+// asStored makes a move as an earlier version stored it with send_updates.
+func (a *agency) asStored(id string) {
+	a.t.Helper()
+	a.sqlDo(`UPDATE proposals SET send_updates = 'all', request = json_set(request, '$.send_updates', 'all')
+		WHERE id = '` + id + `'`)
+}
+
+// A move that an earlier version stored with send_updates notifies nobody
+// either, and is shown so once it is approved: whether it is then written, ends
+// before that, or was approved by that version.
+func TestWaitingMoveStoredWithSendUpdates(t *testing.T) {
+	for provider, want := range quietMove {
+		for _, end := range []string{"applied", "stale", "approved before"} {
+			t.Run(provider+" "+end, func(t *testing.T) {
+				a := newAgency(t, provider)
+				a.policy(0, "approval_required")
+				asked := a.http(a.agent(), a.moveOf("")).change(t)
+				if asked.Outcome != "pending_approval" {
+					t.Fatalf("%+v", asked)
+				}
+				id := asked.Proposal.ID
+				a.asStored(id)
+				if p := a.stored(id); p.SendUpdates != "none" {
+					t.Errorf("waiting: send_updates %q", p.SendUpdates)
+				}
+				n := a.writesSoFar()
+				path := "/api/v1/proposals/" + id
+				status, wrote := "applied", want
+				switch end {
+				case "approved before":
+					a.sqlDo(`UPDATE proposals SET status = 'approved', decided_by = 'user:test', expires_at = 0 WHERE id = '` + id + `'`)
+					a.settle(id)
+				case "stale":
+					// The event is not the one the move was made against.
+					status, wrote = "stale", nil
+					a.sqlDo(`UPDATE proposals SET base_hash = 'other' WHERE id = '` + id + `'`)
+					a.admin.Want(http.StatusOK, "POST", path+"/approve", map[string]any{}, nil, a.etag(path))
+				default:
+					a.admin.Want(http.StatusOK, "POST", path+"/approve", map[string]any{}, nil, a.etag(path))
+				}
+				if p := a.stored(id); p.Status != status || p.SendUpdates != "none" {
+					t.Errorf("%+v", p)
+				}
+				a.wrote(n, wrote)
+			})
+		}
+	}
+}
+
+// A key sent again for a move that an earlier version began with send_updates
+// is not told that nobody was asked to be notified. (Once a move is applied its
+// reference is gone, and the repeated request is not found.)
+func TestRepeatedKeyOfAMoveBegunWithSendUpdates(t *testing.T) {
+	a := newAgency(t, "Google")
+	a.wire.set(func() { a.wire.lose = http.MethodDelete })
+	move := a.moveOf("")
+	move.args["send_updates"], move.args["idempotency_key"] = "all", "once"
+	by := a.agent()
+	first := a.http(by, move).change(t)
+	if first.Outcome != "applying" || !strings.Contains(first.Message, notifiesNobody) {
+		t.Fatalf("%+v", first)
+	}
+	a.asStored(first.Proposal.ID)
+	again := a.http(by, move).change(t)
+	if again.Proposal.ID != first.Proposal.ID || strings.Contains(again.Message, "send_updates") {
+		t.Errorf("%+v", again)
+	}
+}
+
+// A step that is written again asks for no more than the first time.
+func TestRetriedMoveNotifiesNobody(t *testing.T) {
+	for provider, want := range quietMove {
+		for step, lost := range []string{"copy", "delete"} {
+			t.Run(provider+" "+lost, func(t *testing.T) {
+				a := newAgency(t, provider)
+				method := http.MethodDelete
+				if lost == "copy" {
+					method = a.post
+				}
+				n := a.writesSoFar()
+				_, id := a.lostMove(method, false)
+				if p := a.settle(id); p.Status != "applied" {
+					t.Fatalf("%+v", p)
+				}
+				// Where the copy is made and the original still there, both
+				// steps are written again.
+				again := slices.Concat(want, want)
+				if step == 0 {
+					again = slices.Insert(slices.Clone(want), 0, want[0])
+				}
+				a.wrote(n, again)
+			})
+		}
+		t.Run(provider+" by a person", func(t *testing.T) {
+			a := newAgency(t, provider)
+			a.wire.set(func() { a.wire.lose, a.wire.status = http.MethodDelete, http.StatusForbidden })
+			asked := a.http(a.agent(), a.moveOf("")).change(t)
+			if p := a.stored(asked.Proposal.ID); p.Status != "failed" {
+				t.Fatalf("%+v", p)
+			}
+			a.wire.set(func() { a.wire.lose = "" })
+			n := a.writesSoFar()
+			a.retryMoves(asked.Proposal.ID)
+			a.wrote(n, want)
+		})
+	}
 }
 
 // A move that would lose or double something is refused before anything is

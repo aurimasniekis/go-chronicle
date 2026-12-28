@@ -53,6 +53,8 @@ type faults struct {
 	// hold is a method whose next answer waits for release, after telling held.
 	hold          string
 	held, release chan struct{}
+	// sent is what the changes asked for, in their order (see sentAs).
+	sent []string
 }
 
 func (f *faults) set(change func()) {
@@ -93,6 +95,7 @@ func (f *faults) send(r *http.Request, do func(*http.Request) (*http.Response, e
 	var held, release chan struct{}
 	f.set(func() {
 		f.writes++
+		f.sent = append(f.sent, sentAs(r))
 		refuse, lose, made, status = f.refuse, r.Method == f.lose, f.made, f.status
 		if lose && f.passed > 0 {
 			f.passed--
@@ -144,6 +147,18 @@ func (f *faults) send(r *http.Request, do func(*http.Request) (*http.Response, e
 		return nil, reset
 	}
 	return res, err
+}
+
+// sentAs tells of a write what it asks the provider to tell others.
+func sentAs(r *http.Request) string {
+	s := r.Method
+	if v := r.URL.Query().Get("sendUpdates"); v != "" {
+		s += " sendUpdates=" + v
+	}
+	if v := r.Header.Get("Schedule-Reply"); v != "" {
+		s += " Schedule-Reply=" + v
+	}
+	return s
 }
 
 type roundTrip func(*http.Request) (*http.Response, error)
@@ -792,6 +807,8 @@ type proposalDoc struct {
 	Status    string `json:"status"`
 	DecidedBy string `json:"decided_by"`
 	LastError string `json:"last_error"`
+	// SendUpdates is who the proposal says is e-mailed.
+	SendUpdates string `json:"send_updates"`
 }
 
 func (a *agency) stored(id string) (p proposalDoc) {

@@ -282,7 +282,8 @@ func (c *Connector) Refresh(ctx context.Context, accountID string) error {
 		_ = c.cat.SetAccountStatus(ctx, acc.ID, status, errorMessage(err), false)
 		return apperr.New(apperr.CodeUnavailable, "listing the calendars failed: %s", errorMessage(err))
 	}
-	return c.cat.SetAccountStatus(ctx, acc.ID, catalog.StatusOK, "", false)
+	// The calendars are stored: saving the status is the server's own work.
+	return c.cat.SetAccountStatus(store.OwnWork(ctx), acc.ID, catalog.StatusOK, "", false)
 }
 
 func errorMessage(err error) string {

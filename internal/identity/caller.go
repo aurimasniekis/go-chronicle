@@ -46,7 +46,7 @@ func (st *Store) Held(ctx context.Context, tx *sqlitedb.Tx) ([]rbac.Permission, 
 	case errors.Is(err, webapi.ErrSessionEnded) && p.FromToken():
 		return nil, refused("token_ended", apperr.CodeUnauthenticated, "the API token is not valid")
 	case errors.Is(err, webapi.ErrSessionEnded):
-		return nil, refused("session_ended", apperr.CodeUnauthenticated, "the session has ended; sign in again")
+		return nil, refused("session_ended", apperr.CodeUnauthenticated, "the session was renewed or ended; send the request again, and sign in first if asked")
 	case err != nil:
 		return nil, err
 	}

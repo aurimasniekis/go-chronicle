@@ -215,6 +215,8 @@ from `timezone_override`, so discovery never undoes an override.
 
 A create or update stores the client's fields, grants and new token together: one that fails changes none of them.
 Terraform has one working token per client, also when the same update is sent more than once.
+A token that an earlier version of Chronicle issued to Terraform, other than the one Terraform holds, is revoked in the
+web app.
 
 ### `tl_chronicle_webhook`
 

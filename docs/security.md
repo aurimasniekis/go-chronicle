@@ -212,14 +212,22 @@ callback and TerraLink. At that moment:
   the scope of an API token.
 
 Otherwise the request is refused with `401`, or `403` when only the permission
-is missing. Nothing is stored, no new secret is returned, and nothing is sent
+is missing; the Google callback, which a browser opens, redirects to the
+calendars page and says why there (`google_error`). Nothing is stored, no new secret is returned, and nothing is sent
 to a calendar provider or a webhook. The audit log records `change.refused`
 (outcome denied) with the change, the permissions it needs and the reason:
 `session_ended`, `token_ended`, `account_disabled` or `permission_missing`.
 
+A request whose session is renewed while it runs is refused in the same way,
+and can be sent again. Each write is confirmed by itself, so a request with
+several writes can keep an earlier one. Connecting a CalDAV account, changing
+its password and refreshing an account's calendars contact the provider before
+the write.
+
 Every TerraLink operation is also confirmed in the same way once the request
 has arrived, before it looks anything up, and is refused with the same
-statuses. A refused read isn't recorded in the audit log. A refused operation
+statuses. A settings section name that doesn't exist is answered before the
+caller is confirmed. A refused read isn't recorded in the audit log. A refused operation
 that manages something is recorded as `change.refused`, with the change
 `terralink.request`. The import of a settings section that still has its
 defaults stores them, and that write is confirmed as any other.

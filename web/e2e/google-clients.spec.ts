@@ -45,3 +45,24 @@ test('Google clients are listed, chosen when connecting, and removed', async ({ 
     await api.call('DELETE', '/settings/google/clients/work')
   }
 })
+
+// A callback without a session, or without the permission, ends on the
+// calendars page with the reason. Nothing reaches Google.
+test('A refused Google connection says why on the calendars page', async ({ page, baseURL }) => {
+  const callback = '/api/v1/accounts/google/callback?code=invented&state=invented'
+  const viewer = { username: 'viewer', password: 'e2e-viewer-password' }
+  const api = await admin(baseURL!)
+  const made = await api.call('POST', '/users', { ...viewer, roles: ['viewer'] })
+  expect([201, 409]).toContain(made.status)
+
+  // Signed out: the message is there after signing in.
+  await page.goto(callback)
+  await page.getByLabel('Username').fill(viewer.username)
+  await page.getByLabel('Password').fill(viewer.password)
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+  await expect(page.getByText('Google did not connect: you were signed out; connect the account again')).toBeVisible()
+
+  await page.goto(callback)
+  await expect(page.getByText('Google did not connect: this needs the permission accounts:manage')).toBeVisible()
+  await expect(page).toHaveURL(/\/calendars$/)
+})

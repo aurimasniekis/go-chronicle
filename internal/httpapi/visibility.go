@@ -12,7 +12,6 @@ import (
 
 	"github.com/aurimasniekis/go-chronicle/internal/connector"
 	"github.com/aurimasniekis/go-chronicle/internal/identity"
-	"github.com/aurimasniekis/go-chronicle/internal/store"
 )
 
 // visibility says which permission shows that a resource of a kind changed.
@@ -52,25 +51,34 @@ func sessionOf(ctx context.Context) (userID, sessionID string) {
 }
 
 // GoogleCallback finishes connecting a Google account and sends the browser
-// to the calendars page.
+// to the calendars page, with google_error when it does not connect.
 func GoogleCallback(conn *connector.Connector) http.Handler {
-	return Can(identity.AccountsManage).Guard(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	rule := Can(identity.AccountsManage)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
-		dest := "/calendars"
+		back := func(key, value string) {
+			http.Redirect(w, r, "/calendars?"+key+"="+url.QueryEscape(value), http.StatusSeeOther)
+		}
+		if err := rule.Check(r.Context()); err != nil {
+			msg := err.Error()
+			if apperr.CodeOf(err) == apperr.CodeUnauthenticated {
+				// Shown after signing in, so it speaks of what happened.
+				msg = "you were signed out; connect the account again"
+			}
+			back("google_error", msg)
+			return
+		}
 		if e := q.Get("error"); e != "" {
-			http.Redirect(w, r, dest+"?google_error="+url.QueryEscape(e), http.StatusSeeOther)
+			back("google_error", e)
 			return
 		}
-		uid, sid := sessionOf(r.Context())
-		acc, err := conn.FinishGoogle(r.Context(), uid, sid, q.Get("state"), q.Get("code"))
-		if store.IsRefused(err) {
-			_ = apperr.WriteProblem(w, r, err)
-			return
-		}
+		ctx := rule.caller(r.Context())
+		uid, sid := sessionOf(ctx)
+		acc, err := conn.FinishGoogle(ctx, uid, sid, q.Get("state"), q.Get("code"))
 		if err != nil {
-			http.Redirect(w, r, dest+"?google_error="+url.QueryEscape(err.Error()), http.StatusSeeOther)
+			back("google_error", err.Error())
 			return
 		}
-		http.Redirect(w, r, dest+"?connected="+url.QueryEscape(acc.Slug), http.StatusSeeOther)
-	}))
+		back("connected", acc.Slug)
+	})
 }

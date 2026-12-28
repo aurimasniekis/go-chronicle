@@ -222,14 +222,14 @@ func TestWaitingMoveStoredWithSendUpdates(t *testing.T) {
 				}
 				n := a.writesSoFar()
 				path := "/api/v1/proposals/" + id
-				status := "applied"
+				status, wrote := "applied", want
 				switch end {
 				case "approved before":
 					a.sqlDo(`UPDATE proposals SET status = 'approved', decided_by = 'user:test', expires_at = 0 WHERE id = '` + id + `'`)
 					a.settle(id)
-				case "failed":
+				case "stale":
 					// The event is not the one the move was made against.
-					status, want = "stale", nil
+					status, wrote = "stale", nil
 					a.sqlDo(`UPDATE proposals SET base_hash = 'other' WHERE id = '` + id + `'`)
 					a.admin.Want(http.StatusOK, "POST", path+"/approve", map[string]any{}, nil, a.etag(path))
 				default:
@@ -238,7 +238,7 @@ func TestWaitingMoveStoredWithSendUpdates(t *testing.T) {
 				if p := a.stored(id); p.Status != status || p.SendUpdates != "none" {
 					t.Errorf("%+v", p)
 				}
-				a.wrote(n, want)
+				a.wrote(n, wrote)
 			})
 		}
 	}

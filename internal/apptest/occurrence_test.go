@@ -258,7 +258,7 @@ func TestOccurrenceThatCannotBeRead(t *testing.T) {
 		if _, err := s.Store.Write().ExecContext(t.Context(), `UPDATE proposals SET updated_at = 1 WHERE id = ?`, id); err != nil {
 			t.Fatal(err)
 		}
-		if p := s.settle(id); p.Status != "failed" || !strings.Contains(p.LastError, "; the change may have been made: check the event in "+s.aliases[0]) {
+		if p := s.settle(id); p.Status != "failed" || strings.Count(p.LastError, "check the event in "+s.aliases[0]) != 1 {
 			t.Errorf("%+v", p)
 		}
 	})

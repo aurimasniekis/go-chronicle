@@ -301,7 +301,8 @@ func (s *Service) mayBeLeft(ctx context.Context, q querier, p Proposal, found he
 	}
 	kept := "an earlier attempt: " + warned
 	// A split that the warning already speaks of is not told of twice.
-	if strings.Contains(warned, there) || splits(p.Operation, p.Scope) && (strings.Contains(warned, halfSplit(p)) || strings.Contains(warned, mayBeHalfSplit(p))) {
+	check := "check the event in " + p.Calendar
+	if strings.Contains(warned, there) || strings.HasSuffix(there, check) && strings.Contains(warned, check) || splits(p.Operation, p.Scope) && (strings.Contains(warned, halfSplit(p)) || strings.Contains(warned, mayBeHalfSplit(p))) {
 		return kept, nil
 	}
 	return kept + "; " + there, nil

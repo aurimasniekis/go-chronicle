@@ -24,6 +24,12 @@ const ACTIONS: Record<string, string> = {
   retried: 'retried it',
 }
 
+function did(e: HistoryEntry) {
+  // A person only ends a change as failed by withdrawing one that may have reached the calendar.
+  if (e.action === 'failed' && e.actor.kind === 'user') return 'withdrew it; it ended as failed'
+  return ACTIONS[e.action] ?? e.action.replaceAll('_', ' ')
+}
+
 /** Words worth showing from an entry's details, in this order. */
 const DETAILS = ['note', 'reason', 'error', 'event_id'] as const
 
@@ -50,7 +56,7 @@ function Entry({ e }: { e: HistoryEntry }) {
         <Icon className="size-3" aria-hidden="true" />
       </span>
       <p className="text-[13px] leading-5 text-secondary">
-        <span className={cn('font-medium', e.actor.kind === 'client' ? 'text-mcp-fg' : 'text-primary')}>{e.actor.name}</span> {ACTIONS[e.action] ?? e.action.replaceAll('_', ' ')}
+        <span className={cn('font-medium', e.actor.kind === 'client' ? 'text-mcp-fg' : 'text-primary')}>{e.actor.name}</span> {did(e)}
         <span className="text-muted">
           {' · '}
           <RelativeTime value={e.at} />

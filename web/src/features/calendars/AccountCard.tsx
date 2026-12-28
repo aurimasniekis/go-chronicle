@@ -241,7 +241,7 @@ export function AccountCard({ account: a, calendars, selectedId, onOpen }: { acc
         empty={<EmptyState icon={CalendarDays} title="No calendars found" description="The account lists none yet. Look for new calendars once some exist." className="py-8" />}
       />
       {editing && <AccountDialog account={editing} onClose={() => setEditing(undefined)} />}
-      {policy && <AccountPolicySheet account={a} calendars={calendars} readOnly={!manageCalendars} onClose={() => setPolicy(false)} />}
+      {policy && <AccountPolicySheet key={a.id} account={a} calendars={calendars} readOnly={!manageCalendars} onClose={() => setPolicy(false)} />}
       <ConfirmDialog
         open={removing}
         onOpenChange={setRemoving}

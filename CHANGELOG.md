@@ -16,6 +16,8 @@ generated from Conventional Commits by the release workflow.
 
 ### Changed
 
+- The MCP policy of an account and the calendars of an MCP client are saved against the version you started editing.
+  When a newer one arrives, what you chose stays on screen until you reload.
 - Disabling or deleting an account, or resetting its password or two-factor as an administrator, revokes its API tokens
   for good. People who change their own password keep their tokens.
 - Disabling or deleting an account turns off the MCP clients and webhooks it created. They stay off when the account is

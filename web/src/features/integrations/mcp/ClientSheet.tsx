@@ -16,11 +16,12 @@ import { RelativeTime } from '@/components/ui/time'
 import { CalendarDot } from '@/features/calendars/CalendarDot'
 import type { Policy } from '@/features/calendars/policy'
 import { PolicyBadge } from '@/features/calendars/status'
-import { api, errorMessage } from '@/lib/api/client'
+import { ApiError, api, errorMessage } from '@/lib/api/client'
 import { accountsQuery, calendarsQuery } from '@/lib/api/queries'
 import type { Calendar } from '@/lib/api/types'
 import { formatCount, formatDate, formatDateTime } from '@/lib/format'
 import { useAppMutation } from '@/lib/mutation'
+import { ChangedNotice, useVersionedDraft } from '@/lib/versioned-draft'
 import { useCan } from '@/lib/session'
 import { creatorLabel } from '../creator'
 import { ACCESS, ceilingOf, effectiveAccess, toolLabel, type GrantChoice } from './access'
@@ -116,6 +117,28 @@ function Details({ client: c, manage, onDelete }: { client: McpClient; manage: b
 /** A calendar's choice: its own grant, or its account's (no grant of its own). */
 type CalendarChoice = GrantChoice | 'account'
 
+/** The grants of a client as the calendars form edits them: a calendar's own choice and an account's. */
+type GrantDraft = { cal: Record<string, CalendarChoice>; acc: Record<string, GrantChoice> }
+
+function draftOf(c: McpClient): GrantDraft {
+  return {
+    cal: Object.fromEntries((c.grants ?? []).map((g) => [g.calendar_id, g.access as CalendarChoice] as const)),
+    acc: Object.fromEntries((c.account_grants ?? []).map((g) => [g.account_id, g.access as GrantChoice] as const)),
+  }
+}
+
+/** grantsBody is what a save sends: a calendar's none matters only where its account is granted. */
+function grantsBody(draft: GrantDraft, calendars: Calendar[]) {
+  return {
+    grants: Object.entries(draft.cal).flatMap(([calendar, access]) => {
+      const cal = calendars.find((c) => c.id === calendar)
+      if (access === 'account' || (access === 'none' && (!cal || (draft.acc[cal.account_id] ?? 'none') === 'none'))) return []
+      return [{ calendar, access }]
+    }),
+    account_grants: Object.entries(draft.acc).flatMap(([account, access]) => (access === 'none' ? [] : [{ account, access }])),
+  }
+}
+
 /**
  * Grants edits the most the client may do: per account, for all its
  * calendars, those found later included, and per calendar, overriding the
@@ -126,48 +149,53 @@ function Grants({ client, manage }: { client: McpClient; manage: boolean }) {
   const calendars = useQuery(calendarsQuery)
   const accounts = useQuery(accountsQuery)
   const savedCal = React.useMemo(() => new Map((client.grants ?? []).map((g) => [g.calendar_id, g])), [client.grants])
-  const savedAcc = React.useMemo(() => new Map((client.account_grants ?? []).map((g) => [g.account_id, g.access as GrantChoice])), [client.account_grants])
-  const fromServer = React.useCallback(
-    () => ({
-      cal: Object.fromEntries([...savedCal.values()].map((g) => [g.calendar_id, g.access as CalendarChoice])) as Record<string, CalendarChoice>,
-      acc: Object.fromEntries(savedAcc) as Record<string, GrantChoice>,
-    }),
-    [savedCal, savedAcc],
-  )
-  const [draft, setDraft] = React.useState(fromServer)
+  // The values and the version they started from are frozen together when the person first changes something.
+  const { values: draft, initial, edit, outdated, change, discard, saved } = useVersionedDraft({ etag: client.etag ?? '', values: draftOf(client) })
+  const [formError, setFormError] = React.useState<string>()
   const calChoice = (id: string): CalendarChoice => draft.cal[id] ?? 'account'
   const accChoice = (id: string): GrantChoice => draft.acc[id] ?? 'none'
-  const calDirty = (id: string) => calChoice(id) !== ((savedCal.get(id)?.access as CalendarChoice | undefined) ?? 'account')
-  const accDirty = (id: string) => accChoice(id) !== (savedAcc.get(id) ?? 'none')
-  const anyDirty = (calendars.data ?? []).some((c) => calDirty(c.id)) || (accounts.data ?? []).some((a) => accDirty(a.id))
-
-  // A change made elsewhere shows while nothing is changed here.
-  React.useEffect(() => {
-    if (!anyDirty) setDraft(fromServer())
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- only new grants from the server matter
-  }, [fromServer])
+  const calDirty = (id: string) => calChoice(id) !== (initial.cal[id] ?? 'account')
+  const accDirty = (id: string) => accChoice(id) !== (initial.acc[id] ?? 'none')
+  const anyDirty = !!edit
+  // A default choice is no entry: "account" for a calendar, "none" for an account.
+  const choose = (next: (d: GrantDraft) => GrantDraft) =>
+    change((d) => {
+      const n = next(d)
+      return {
+        cal: Object.fromEntries(Object.entries(n.cal).filter(([, v]) => v !== 'account')),
+        acc: Object.fromEntries(Object.entries(n.acc).filter(([, v]) => v !== 'none')),
+      }
+    })
 
   const save = useAppMutation({
-    mutationFn: () =>
-      api.put('/mcp-clients/{id}/grants', {
-        path: { id: client.id },
-        ifMatch: client.etag,
-        body: {
-          // A calendar's none matters only where its account is granted.
-          grants: Object.entries(draft.cal).flatMap(([calendar, access]) => {
-            const cal = calendars.data?.find((c) => c.id === calendar)
-            if (access === 'account' || (access === 'none' && (!cal || accChoice(cal.account_id) === 'none'))) return []
-            return [{ calendar, access }]
-          }),
-          account_grants: Object.entries(draft.acc).flatMap(([account, access]) => (access === 'none' ? [] : [{ account, access }])),
-        },
-      }),
-    invalidate: [['mcp-clients']],
-    success: `The calendars of ${client.name} were saved.`,
-    onSuccess: (c) => {
-      qc.setQueryData<McpClient[]>(['mcp-clients', 'list'], (list) => list?.map((x) => (x.id === c.id ? c : x)))
+    mutationFn: async ({ values, etag }: { values: GrantDraft; etag: string }) => {
+      const v = await api.putVersioned('/mcp-clients/{id}/grants', { path: { id: client.id }, ifMatch: etag, body: grantsBody(values, calendars.data ?? []) })
+      qc.setQueryData<McpClient[]>(['mcp-clients', 'list'], (list) => list?.map((x) => (x.id === v.data.id ? { ...v.data, etag: v.etag } : x)))
+      return v
     },
+    invalidate: [['mcp-clients']],
+    silentErrors: true,
+    success: `The calendars of ${client.name} were saved.`,
   })
+
+  const submit = async () => {
+    if (!edit) return
+    setFormError(undefined)
+    try {
+      const v = await save.mutateAsync({ values: draft, etag: edit.etag })
+      saved({ etag: v.etag, values: draftOf(v.data) }, draft)
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 412) {
+        setFormError('Someone else changed this client after you opened it. Reload to see their version, then make your change again.')
+        void qc.invalidateQueries({ queryKey: ['mcp-clients', 'list'] })
+      } else setFormError(errorMessage(e))
+    }
+  }
+  const reload = () => {
+    discard()
+    setFormError(undefined)
+    void qc.invalidateQueries({ queryKey: ['mcp-clients', 'list'] })
+  }
 
   if (calendars.isPending || accounts.isPending) return <Skeleton className="h-40" />
   if (calendars.isError) return <ErrorState title="The calendars could not be loaded" error={calendars.error} onRetry={() => void calendars.refetch()} className="py-8" />
@@ -178,6 +206,8 @@ function Grants({ client, manage }: { client: McpClient; manage: boolean }) {
 
   return (
     <div className="flex flex-col gap-4">
+      {outdated && <ChangedNotice noun="client" onReload={reload} />}
+      {formError && <Notice tone="danger">{formError}</Notice>}
       <p className="text-[13px] leading-5 text-muted">
         What the client may do. An account&rsquo;s grant covers all its calendars, including those it gets later; a calendar&rsquo;s own choice wins over it. The client never gets more than the
         calendar&rsquo;s policy allows, so the result is shown beside each choice.
@@ -194,7 +224,7 @@ function Grants({ client, manage }: { client: McpClient; manage: boolean }) {
                 id={`grant-acc-${a.id}`}
                 value={accChoice(a.id)}
                 disabled={!manage}
-                onChange={(e) => setDraft((d) => ({ ...d, acc: { ...d.acc, [a.id]: e.target.value as GrantChoice } }))}
+                onChange={(e) => choose((d) => ({ ...d, acc: { ...d.acc, [a.id]: e.target.value as GrantChoice } }))}
                 className="w-48"
               >
                 {ACCESS.map((x) => (
@@ -217,7 +247,7 @@ function Grants({ client, manage }: { client: McpClient; manage: boolean }) {
                   changed={calDirty(cal.id) || (calChoice(cal.id) === 'account' && accDirty(a.id))}
                   server={savedCal.get(cal.id)?.effective}
                   readOnly={!manage}
-                  onChange={(v) => setDraft((d) => ({ ...d, cal: { ...d.cal, [cal.id]: v } }))}
+                  onChange={(v) => choose((d) => ({ ...d, cal: { ...d.cal, [cal.id]: v } }))}
                 />
               ))}
             </ul>
@@ -226,10 +256,10 @@ function Grants({ client, manage }: { client: McpClient; manage: boolean }) {
       ))}
       {manage && anyDirty && (
         <div className="flex items-center justify-end gap-2">
-          <Button onClick={() => setDraft(fromServer())} disabled={save.isPending}>
+          <Button onClick={discard} disabled={save.isPending}>
             <RotateCcw aria-hidden="true" /> Discard
           </Button>
-          <Button variant="primary" onClick={() => save.mutate()} disabled={save.isPending}>
+          <Button variant="primary" onClick={() => void submit()} disabled={save.isPending || outdated}>
             {save.isPending ? 'Saving…' : 'Save calendars'}
           </Button>
         </div>

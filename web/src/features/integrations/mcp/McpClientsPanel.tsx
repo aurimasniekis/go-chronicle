@@ -168,6 +168,7 @@ export function McpClientsPanel({ selected, onSelect }: { selected: Selection; o
 
       {current && (
         <ClientSheet
+          key={current.id}
           client={current}
           tab={selected.tab ?? 'details'}
           onTab={(tab) => onSelect({ client: current.id, tab: tab === 'details' ? undefined : tab })}

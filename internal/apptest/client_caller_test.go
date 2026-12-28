@@ -251,7 +251,11 @@ func (g *googleEvents) answer(r *http.Request, body map[string]any) (int, any) {
 		if events[id] != nil {
 			return fail(http.StatusConflict)
 		}
-		body["iCalUID"], body["status"] = id+"@google.com", "confirmed"
+		body["iCalUID"] = id + "@google.com"
+		// An event inserted as cancelled is a deleted one.
+		if body["status"] != "cancelled" {
+			body["status"] = "confirmed"
+		}
 		events[id] = map[string]any{}
 	case http.MethodPatch:
 		b, _ := json.Marshal(body)
@@ -470,7 +474,14 @@ func newAgency(t *testing.T, provider string, configure ...func(*gcfg.Config)) *
 		caldavURL(t)
 	}
 	a := &agency{desk: newDesk(t, configure...)}
-	names := providers[provider](a)
+	a.open(providers[provider](a))
+	return a
+}
+
+// open finds the calendars with these names, the first with the event, and
+// reads them.
+func (a *agency) open(names [2]string) {
+	a.t.Helper()
 	a.names = names
 	var list struct{ Items []calendarDoc }
 	a.admin.Want(http.StatusOK, "GET", "/api/v1/calendars", nil, &list)
@@ -481,14 +492,11 @@ func newAgency(t *testing.T, provider string, configure ...func(*gcfg.Config)) *
 			}
 		}
 		a.policy(i, "auto_approve")
-		if err := a.Syncer.Calendar(t.Context(), a.calendars[i]); err != nil {
-			t.Fatal(err)
-		}
+		a.sync(i)
 	}
-	if err := a.Store.Read().QueryRowContext(t.Context(), `SELECT id FROM calendar_events WHERE calendar_id = ?`, a.calendars[0]).Scan(&a.event); err != nil {
-		t.Fatal(err)
+	if err := a.Store.Read().QueryRowContext(a.t.Context(), `SELECT id FROM calendar_events WHERE calendar_id = ?`, a.calendars[0]).Scan(&a.event); err != nil {
+		a.t.Fatal(err)
 	}
-	return a
 }
 
 // policy sets the policy of a calendar, which allows every change.

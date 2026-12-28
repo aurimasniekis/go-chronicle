@@ -232,6 +232,7 @@ var (
 	first              = pick{utc, "first", 0}
 	middle             = pick{utc, "middle", 1}
 	changedOne         = pick{utc, "changed", 2}
+	afterSummerTime    = pick{zoned, "after summer time", 3}
 )
 
 func (p pick) of(k kindOfSeries) pick {
@@ -360,7 +361,7 @@ func TestEntireSeriesByAnOccurrence(t *testing.T) {
 			})
 		}
 		// A new time of an occurrence moves the series by as much.
-		for _, p := range []pick{first, middle.of(zoned), middle.of(allDay)} {
+		for _, p := range []pick{first, middle.of(zoned), middle.of(allDay), afterSummerTime} {
 			t.Run(provider+"/time/"+p.String(), func(t *testing.T) {
 				k := p.k
 				s := invited(t, provider, k, noneChanged)

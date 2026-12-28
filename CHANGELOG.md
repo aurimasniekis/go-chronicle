@@ -108,6 +108,10 @@ generated from Conventional Commits by the release workflow.
   change is stored and, for one that only the policy approved, right before it is written. A database migration takes
   the creator of existing events from Chronicle's records. Where they do not tell, the event belongs to nobody, and
   `own_events_only` refuses to change it (docs/mcp.md).
+- A move to another calendar that would lose or double an event is refused before anything is written, and the original
+  stays: a cancelled event to Google, which treats it as deleted, and an event stored with changed occurrences.
+- An update of an entire series that would move or remove the original start of a changed or cancelled occurrence is
+  refused, as that date could show twice or come back.
 - Deleting an MCP client revokes every token it has at that moment, and a token is issued only for a client that exists
   when the token is stored.
 - When reading the roles fails after an account changed, Chronicle tries again until the permissions in use follow the

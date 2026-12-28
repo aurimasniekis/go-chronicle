@@ -203,7 +203,27 @@ is added once.
 
 Without a recurrence key in the ref, a change to a series is `entire_series`.
 `update_event` with `recurrence` is only meaningful with `entire_series`.
-Recurring events cannot be moved to another calendar.
+
+An update of the entire series is refused when it would move or remove the
+original start of a changed or cancelled occurrence: a new start, time zone,
+all-day or recurrence rule, or a rule without the `EXDATE` of a cancelled one.
+The changed occurrence could show beside the series on the same date, and the
+cancelled one come back. Make such a change in the calendar app, or use
+`this_and_future` from an occurrence after every changed or cancelled one.
+Chronicle checks what it has stored, when the update is asked for or edited and
+again right before it is written. A new title, place, guest list or end leaves
+the original starts as they are and is not refused.
+
+### Moving to another calendar
+
+A move copies the event and then deletes the original. What the copy could not
+hold is refused before anything is written, and the original stays:
+
+- recurring events and single occurrences;
+- an event stored together with changed occurrences although it has no recurrence
+  rule (CalDAV);
+- a cancelled event, when the destination is a Google calendar: Google treats
+  cancelled events as deleted. Another CalDAV calendar takes it, still cancelled.
 
 ### Splitting a series
 

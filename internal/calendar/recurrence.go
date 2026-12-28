@@ -1,8 +1,10 @@
 package calendar
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -362,6 +364,112 @@ func SplitRecurrence(ev *Event, key string, loc *time.Location) (head, tail []st
 		}
 	}
 	return head, tail, nil
+}
+
+// MovedException returns the recurrence key of a changed or cancelled
+// occurrence of the series before whose original start after does not have in the
+// same way, "" when there is none. changed are the keys of the occurrences stored
+// on their own, changed or cancelled; those that EXDATE lines of before leave out
+// are cancelled too. Without its original start, a changed occurrence stands beside
+// the series and a cancelled one comes back.
+func MovedException(before, after *Event, changed []string, loc *time.Location) (string, error) {
+	if before.Start.Equal(after.Start) && slices.Equal(before.Recurrence, after.Recurrence) {
+		return "", nil
+	}
+	left, err := leftOut(before, loc)
+	if err != nil {
+		return "", err
+	}
+	for _, key := range append(slices.Clone(changed), left...) {
+		was, err := startsAt(before, key, loc)
+		if err != nil {
+			return "", err
+		}
+		is, err := startsAt(after, key, loc)
+		if err != nil {
+			return "", err
+		}
+		// One that the series does not have already stands beside it.
+		if is != cmp.Or(was, startShown) {
+			return key, nil
+		}
+	}
+	return "", nil
+}
+
+// Whether a series has an occurrence with an original start: not at all (""),
+// left out by an EXDATE line, or shown.
+const (
+	startLeftOut = "left out"
+	startShown   = "shown"
+)
+
+func startsAt(ev *Event, key string, loc *time.Location) (string, error) {
+	at, err := ParseRecurrenceKey(key)
+	if err != nil {
+		return "", err
+	}
+	from := at.Instant(loc)
+	all, shown, err := starts(ev, from, from.Add(time.Second), loc)
+	switch {
+	case err != nil:
+		return "", err
+	case shown[key]:
+		return startShown, nil
+	case all[key]:
+		return startLeftOut, nil
+	}
+	return "", nil
+}
+
+// starts are the keys of the occurrences of a series in [from, to): all of them,
+// and those that no EXDATE line leaves out.
+func starts(ev *Event, from, to time.Time, loc *time.Location) (all, shown map[string]bool, err error) {
+	keys := func(ev *Event) (map[string]bool, error) {
+		occ, err := Expand(ev, nil, from, to, loc)
+		m := make(map[string]bool, len(occ))
+		for _, o := range occ {
+			m[o.RecurrenceID] = true
+		}
+		return m, err
+	}
+	if shown, err = keys(ev); err != nil {
+		return nil, nil, err
+	}
+	whole := ev.Clone()
+	whole.Recurrence = slices.DeleteFunc(whole.Recurrence, func(line string) bool {
+		name, _, _, err := recurrenceLine(line)
+		return err == nil && name == "EXDATE"
+	})
+	all, err = keys(whole)
+	return all, shown, err
+}
+
+// leftOut lists the keys of the occurrences that EXDATE lines leave out.
+func leftOut(ev *Event, loc *time.Location) ([]string, error) {
+	master, _, err := icalEvent(ev, loc)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, x := range master.ExDates {
+		from := x.Instant(loc)
+		to := from.Add(time.Second)
+		if x.IsDate() {
+			// A date leaves out what starts on it, in the zone of the series.
+			from, to = from.Add(-24*time.Hour), from.Add(48*time.Hour)
+		}
+		all, shown, err := starts(ev, from, to, loc)
+		if err != nil {
+			return nil, err
+		}
+		for _, key := range slices.Sorted(maps.Keys(all)) {
+			if !shown[key] {
+				out = append(out, key)
+			}
+		}
+	}
+	return out, nil
 }
 
 // timeLine formats an RDATE or EXDATE line with one value.

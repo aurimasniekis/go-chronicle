@@ -211,7 +211,9 @@ export interface paths {
         };
         /**
          * List audit events, newest first
-         * @description Requires `audit:read`.
+         * @description Without `events:private`, entries about a proposal for a private event, or about a proposal that no longer exists, are named `Busy`.
+         *
+         *     Requires `audit:read`.
          */
         get: operations["list-audit-events"];
         put?: never;
@@ -752,7 +754,7 @@ export interface paths {
         put?: never;
         /**
          * Approve and apply a proposal
-         * @description Applies the change at the provider unless the event changed since the proposal was made (then it becomes stale). Answers with the proposal in its new state.
+         * @description Applies the change at the provider unless the event changed since the proposal was made (then it becomes stale). Answers with the proposal in its new state. Without `events:private`, a change that would show a private event answers 403.
          *
          *     Requires `proposals:review`.
          */
@@ -774,7 +776,7 @@ export interface paths {
         put?: never;
         /**
          * Change a proposal, then approve and apply it
-         * @description For creates and updates. The client's version is kept beside yours.
+         * @description For creates and updates. The client's version is kept beside yours. Without `events:private`, a result that would show a private event answers 403.
          *
          *     Requires `proposals:review`.
          */

@@ -182,7 +182,8 @@ type googleEvents struct {
 	bare bool
 	// only, when set, is what a listing with a sync token holds. page is how
 	// many events a page holds, 0 all; a listing is in the order of the IDs,
-	// backwards when reverse is set.
+	// backwards when reverse is set. then is listed once more at its end.
+	then    []map[string]any
 	only    []string
 	page    int
 	reverse bool
@@ -219,6 +220,11 @@ func (g *googleEvents) list(r *http.Request, events map[string]map[string]any) m
 	items := []any{}
 	for _, id := range ids {
 		items = append(items, g.shown(events[id]))
+	}
+	if out["nextPageToken"] == nil {
+		for _, e := range g.then {
+			items = append(items, g.shown(e))
+		}
 	}
 	out["items"] = items
 	return out

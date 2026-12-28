@@ -154,8 +154,9 @@ sequenceDiagram
   changes.
 - A cancelled occurrence that Google lists without a UID takes its series',
   from the same listing or from the store. One whose series is not known yet
-  is kept, without showing or announcing it, and joins the series when that is
-  listed. A full listing does the same for one stored apart from its series.
+  is kept, without showing or announcing it (nor its removal), and joins the
+  series when that is listed. A full listing does the same for one stored apart
+  from its series.
 - The **first** synchronization of a calendar takes a baseline and emits
   nothing, unless `sync.publish_initial_history` is on.
 - A full listing happens with no token, after the sync token expired, and

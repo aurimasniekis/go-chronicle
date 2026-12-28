@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -59,6 +60,46 @@ type Options struct {
 	Emit   bool
 	Origin Origin
 	Window Window
+
+	// batch is set for the writes of a Batch.
+	batch *batch
+}
+
+// batch is what a run of writes leaves to do once, after the last of them.
+type batch struct {
+	// series has the UIDs of the series written, by their refs.
+	series map[string]string
+	// uids are the series and events to expand again.
+	uids    map[string]bool
+	written bool
+}
+
+// Batch runs write, whose writes must take the options it gets, in tx. What
+// follows from them is then done once: occurrences stored apart from the series
+// written join them, and every series they touched is expanded.
+func (s *Store) Batch(ctx context.Context, tx *sqlitedb.Tx, cal catalog.Calendar, o Options, write func(Options) error) error {
+	if o.batch != nil {
+		return write(o)
+	}
+	b := &batch{series: map[string]string{}, uids: map[string]bool{}}
+	o.batch = b
+	if err := write(o); err != nil {
+		return err
+	}
+	if err := s.rejoin(ctx, tx, cal, b); err != nil {
+		return err
+	}
+	for _, uid := range slices.Sorted(maps.Keys(b.uids)) {
+		if err := s.materialize(ctx, tx, cal, uid, o.Window); err != nil {
+			return err
+		}
+	}
+	if !b.written {
+		return nil
+	}
+	_, err := tx.ExecContext(ctx, `UPDATE calendar_sync_state SET events_count = (SELECT COUNT(*) FROM calendar_events WHERE calendar_id = ?)
+		WHERE calendar_id = ?`, cal.ID, cal.ID)
+	return err
 }
 
 // Store writes events.
@@ -131,7 +172,15 @@ func (s *Store) objectComponents(ctx context.Context, tx *sqlitedb.Tx, objectID 
 // (provider.Object.Series) to its series', when it is known. Stored occurrences
 // that still lack it get it, without announcing a change, when they or their
 // series are stored.
-func (s *Store) Put(ctx context.Context, tx *sqlitedb.Tx, cal catalog.Calendar, obj provider.Object, o Options) ([]Change, error) {
+func (s *Store) Put(ctx context.Context, tx *sqlitedb.Tx, cal catalog.Calendar, obj provider.Object, o Options) (changes []Change, err error) {
+	err = s.Batch(ctx, tx, cal, o, func(o Options) error {
+		changes, err = s.put(ctx, tx, cal, obj, o)
+		return err
+	})
+	return changes, err
+}
+
+func (s *Store) put(ctx context.Context, tx *sqlitedb.Tx, cal catalog.Calendar, obj provider.Object, o Options) ([]Change, error) {
 	now := tx.NowMillis()
 	var objectID, etag string
 	err := tx.QueryRowContext(ctx, `SELECT id, etag FROM calendar_objects WHERE calendar_id = ? AND provider_ref = ?`, cal.ID, obj.Ref).Scan(&objectID, &etag)
@@ -143,15 +192,14 @@ func (s *Store) Put(ctx context.Context, tx *sqlitedb.Tx, cal catalog.Calendar, 
 	// series may be listed later without it, but it is nobody's news.
 	orphan := false
 	if obj.Series != "" {
-		found, err := s.adopt(ctx, tx, cal, objectID, obj)
+		found, err := s.adopt(ctx, tx, cal, objectID, obj, o.batch)
 		if err != nil {
 			return nil, err
 		}
 		orphan = !found
 	}
-	rejoined, err := s.rejoin(ctx, tx, cal, obj)
-	if err != nil {
-		return nil, err
+	if i := slices.IndexFunc(obj.Events, func(ev calendar.Event) bool { return ev.IsRecurring() }); i >= 0 {
+		o.batch.series[obj.Ref] = obj.Events[i].UID
 	}
 	switch {
 	case isNew:
@@ -164,15 +212,13 @@ func (s *Store) Put(ctx context.Context, tx *sqlitedb.Tx, cal catalog.Calendar, 
 		}
 	default:
 		if etag != "" && etag == obj.ETag {
-			if rejoined != "" {
-				return nil, s.materialize(ctx, tx, cal, rejoined, o.Window)
-			}
 			return nil, nil
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE calendar_objects SET etag = ?, raw = ?, synced_at = ? WHERE id = ?`, obj.ETag, obj.Raw, now, objectID); err != nil {
 			return nil, err
 		}
 	}
+	o.batch.written = true
 	old, err := s.objectComponents(ctx, tx, objectID)
 	if err != nil {
 		return nil, err
@@ -180,7 +226,7 @@ func (s *Store) Put(ctx context.Context, tx *sqlitedb.Tx, cal catalog.Calendar, 
 	loc := cal.Location(time.UTC)
 	var changes []Change
 	present := map[string]bool{}
-	uids := map[string]bool{}
+	uids := o.batch.uids
 	originJSON, _ := json.Marshal(o.Origin)
 	for i := range obj.Events {
 		ev := obj.Events[i]
@@ -253,20 +299,28 @@ func (s *Store) Put(ctx context.Context, tx *sqlitedb.Tx, cal catalog.Calendar, 
 			return nil, err
 		}
 		before := r.ev
+		if unannounced(obj.Ref, &before) {
+			continue
+		}
 		changes = append(changes, Change{Kind: "deleted", EventID: r.id, RecurrenceID: r.ev.RecurrenceID, Calendar: cal, Before: &before, Origin: o.Origin})
 	}
-	for uid := range uids {
-		if err := s.materialize(ctx, tx, cal, uid, o.Window); err != nil {
-			return nil, err
-		}
-	}
 	return changes, s.finish(ctx, tx, cal, changes, o)
+}
+
+// standIn is the UID of a Google event that came without one.
+func standIn(ref string) string { return ref + "@google.com" }
+
+// unannounced reports whether the component of the object at ref is a cancelled
+// occurrence still under its stand-in UID: its series never came, so there is
+// no news in removing it.
+func unannounced(ref string, ev *calendar.Event) bool {
+	return ev.RecurrenceID != "" && ev.Status == calendar.StatusCancelled && ev.UID == standIn(ref)
 }
 
 // adopt gives an occurrence that came without a UID the one of its series, as
 // stored, or else the one the occurrence has had. found is false when neither is
 // known.
-func (s *Store) adopt(ctx context.Context, tx *sqlitedb.Tx, cal catalog.Calendar, objectID string, obj provider.Object) (found bool, err error) {
+func (s *Store) adopt(ctx context.Context, tx *sqlitedb.Tx, cal catalog.Calendar, objectID string, obj provider.Object, b *batch) (found bool, err error) {
 	var own []row
 	if objectID != "" {
 		if own, err = s.objectComponents(ctx, tx, objectID); err != nil {
@@ -289,44 +343,58 @@ func (s *Store) adopt(ctx context.Context, tx *sqlitedb.Tx, cal catalog.Calendar
 	for i := range obj.Events {
 		obj.Events[i].UID = uid
 	}
-	return true, s.setUID(ctx, tx, own, uid)
+	return true, s.setUID(ctx, tx, own, uid, b)
 }
 
-// rejoin gives the stored occurrences of a series that lack its UID that one,
-// and returns it when there were any. Such an occurrence has the stand-in UID
-// of a Google event, made from its own ID, and its ID is the series' ID and its
-// recurrence key.
-func (s *Store) rejoin(ctx context.Context, tx *sqlitedb.Tx, cal catalog.Calendar, series provider.Object) (string, error) {
-	i := slices.IndexFunc(series.Events, func(ev calendar.Event) bool { return ev.IsRecurring() })
-	if i < 0 {
-		return "", nil
+// rejoin gives the stored occurrences that lack the UID of a series written in b
+// that one. Such an occurrence has its stand-in UID still, and its Google event
+// names the series, whatever its own ID looks like.
+func (s *Store) rejoin(ctx context.Context, tx *sqlitedb.Tx, cal catalog.Calendar, b *batch) error {
+	if len(b.series) == 0 {
+		return nil
 	}
-	uid := series.Events[i].UID
-	// The bounds let the index of the refs find them: "`" follows "_".
-	rows, err := tx.QueryContext(ctx, `SELECT e.id, e.data FROM calendar_objects o CROSS JOIN calendar_events e ON e.object_id = o.id
-		WHERE o.calendar_id = ? AND o.provider_ref > ? AND o.provider_ref < ? AND o.provider_ref = ? || e.recurrence_id
-		AND e.uid = o.provider_ref || '@google.com'`, cal.ID, series.Ref+"_", series.Ref+"`", series.Ref+"_")
-	lost, err := store.Collect(rows, err, func(r *sql.Rows) (row, error) {
-		var v row
+	type apart struct {
+		row
+		ref string
+		raw []byte
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT e.id, e.data, o.provider_ref, o.raw FROM calendar_events e CROSS JOIN calendar_objects o ON o.id = e.object_id
+		WHERE e.calendar_id = ? AND e.recurrence_id != '' AND e.uid = o.provider_ref || ?`, cal.ID, standIn(""))
+	all, err := store.Collect(rows, err, func(r *sql.Rows) (apart, error) {
+		var v apart
 		var data string
-		if err := r.Scan(&v.id, &data); err != nil {
+		if err := r.Scan(&v.id, &data, &v.ref, &v.raw); err != nil {
 			return v, err
 		}
 		return v, json.Unmarshal([]byte(data), &v.ev)
 	})
-	if err != nil || len(lost) == 0 {
-		return "", err
+	if err != nil {
+		return err
 	}
-	return uid, s.setUID(ctx, tx, lost, uid)
+	for _, v := range all {
+		var event struct {
+			RecurringEventID string `json:"recurringEventId"`
+		}
+		if err := json.Unmarshal(v.raw, &event); err != nil {
+			return fmt.Errorf("event %s: %w", v.ref, err)
+		}
+		if uid, ok := b.series[event.RecurringEventID]; ok {
+			if err := s.setUID(ctx, tx, []row{v.row}, uid, b); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
-// setUID moves stored components to the UID of their series. They stay the same
-// events, so nothing is published.
-func (s *Store) setUID(ctx context.Context, tx *sqlitedb.Tx, comps []row, uid string) error {
+// setUID moves stored components to the UID of their series, which is then
+// expanded. They stay the same events, so nothing is published.
+func (s *Store) setUID(ctx context.Context, tx *sqlitedb.Tx, comps []row, uid string, b *batch) error {
 	for _, r := range comps {
 		if r.ev.UID == uid {
 			continue
 		}
+		b.uids[uid], b.written = true, true
 		r.ev.UID = uid
 		data, err := json.Marshal(r.ev)
 		if err != nil {
@@ -345,7 +413,15 @@ func (s *Store) setUID(ctx context.Context, tx *sqlitedb.Tx, comps []row, uid st
 }
 
 // Remove deletes an object the provider no longer has.
-func (s *Store) Remove(ctx context.Context, tx *sqlitedb.Tx, cal catalog.Calendar, ref string, o Options) ([]Change, error) {
+func (s *Store) Remove(ctx context.Context, tx *sqlitedb.Tx, cal catalog.Calendar, ref string, o Options) (changes []Change, err error) {
+	err = s.Batch(ctx, tx, cal, o, func(o Options) error {
+		changes, err = s.remove(ctx, tx, cal, ref, o)
+		return err
+	})
+	return changes, err
+}
+
+func (s *Store) remove(ctx context.Context, tx *sqlitedb.Tx, cal catalog.Calendar, ref string, o Options) ([]Change, error) {
 	var objectID string
 	err := tx.QueryRowContext(ctx, `SELECT id FROM calendar_objects WHERE calendar_id = ? AND provider_ref = ?`, cal.ID, ref).Scan(&objectID)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -354,10 +430,10 @@ func (s *Store) Remove(ctx context.Context, tx *sqlitedb.Tx, cal catalog.Calenda
 	if err != nil {
 		return nil, err
 	}
-	return s.removeObject(ctx, tx, cal, objectID, o, time.Time{})
+	return s.removeObject(ctx, tx, cal, objectID, ref, o, time.Time{})
 }
 
-func (s *Store) removeObject(ctx context.Context, tx *sqlitedb.Tx, cal catalog.Calendar, objectID string, o Options, emitAfter time.Time) ([]Change, error) {
+func (s *Store) removeObject(ctx context.Context, tx *sqlitedb.Tx, cal catalog.Calendar, objectID, ref string, o Options, emitAfter time.Time) ([]Change, error) {
 	old, err := s.objectComponents(ctx, tx, objectID)
 	if err != nil {
 		return nil, err
@@ -366,11 +442,14 @@ func (s *Store) removeObject(ctx context.Context, tx *sqlitedb.Tx, cal catalog.C
 		return nil, err
 	}
 	var changes []Change
-	uids := map[string]bool{}
+	o.batch.written = true
 	loc := cal.Location(time.UTC)
 	for _, r := range old {
-		uids[r.ev.UID] = true
+		o.batch.uids[r.ev.UID] = true
 		before := r.ev
+		if unannounced(ref, &before) {
+			continue
+		}
 		if !emitAfter.IsZero() && !before.IsRecurring() {
 			// A full listing bounded in time: an event that ended before the
 			// bound was not listed because it is old, not because it is gone.
@@ -380,17 +459,20 @@ func (s *Store) removeObject(ctx context.Context, tx *sqlitedb.Tx, cal catalog.C
 		}
 		changes = append(changes, Change{Kind: "deleted", EventID: r.id, RecurrenceID: r.ev.RecurrenceID, Calendar: cal, Before: &before, Origin: o.Origin})
 	}
-	for uid := range uids {
-		if err := s.materialize(ctx, tx, cal, uid, o.Window); err != nil {
-			return nil, err
-		}
-	}
 	return changes, s.finish(ctx, tx, cal, changes, o)
 }
 
 // Prune removes the objects of a full listing that the provider did not
 // list. since is the listing's lower bound (zero: none).
-func (s *Store) Prune(ctx context.Context, tx *sqlitedb.Tx, cal catalog.Calendar, seen []string, since time.Time, o Options) ([]Change, error) {
+func (s *Store) Prune(ctx context.Context, tx *sqlitedb.Tx, cal catalog.Calendar, seen []string, since time.Time, o Options) (changes []Change, err error) {
+	err = s.Batch(ctx, tx, cal, o, func(o Options) error {
+		changes, err = s.prune(ctx, tx, cal, seen, since, o)
+		return err
+	})
+	return changes, err
+}
+
+func (s *Store) prune(ctx context.Context, tx *sqlitedb.Tx, cal catalog.Calendar, seen []string, since time.Time, o Options) ([]Change, error) {
 	listed := make(map[string]bool, len(seen))
 	for _, r := range seen {
 		listed[r] = true
@@ -408,7 +490,7 @@ func (s *Store) Prune(ctx context.Context, tx *sqlitedb.Tx, cal catalog.Calendar
 		if listed[obj[1]] {
 			continue
 		}
-		ch, err := s.removeObject(ctx, tx, cal, obj[0], o, since)
+		ch, err := s.removeObject(ctx, tx, cal, obj[0], obj[1], o, since)
 		if err != nil {
 			return nil, err
 		}
@@ -431,9 +513,7 @@ func (s *Store) finish(ctx context.Context, tx *sqlitedb.Tx, cal catalog.Calenda
 			}
 		}
 	}
-	_, err := tx.ExecContext(ctx, `UPDATE calendar_sync_state SET events_count = (SELECT COUNT(*) FROM calendar_events WHERE calendar_id = ?)
-		WHERE calendar_id = ?`, cal.ID, cal.ID)
-	return err
+	return nil
 }
 
 // bounds returns the stored start and end of a component in milliseconds:

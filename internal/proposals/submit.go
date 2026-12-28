@@ -168,6 +168,19 @@ func guests(now []calendar.Attendee, list []Guest) ([]calendar.Attendee, error) 
 	return out, nil
 }
 
+// sharedIn is an address that several guests of ev share, else "".
+func sharedIn(ev *calendar.Event) string {
+	seen := map[string]bool{}
+	for _, a := range ev.Attendees {
+		key := strings.ToLower(a.Email)
+		if seen[key] {
+			return a.Email
+		}
+		seen[key] = true
+	}
+	return ""
+}
+
 // leaves tells whether entries list each of the guests once and say nothing that
 // differs from what they are.
 func leaves(there []calendar.Attendee, entries []Guest) bool {
@@ -265,6 +278,9 @@ type plan struct {
 	series        bool
 	// occurrence: object is the occurrence changed, not its series.
 	occurrence bool
+	// shared is an address that several of the guests a new list applies to
+	// have, else "".
+	shared string
 	// split is set for a change of this and future occurrences, ended when its
 	// old series has ended already.
 	split      *split
@@ -281,7 +297,9 @@ func (s *Service) loc(cal catalog.Calendar) *time.Location {
 	return cal.Location(def)
 }
 
-// plan works out a request against what is stored now.
+// plan works out a request against what is stored now. Where the event keeps
+// the change from being made, the plan may come with the error, holding the
+// change as far as it can be made, for the policy to be asked about it.
 func (s *Service) plan(ctx context.Context, req Request, proposed *calendar.Event) (*plan, error) {
 	cal, err := s.cat.Calendar(ctx, req.Calendar)
 	if err != nil {
@@ -403,6 +421,8 @@ func (s *Service) plan(ctx context.Context, req Request, proposed *calendar.Even
 			return nil, apperr.New(apperr.CodeInvalid, "scope must be this_occurrence, this_and_future or entire_series")
 		}
 	}
+	// unmet is why the change cannot be made, returned with the plan.
+	var unmet error
 	switch req.Operation {
 	case OpDelete:
 		pl.after = nil
@@ -412,7 +432,10 @@ func (s *Service) plan(ctx context.Context, req Request, proposed *calendar.Even
 			return nil, apperr.New(apperr.CodeInvalid, "recurring events cannot be moved to another calendar")
 		}
 		if err := pl.movable(); err != nil {
-			return nil, err
+			if terr := pl.times(loc); terr != nil {
+				return nil, terr
+			}
+			return pl, err
 		}
 	case OpRespond:
 		after := pl.shown.Clone()
@@ -424,7 +447,7 @@ func (s *Service) plan(ctx context.Context, req Request, proposed *calendar.Even
 			}
 		}
 		if !found {
-			return nil, apperr.New(apperr.CodeConflict, "%s", provider.NotInvited)
+			unmet = apperr.New(apperr.CodeConflict, "%s", provider.NotInvited)
 		}
 		pl.after = after
 	case OpUpdate:
@@ -436,34 +459,48 @@ func (s *Service) plan(ctx context.Context, req Request, proposed *calendar.Even
 			return nil, apperr.New(apperr.CodeInvalid, "the update changes nothing")
 		}
 		from := pl.shown
+		cannot := func(err error) {
+			unmet = cmp.Or(unmet, error(apperr.New(apperr.CodeInvalid, "%v", err)))
+		}
 		if pl.scope == calendar.ScopeThisAndFuture && modified {
 			// The new part continues the series, not the changed occurrence.
-			if from, err = seriesFrom(&rec.Event, pl.recurrenceID, loc); err != nil {
-				return nil, apperr.New(apperr.CodeInvalid, "%v", err)
+			if part, err := seriesFrom(&rec.Event, pl.recurrenceID, loc); err != nil {
+				cannot(err)
+			} else {
+				from = part
 			}
+		}
+		pl.shared = sharedIn(from)
+		if named != nil {
+			pl.shared = cmp.Or(pl.shared, sharedIn(named))
 		}
 		after, err := req.Patch.apply(from, loc)
 		if err != nil {
-			return nil, apperr.New(apperr.CodeInvalid, "%v", err)
+			cannot(err)
+			after = from.Clone()
 		}
 		if named != nil {
 			// The client edited one occurrence's times for the whole
 			// series: the master moves by as much.
 			edited, err := req.Patch.apply(named, loc)
-			if err != nil {
-				return nil, apperr.New(apperr.CodeInvalid, "%v", err)
+			var moved *calendar.Event
+			if err == nil {
+				moved, err = shiftSeries(pl.before, named, edited, loc)
 			}
-			moved, err := shiftSeries(pl.before, named, edited, loc)
 			if err != nil {
-				return nil, apperr.New(apperr.CodeInvalid, "%v", err)
+				cannot(err)
+			} else {
+				after.Start, after.End = moved.Start, moved.End
 			}
-			after.Start, after.End = moved.Start, moved.End
 		}
 		pl.after = after
 	default:
 		return nil, apperr.New(apperr.CodeInvalid, "unknown operation %q", req.Operation)
 	}
-	return pl, pl.times(loc)
+	if err := pl.times(loc); err != nil {
+		return nil, err
+	}
+	return pl, unmet
 }
 
 // linkStays refuses a move that would lose a video-call link.
@@ -691,9 +728,23 @@ func validateEvent(ev *calendar.Event, on ...*calendar.Event) error {
 		})
 	}
 	for _, a := range ev.Attendees {
-		v.Check(strings.Contains(a.Email, "@") || there(a.Email), "attendees", "%q is not an e-mail address", a.Email)
+		checkAddress(&v, a.Email, there(a.Email))
 	}
 	v.Check(len(ev.Attendees) <= 200, "attendees", "too many attendees")
+	return v.Err()
+}
+
+func checkAddress(v *apperr.Validation, email string, there bool) {
+	v.Check(strings.Contains(email, "@") || there, "attendees", "%q is not an e-mail address", email)
+}
+
+// validateAddresses checks every address of a guest list, also of guests who
+// are on the event.
+func validateAddresses(list []Guest) error {
+	var v apperr.Validation
+	for _, a := range list {
+		checkAddress(&v, a.Email, false)
+	}
 	return v.Err()
 }
 
@@ -864,9 +915,34 @@ func (s *Service) submit(ctx context.Context, sub Submission) (Proposal, error) 
 			return p, err
 		}
 	}
+	// unmet is a refusal that the client is told in neutral words. The policy is
+	// asked first, so that its answer does not depend on what the event holds.
+	var unmet error
+	hold := func(err error) error {
+		if sub.ClientID == "" || !s.toldNeutrally(ctx, req, err) {
+			return err
+		}
+		unmet = cmp.Or(unmet, err)
+		return nil
+	}
 	pl, err := s.plan(ctx, req, nil)
 	if err != nil {
-		return Proposal{}, err
+		if pl == nil {
+			return Proposal{}, err
+		}
+		if err := hold(err); err != nil {
+			return Proposal{}, err
+		}
+	}
+	if sub.ClientID != "" && req.Operation == OpUpdate && req.Patch.Attendees != nil && s.guestsUnseen(ctx, req, pl) {
+		// Whether a list leaves shared guests as they are, or names a guest
+		// who is there, would tell who the guests are.
+		if err := validateAddresses(*req.Patch.Attendees); err != nil {
+			return Proposal{}, err
+		}
+		if pl.shared != "" {
+			unmet = cmp.Or(unmet, error(apperr.New(apperr.CodeInvalid, "%v", sharedAddress(pl.shared))))
+		}
 	}
 	if dividesByResponse(req.Operation, pl) {
 		return Proposal{}, errRespondFuture
@@ -876,11 +952,15 @@ func (s *Service) submit(ctx context.Context, sub Submission) (Proposal, error) 
 			if sub.ClientID != "" {
 				err = s.invalidTo(ctx, req, pl, err)
 			}
-			return Proposal{}, err
+			if err := hold(err); err != nil {
+				return Proposal{}, err
+			}
 		}
 	}
 	if err := s.keepsOccurrences(ctx, req.Operation, pl); err != nil {
-		return Proposal{}, err
+		if err := hold(err); err != nil {
+			return Proposal{}, err
+		}
 	}
 	conflicts, err := s.conflicts(ctx, pl)
 	if err != nil {
@@ -889,6 +969,9 @@ func (s *Service) submit(ctx context.Context, sub Submission) (Proposal, error) 
 	d := decide(req, pl, sub.ClientID, len(conflicts) > 0, sub.Access, sub.TargetAccess)
 	if no := refusal(d); no != nil {
 		return Proposal{}, no
+	}
+	if unmet != nil {
+		return Proposal{}, unmet
 	}
 	cfg, err := settings.Get[settings.Approvals](ctx, s.st.Read())
 	if err != nil {

@@ -381,3 +381,123 @@ func TestValidationSaysNothingOfUnseenFields(t *testing.T) {
 		})
 	}
 }
+
+// A client that may not make the change at all hears so, whether or not the
+// event holds something that it does not see.
+func TestPolicyAnswersBeforeUnseenFields(t *testing.T) {
+	cases := maps.Clone(unmetCases)
+	cases["a description over the limit"] = unmet{
+		field: "description",
+		ask:   func(a *agency) agentCall { return a.call("update") },
+		arise: func(a *agency, provider string) {
+			long := strings.Repeat("long ", 14_000)
+			if provider == "Google" {
+				a.onGoogle(func(e map[string]any) { e["description"] = long })
+				return
+			}
+			a.guestsOnEvent("DESCRIPTION:" + long + "\r\n")
+			a.sync(0)
+		},
+	}
+	// A guest list is also refused where guests cannot be changed.
+	cases["guests share an address, no guest changes"] = cases["guests share an address"]
+	for name, u := range cases {
+		for provider := range providers {
+			for view, s := range sights(u.field) {
+				if !s.unseen() {
+					continue
+				}
+				t.Run(name+"/"+provider+"/"+view, func(t *testing.T) {
+					target := u.target
+					if target == "" {
+						target = provider
+					}
+					a := between(t, provider, target)
+					policy, says := "read_only", "read-only"
+					if strings.HasSuffix(name, "no guest changes") {
+						policy, says = "approval_required", "changing attendees is not allowed"
+					}
+					a.restrict(policy, false, s.hidden)
+					if s.private {
+						a.makePrivate(provider)
+					}
+					by, c := a.agent(), u.ask(a)
+					absent, tool := a.http(by, c), a.mcp(by, c)
+					if absent.status != http.StatusForbidden || !strings.Contains(absent.body, says) {
+						t.Fatalf("absent: %d %s", absent.status, absent.body)
+					}
+					u.arise(a, provider)
+					if present := a.http(by, c); present != absent {
+						t.Errorf("%d %s, want %d %s", present.status, present.body, absent.status, absent.body)
+					}
+					if present := a.mcp(by, c); present != tool {
+						t.Errorf("%d %s, want %d %s", present.status, present.body, tool.status, tool.body)
+					}
+				})
+			}
+		}
+	}
+}
+
+// A client that does not see the guests cannot tell from a guest list who they
+// are: on an event with shared addresses every list is refused, and an address
+// without an @ is refused also when a guest there has it.
+func TestGuessedGuestListsTellNothing(t *testing.T) {
+	const nomail = "invalid:nomail"
+	guest := func(email, name string) map[string]any { return map[string]any{"email": email, "name": name} }
+	for provider := range providers {
+		for view, s := range sights("attendees") {
+			t.Run(provider+"/"+view, func(t *testing.T) {
+				a := newAgency(t, provider)
+				a.restrict("approval_required", true, s.hidden)
+				if s.private {
+					a.makePrivate(provider)
+				}
+				by := a.agent()
+				list := func(guests ...map[string]any) response {
+					c := a.call("update")
+					entries := []any{}
+					for _, g := range guests {
+						entries = append(entries, g)
+					}
+					c.args["changes"] = map[string]any{"attendees": entries}
+					return a.http(by, c)
+				}
+				before := list(guest(nomail, "Nia"))
+				if provider == "Google" {
+					a.onGoogle(func(e map[string]any) {
+						e["attendees"] = append(slices.Clone(e["attendees"].([]any)),
+							map[string]any{"email": sharedRoom, "displayName": "Ann"}, map[string]any{"email": sharedRoom, "displayName": "Bob"},
+							map[string]any{"email": nomail, "displayName": "Nia"})
+					})
+				} else {
+					a.guestsOnEvent("ATTENDEE;CN=Ann:mailto:" + sharedRoom + "\r\nATTENDEE;CN=Bob:mailto:" + sharedRoom +
+						"\r\nATTENDEE;CN=Nia:" + nomail + "\r\n")
+					a.sync(0)
+				}
+				there := list(guest(nomail, "Nia"))
+				right := list(guest(sharedRoom, "Ann"), guest(sharedRoom, "Bob"))
+				wrong := list(guest(sharedRoom, "Ann"), guest(sharedRoom, "Cid"))
+				if s.unseen() {
+					if before.status != http.StatusUnprocessableEntity || there != before {
+						t.Errorf("without @: %d %s, before %d %s", there.status, there.body, before.status, before.body)
+					}
+					if right != wrong || right.status != http.StatusUnprocessableEntity || !strings.Contains(right.body, cannotBeMade) {
+						t.Errorf("right: %d %s\nwrong: %d %s", right.status, right.body, wrong.status, wrong.body)
+					}
+				} else {
+					if right.status != http.StatusOK {
+						t.Errorf("right: %d %s", right.status, right.body)
+					}
+					if wrong.status != http.StatusUnprocessableEntity || !strings.Contains(wrong.body, "several guests share the address") {
+						t.Errorf("wrong: %d %s", wrong.status, wrong.body)
+					}
+				}
+				// What does not touch the guests is not concerned.
+				if r := a.http(by, a.call("update")); r.status != http.StatusOK {
+					t.Errorf("title: %d %s", r.status, r.body)
+				}
+			})
+		}
+	}
+}

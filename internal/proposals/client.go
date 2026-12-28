@@ -174,6 +174,21 @@ func (s *Service) refusedTo(ctx context.Context, req Request, err error) error {
 	return err
 }
 
+// toldNeutrally reports whether the client of req is told err, the refusal of
+// its request, in neutral words.
+func (s *Service) toldNeutrally(ctx context.Context, req Request, err error) bool {
+	var e, told *apperr.Error
+	// invalidTo has put its error in neutral words already.
+	return errors.As(err, &e) && errors.As(s.refusedTo(ctx, req, err), &told) && (told != e || e.Message == cannotBeMade)
+}
+
+// guestsUnseen reports whether the client of req does not see the guests of the
+// event it changes.
+func (s *Service) guestsUnseen(ctx context.Context, req Request, pl *plan) bool {
+	eventID, _ := agenda.ParseRef(req.Ref)
+	return s.unseenBy(ctx, pl.cal.ID, eventID, req.Ref, pl.shown).has(calendar.FieldAttendees)
+}
+
 // invalidTo is err, what validateEvent found in the event a client's change
 // would make, without what is wrong only in fields that the client neither sees
 // nor gave.

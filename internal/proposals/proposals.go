@@ -178,6 +178,7 @@ type Proposal struct {
 	DecisionReason  string    `json:"decision_reason,omitempty"`
 	ResultEventID   string    `json:"result_event_id,omitempty"`
 	LastError       string    `json:"last_error,omitempty"`
+	Waiting         bool      `json:"waiting,omitempty" doc:"Approved, and not written yet: last_error says what it waits for. A person can withdraw it."`
 	ExpiresAt       time.Time `json:"expires_at,omitzero"`
 	CreatedAt       time.Time `json:"created_at"`
 	UpdatedAt       time.Time `json:"updated_at"`
@@ -280,6 +281,7 @@ func scan(r interface{ Scan(...any) error }) (Proposal, error) {
 	if p.Conflicts == nil {
 		p.Conflicts = []Conflict{}
 	}
+	p.Waiting = waiting(p)
 	if original.Valid {
 		_ = json.Unmarshal([]byte(original.String), &p.Original)
 	}

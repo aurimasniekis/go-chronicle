@@ -203,6 +203,9 @@ func (s *series) holds() string {
 	return strings.Join(out, ", ")
 }
 
+// retryMakes follows what is there of a half-made split, when it can be retried.
+const retryMakes = "; a retry creates the missing part, so do not also create it by hand"
+
 const (
 	whole, half, divided = "Meeting 3", "Meeting 1", "Meeting 1, Renamed 2"
 )
@@ -237,7 +240,10 @@ func (s *series) notDivided() string {
 	return fmt.Sprintf("the series in %s is not divided and has no new part", s.aliases[0])
 }
 
-const untouched = "the MCP client is turned off; nothing had changed when Chronicle last looked"
+// madeOrNot is why a change in one step is stopped after an unanswered attempt.
+func (s *series) madeOrNot() string {
+	return "the MCP client is turned off; the change may have been made: check the event in " + s.aliases[0]
+}
 
 // points are the moments an update of this and future occurrences can be
 // interrupted at, with what the calendar holds then.
@@ -310,10 +316,11 @@ func TestInterruptedSplit(t *testing.T) {
 						return
 					}
 					if before == whole {
-						s.check(id, "withdrawn", untouched, whole)
-						return
+						// The unanswered attempt can still be carried out.
+						s.check(id, "failed", "the MCP client is turned off; "+s.mayBeHalf()+retryMakes, whole)
+					} else {
+						s.check(id, "failed", "the MCP client is turned off; "+s.isHalf(), half)
 					}
-					s.check(id, "failed", "the MCP client is turned off; "+s.isHalf(), half)
 					s.retry(id)
 					s.check(id, "applied", "", divided)
 				})
@@ -460,11 +467,11 @@ func TestSplitWithAnUnreadableCalendar(t *testing.T) {
 					t.Fatalf("%+v", p)
 				}
 				s.age(id)
-				if p := s.settle(id); p.Status != "failed" || !strings.HasSuffix(p.LastError, "; "+s.mayBeHalf()) {
+				if p := s.settle(id); p.Status != "failed" || !strings.HasSuffix(p.LastError, "; "+s.mayBeHalf()+retryMakes) {
 					t.Errorf("%+v", p)
 				}
 				s.retry(id)
-				if p := s.stored(id); p.Status != "failed" || !strings.HasSuffix(p.LastError, "; "+s.mayBeHalf()) {
+				if p := s.stored(id); p.Status != "failed" || !strings.HasSuffix(p.LastError, "; "+s.mayBeHalf()+retryMakes) {
 					t.Errorf("retried: %+v", p)
 				}
 				if s.writes() != writes {
@@ -517,7 +524,7 @@ func TestSplitCarriedOutLate(t *testing.T) {
 				s.wire.set(func() { s.wire.late = func(send func()) { late = send } })
 				_, id := s.lost(s.call("update", "this_and_future"), tc.step, false, tc.status)
 				if tc.status != 0 {
-					if p := s.stored(id); p.Status != "failed" || !strings.HasSuffix(p.LastError, "; "+s.mayBeHalf()) {
+					if p := s.stored(id); p.Status != "failed" || !strings.HasSuffix(p.LastError, "; "+s.mayBeHalf()+retryMakes) {
 						t.Errorf("%+v", p)
 					}
 					late()
@@ -581,7 +588,7 @@ func TestHalfSplitOfAReadOnlyCalendar(t *testing.T) {
 				}
 			}
 			set("false")
-			if p := s.settle(id); p.Status != "failed" || p.LastError != "Chronicle cannot write to this calendar; "+s.isHalf() {
+			if p := s.settle(id); p.Status != "failed" || p.LastError != "Chronicle cannot write to this calendar; "+s.isHalf()+retryMakes {
 				t.Errorf("%+v", p)
 			}
 			set("true")
@@ -629,8 +636,8 @@ func TestInterruptedChangeInPlace(t *testing.T) {
 						}
 						s.settle(id)
 						if how == "client off" && !made {
-							s.check(id, "withdrawn", untouched, whole)
-							return
+							s.check(id, "failed", s.madeOrNot(), whole)
+							s.retry(id)
 						}
 						s.check(id, "applied", "", op.wants)
 					})

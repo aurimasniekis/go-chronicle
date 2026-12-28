@@ -1,5 +1,5 @@
 import * as React from 'react'
-import { Bot, Check, Hourglass, PencilLine, RotateCcw, TriangleAlert, X } from 'lucide-react'
+import { Bot, Check, Hourglass, PencilLine, RotateCcw, TriangleAlert, Undo2, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Kbd } from '@/components/ui/kbd'
 import { KVList } from '@/components/ui/kv-list'
@@ -28,12 +28,13 @@ interface Props {
   onEdit: () => void
   onReject: () => void
   onRetry: () => void
+  onWithdraw: () => void
 }
 
 export const editable = (p: Proposal) => p.operation === 'create' || p.operation === 'update'
 
 /** ProposalDetail is everything needed to decide on a proposal, with the decision at the top. */
-export function ProposalDetail({ proposal: p, calendars, prefs, canReview, busy, onApprove, onEdit, onReject, onRetry }: Props) {
+export function ProposalDetail({ proposal: p, calendars, prefs, canReview, busy, onApprove, onEdit, onReject, onRetry, onWithdraw }: Props) {
   const cal = calendars.get(p.calendar_id)
   const target = p.target_calendar_id ? calendars.get(p.target_calendar_id) : undefined
   const justification = plainText(p.justification)
@@ -84,7 +85,7 @@ export function ProposalDetail({ proposal: p, calendars, prefs, canReview, busy,
         </div>
       </header>
 
-      <Outcome p={p} canReview={canReview} busy={busy} onRetry={onRetry} />
+      <Outcome p={p} canReview={canReview} busy={busy} onRetry={onRetry} onWithdraw={onWithdraw} />
 
       {p.status === 'pending' && canReview && (
         <div className="flex flex-wrap items-center gap-2">
@@ -172,7 +173,7 @@ export function ProposalDetail({ proposal: p, calendars, prefs, canReview, busy,
   )
 }
 
-function Outcome({ p, canReview, busy, onRetry }: { p: Proposal; canReview: boolean; busy: boolean; onRetry: () => void }) {
+function Outcome({ p, canReview, busy, onRetry, onWithdraw }: { p: Proposal; canReview: boolean; busy: boolean; onRetry: () => void; onWithdraw: () => void }) {
   const s = STATUSES[p.status]
   if (p.status === 'pending') return null
   // An applied change with a message is one that needs a look.
@@ -180,13 +181,18 @@ function Outcome({ p, canReview, busy, onRetry }: { p: Proposal; canReview: bool
   return (
     <Notice tone={tone} className="flex flex-wrap items-start justify-between gap-3">
       <div className="min-w-0">
-        <p className="font-medium">{s?.description ?? p.status}</p>
+        <p className="font-medium">{p.waiting ? 'Approved; waits before it is written.' : (s?.description ?? p.status)}</p>
         {p.decision_reason && <p className="break-words opacity-90">{p.decision_reason}</p>}
         {p.last_error && <p className="break-words opacity-90">{p.last_error}</p>}
       </div>
       {p.status === 'failed' && canReview && (
         <Button size="sm" onClick={onRetry} disabled={busy}>
           <RotateCcw aria-hidden="true" /> Retry
+        </Button>
+      )}
+      {p.waiting && canReview && (
+        <Button size="sm" onClick={onWithdraw} disabled={busy}>
+          <Undo2 aria-hidden="true" /> Withdraw
         </Button>
       )}
     </Notice>

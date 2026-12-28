@@ -57,8 +57,9 @@ generated from Conventional Commits by the release workflow.
   the audit log records `change.refused`.
 - A change that only the calendar's policy approved is checked again right before it is written: the client and its
   token have to work, the client has to have the tool, and the policy has to approve the change for this client.
-  Otherwise it ends as `withdrawn` with the reason, and the audit log records `proposal.withdrawn`. A change that a
-  person approved, or retried after it failed, is written.
+  Otherwise it ends as `withdrawn` with the reason, and the audit log records `proposal.withdrawn`; after an earlier
+  attempt that may have reached the calendar it ends `failed`, says what may be there and can be retried. A change that
+  a person approved, or retried after it failed, is written.
 - A change whose outcome at the provider is unknown is written again when the provider has no trace of it, while other
   work on that calendar goes on.
 - A move whose copy is deleted at Google before the original is deleted keeps the original.
@@ -82,8 +83,19 @@ generated from Conventional Commits by the release workflow.
   else ended the series, at the same or an earlier occurrence, Chronicle creates no new part, also not on a retry: the
   change ends `stale` and says so.
 - A change of an event waits while another change of the same event is `applying`, and is then checked against what is
-  stored. It stays `approved` with the reason, for an hour at most. A person's retry, and changes of the original or the
-  copy of a move, wait in the same way.
+  stored. It stays `approved` with the reason, for an hour at most for each change it waits for. A person's retry, and
+  changes of the original or the copy of a move, wait in the same way. A person can withdraw a change that waits; one
+  with an earlier attempt ends `failed` with what may be there, and can be retried.
+- The reason of a half-made change that can be retried says that a retry creates the missing part, so it must not also
+  be created by hand.
+- A create in a calendar that no longer exists at the CalDAV server ends `failed` at once.
+- A change of one occurrence at Google that was unfinished while Chronicle was upgraded, and that cannot be compared
+  with the occurrence, says to propose it again.
+- Approvals keeps the buttons off on a proposal whose decision is on the way, also after you leave the page and come
+  back.
+- The audit log takes from an address only what is named like an action, and shows an actor or target filter only when
+  the log has it. The calendars page takes only a calendar ID from an address.
+- A Google sign-in whose settings cannot be read no longer says that the Google client is not set up.
 - When the new part of a series was created and then deleted at Google, the reason says that a retry cannot create it
   again and what to do instead. A change that fails before anything is sent does not say that the series may end early.
 - An update, a response or a delete of occurrences whose answer was lost, or that the provider answered with an error, is
@@ -109,8 +121,8 @@ generated from Conventional Commits by the release workflow.
   only when the event is not there or the only request was refused; while Chronicle cannot tell, it stays `applying`.
 - One occurrence at Google is read before it is changed and written on the condition of its ETag. After a lost answer
   Chronicle asks about that occurrence: a change that was made is not made again, and a newer one is not replaced.
-  When Chronicle has no stored version of the occurrence and it differs from what the change was planned from, the
-  change ends `stale`. While it cannot be read, the change stays `approved` for an hour at most.
+  When Chronicle has no stored version of the occurrence and it differs from what the change was planned from, guests
+  who share an address included, the change ends `stale`. While it cannot be read, the change stays `approved` for an hour at most.
 - In the `attendees` of an update, what is left out of a guest who stays is kept, `optional` included.
 - A guest list that removes, adds or changes one of several guests sharing an address is refused: change those in the
   calendar app. Other changes of the list keep each of them.

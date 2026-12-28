@@ -83,7 +83,10 @@ func Backup(ctx context.Context, dbPath, dir string, keep int, now time.Time) (s
 		return "", fmt.Errorf("backup %s already exists", dst)
 	}
 	if err := vacuumInto(ctx, dbPath, tmp); err != nil {
-		_ = os.Remove(tmp)
+		// A copy that failed to write can leave SQLite's journal beside it.
+		for _, suffix := range []string{"", "-journal", "-wal", "-shm"} {
+			_ = os.Remove(tmp + suffix)
+		}
 		return "", err
 	}
 	if err := os.Rename(tmp, dst); err != nil {
@@ -144,10 +147,21 @@ func vacuumInto(ctx context.Context, src, dst string) (err error) {
 	if _, err := db.ExecContext(ctx, "VACUUM INTO ?", dst); err != nil {
 		return fmt.Errorf("copy database: %w", err)
 	}
-	if err := os.Chmod(dst, 0o600); err != nil {
+	return finishCopy(ctx, dst, checkCopy)
+}
+
+// finishCopy makes the written copy private and checks it. The check only reads,
+// so the copy is marked as changed first: it then has stalePartial for the check
+// before a later run takes it for abandoned.
+func finishCopy(ctx context.Context, path string, check func(context.Context, string) error) error {
+	if err := os.Chmod(path, 0o600); err != nil {
 		return err
 	}
-	return checkCopy(ctx, dst)
+	now := time.Now()
+	if err := os.Chtimes(path, now, now); err != nil {
+		return err
+	}
+	return check(ctx, path)
 }
 
 // fileURI returns the SQLite URI of the file at path with the given query

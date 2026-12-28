@@ -187,6 +187,16 @@ func AddProposals(ops *Operations, d Proposals) {
 			}
 			return versioned(d.Proposals.Reject(ctx, in.ID, v, reviewer(ctx), in.Body.Reason))
 		})
+	Add(ops, huma.Operation{OperationID: "withdraw-proposal", Method: http.MethodPost, Path: "/proposals/{id}/withdraw", Summary: "Withdraw an approved change that waits",
+		Description: "For a proposal with `waiting` true. A change that was never attempted is not written and ends as withdrawn. One with an earlier attempt, which may have reached the calendar, ends as failed, says what may be there and can be retried.",
+		Tags:        tags}, review,
+		func(ctx context.Context, in *DecisionInput) (*Versioned[proposals.Proposal], error) {
+			v, err := checkVersion(ctx, d.Proposals, *in)
+			if err != nil {
+				return nil, err
+			}
+			return versioned(d.Proposals.WithdrawWaiting(ctx, in.ID, v, reviewer(ctx)))
+		})
 	Add(ops, huma.Operation{OperationID: "retry-proposal", Method: http.MethodPost, Path: "/proposals/{id}/retry", Summary: "Apply a failed proposal again", Tags: tags}, review,
 		func(ctx context.Context, in *ByID) (*Versioned[proposals.Proposal], error) {
 			return versioned(d.Proposals.Retry(ctx, in.ID, reviewer(ctx)))

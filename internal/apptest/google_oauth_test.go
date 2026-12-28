@@ -368,6 +368,27 @@ func TestGoogleClientRemovedDuringSignIn(t *testing.T) {
 	}
 }
 
+// Settings that cannot be read during a callback say nothing about the Google
+// client.
+func TestGoogleCallbackWithSettingsThatCannotBeRead(t *testing.T) {
+	s, _ := oauthServer(t)
+	admin := s.Admin()
+	admin.Want(200, "PUT", "/api/v1/settings/google/clients/lab", map[string]any{"client_id": labID, "client_secret": labSecret}, nil)
+	var start struct {
+		URL string `json:"url"`
+	}
+	admin.Want(200, "POST", "/api/v1/accounts/google/start", map[string]string{"client": "lab"}, &start)
+	if _, err := s.Store.Write().ExecContext(t.Context(), `UPDATE google_clients SET secret = x'00' WHERE name = 'lab'`); err != nil {
+		t.Fatal(err)
+	}
+	consent, _ := url.Parse(start.URL)
+	h := admin.NoRedirects().Want(http.StatusSeeOther, "GET",
+		"/api/v1/accounts/google/callback?"+url.Values{"state": {consent.Query().Get("state")}, "code": {"c1"}}.Encode(), nil, nil)
+	if to := h.Get("Location"); to != "/calendars?google_error=failed" {
+		t.Fatalf("callback sent the browser to %s", to)
+	}
+}
+
 // An account of a client the configuration dropped needs a new sign-in,
 // with the reason, and its token is not sent with another client.
 func TestGoogleConfigClientDropped(t *testing.T) {

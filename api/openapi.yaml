@@ -1924,6 +1924,9 @@ components:
         version:
           format: int64
           type: integer
+        waiting:
+          description: "Approved, and not written yet: last_error says what it waits for. A person can withdraw it."
+          type: boolean
       required:
         - id
         - number
@@ -4417,6 +4420,50 @@ paths:
         - session: []
         - token: []
       summary: Apply a failed proposal again
+      tags:
+        - Approvals
+      x-mcp-class: write
+      x-mcp-permission: proposals:review
+  /proposals/{id}/withdraw:
+    post:
+      description: |-
+        For a proposal with `waiting` true. A change that was never attempted is not written and ends as withdrawn. One with an earlier attempt, which may have reached the calendar, ends as failed, says what may be there and can be retried.
+
+        Requires `proposals:review`.
+      operationId: withdraw-proposal
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+        - description: Entity tag of the resource version this update is based on
+          in: header
+          name: If-Match
+          schema:
+            description: Entity tag of the resource version this update is based on
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProposalsProposal"
+          description: OK
+          headers:
+            ETag:
+              schema:
+                type: string
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemError"
+          description: Error
+      security:
+        - session: []
+        - token: []
+      summary: Withdraw an approved change that waits
       tags:
         - Approvals
       x-mcp-class: write

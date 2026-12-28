@@ -30,16 +30,25 @@ function start({ late }: { late?: Promise<void> } = {}) {
     routes[`GET /proposals/${id}`] = () => view(queue.find((p) => p.id === id)!)
     routes[`POST /proposals/${id}/approve`] = decision(id, 'applied')
     routes[`POST /proposals/${id}/edit-approve`] = decision(id, 'applied')
+    routes[`POST /proposals/${id}/withdraw`] = async (r) => {
+      const found = queue.find((x) => x.id === id)!
+      Object.assign(found, { waiting: false })
+      return decision(id, 'withdrawn')(r)
+    }
   }
   const sent = fakeServer(routes)
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   qc.setQueryData(sessionQuery.queryKey, { authenticated: true, permissions: [{ object: '*', action: '*' }] } as never)
   const searched = vi.fn()
   let leave = () => {}
+  let enter = () => {}
+  let open = (_: string) => {}
   function Page() {
     const [search, setSearch] = React.useState<ApprovalsSearch>({})
     const [left, setLeft] = React.useState(false)
     leave = () => setLeft(true)
+    enter = () => setLeft(false)
+    open = (proposal) => setSearch({ proposal })
     const onSearch = (s: ApprovalsSearch) => {
       searched(s)
       setSearch(s)
@@ -59,7 +68,7 @@ function start({ late }: { late?: Promise<void> } = {}) {
     await update()
     await screen.findByRole('button', { name: /Dentist/, hidden: true })
   }
-  return { queue, sent, arrive, update, searched, leave: () => act(async () => leave()) }
+  return { queue, sent, arrive, update, searched, leave: () => act(async () => leave()), enter: () => act(async () => enter()), open: (id: string) => act(async () => open(id)) }
 }
 
 const shown = (name: string) => screen.findByRole('heading', { level: 2, name })
@@ -149,6 +158,21 @@ describe('deciding while the queue changes', () => {
   })
 })
 
+describe('a change that waits', () => {
+  const until = 'waits until change #1 of the same event is finished'
+
+  it('can be withdrawn', async () => {
+    const s = start()
+    Object.assign(s.queue[0]!, { status: 'approved', waiting: true, last_error: until })
+    await s.open('p1')
+    expect(await screen.findByText(until)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Withdraw' }))
+    await waitFor(() => expect(s.sent).toHaveLength(1))
+    expect(s.sent[0]).toMatchObject({ route: 'POST /proposals/p1/withdraw', ifMatch: '"p1-1"' })
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Withdraw' })).toBeNull())
+  })
+})
+
 describe('a decision that is answered late', () => {
   /** Lunch is approved with two more waiting, and the answer is held back. */
   const approveLunch = async () => {
@@ -167,7 +191,7 @@ describe('a decision that is answered late', () => {
       // The rest of the decision runs after the list was fetched again.
       await act(() => new Promise<void>((done) => setTimeout(done, 20)))
     }
-    return { ...s, answer }
+    return { ...s, answer, release: gate.release }
   }
 
   it('stays on a proposal opened meanwhile, which the next click decides', async () => {
@@ -197,6 +221,36 @@ describe('a decision that is answered late', () => {
     await s.answer()
     await waitFor(() => expect(s.queue.find((p) => p.id === 'p1')!.status).toBe('applied'))
     expect(s.searched).not.toHaveBeenCalled()
+  })
+
+  it('keeps Approve disabled on coming back to the proposal, and does not call the decision someone else’s', async () => {
+    const s = await approveLunch()
+    await s.leave()
+    await s.enter()
+    fireEvent.click(await screen.findByRole('button', { name: /Lunch/ }))
+    await shown('Lunch')
+    expect(screen.getByRole('button', { name: /^Approve/ })).toBeDisabled()
+    await press('a')
+    await act(async () => s.release())
+    await waitFor(() => expect(screen.queryByRole('button', { name: /^Approve/ })).toBeNull())
+    expect(screen.queryByText(/no longer waits for a decision/)).toBeNull()
+    expect(s.sent).toHaveLength(1)
+  })
+
+  it('enables Approve again when the decision fails after coming back', async () => {
+    const s = await approveLunch()
+    await s.leave()
+    await s.enter()
+    fireEvent.click(await screen.findByRole('button', { name: /Lunch/ }))
+    await shown('Lunch')
+    // Changed meanwhile, so the decision on its way is refused.
+    s.queue.find((p) => p.id === 'p1')!.version++
+    await act(async () => s.release())
+    await s.update()
+    fireEvent.click(await approve())
+    await waitFor(() => expect(s.sent).toHaveLength(2))
+    expect(s.sent[1]).toMatchObject({ route: 'POST /proposals/p1/approve', ifMatch: '"p1-2"' })
+    expect(screen.queryByText(/no longer waits for a decision/)).toBeNull()
   })
 
   it('sends one decision for a click handled twice', async () => {

@@ -212,6 +212,10 @@ func mayBeHalfSplit(p Proposal) string {
 	return fmt.Sprintf("the series in %s may end before %s without its new part: check the calendar", p.Calendar, cutOf(p))
 }
 
+// retryMakesPart follows halfSplit and mayBeHalfSplit in the reason of a failed
+// change.
+const retryMakesPart = "a retry creates the missing part, so do not also create it by hand"
+
 func partDeleted(p Proposal) string {
 	return fmt.Sprintf("the series in %s ends before %s, and its new part was created and then deleted; a retry cannot create it again: to have these occurrences, create a new event",
 		p.Calendar, cutOf(p))
@@ -500,7 +504,11 @@ func (s *Service) failedChange(ctx context.Context, p Proposal, pl *plan, execID
 
 // findChange is findOut for a change made in place.
 func (s *Service) findChange(ctx context.Context, p Proposal, cal catalog.Calendar, at *attempt) (again bool, err error) {
+	asked := at.ref
 	is, obj, made, err := s.lookChange(ctx, p, cal, at)
+	// An occurrence that is an object of its own is compared by its own ETag. An
+	// attempt stored without one leaves nothing to compare it with.
+	unproven := at.ref != asked && at.occurrence == ""
 	switch {
 	case made:
 		return false, s.changeMade(ctx, p, cal, at.ref, obj)
@@ -517,6 +525,10 @@ func (s *Service) findChange(ctx context.Context, p Proposal, cal catalog.Calend
 		return false, err
 	case same:
 		return true, nil
+	}
+	if unproven {
+		return false, s.endUnfinished(ctx, p, Stale, "the outcome could not be confirmed, and whether the occurrence has changed since cannot be checked; check it in "+
+			cal.Alias+" and propose the change again")
 	}
 	return false, s.endUnfinished(ctx, p, Stale, "the outcome could not be confirmed and the event has changed since; check it at the provider")
 }

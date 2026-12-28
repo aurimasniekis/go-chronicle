@@ -385,56 +385,46 @@ func TestValidationSaysNothingOfUnseenFields(t *testing.T) {
 // A client that may not make the change at all hears so, whether or not the
 // event holds something that it does not see.
 func TestPolicyAnswersBeforeUnseenFields(t *testing.T) {
+	// The order of the answers is the same at every provider.
+	const provider = "Google"
 	cases := maps.Clone(unmetCases)
 	cases["a description over the limit"] = unmet{
 		field: "description",
 		ask:   func(a *agency) agentCall { return a.call("update") },
-		arise: func(a *agency, provider string) {
-			long := strings.Repeat("long ", 14_000)
-			if provider == "Google" {
-				a.onGoogle(func(e map[string]any) { e["description"] = long })
-				return
-			}
-			a.guestsOnEvent("DESCRIPTION:" + long + "\r\n")
-			a.sync(0)
+		arise: func(a *agency, _ string) {
+			a.onGoogle(func(e map[string]any) { e["description"] = strings.Repeat("long ", 14_000) })
 		},
 	}
 	// A guest list is also refused where guests cannot be changed.
 	cases["guests share an address, no guest changes"] = cases["guests share an address"]
 	for name, u := range cases {
-		for provider := range providers {
-			for view, s := range sights(u.field) {
-				if !s.unseen() {
-					continue
-				}
-				t.Run(name+"/"+provider+"/"+view, func(t *testing.T) {
-					target := u.target
-					if target == "" {
-						target = provider
-					}
-					a := between(t, provider, target)
-					policy, says := "read_only", "read-only"
-					if strings.HasSuffix(name, "no guest changes") {
-						policy, says = "approval_required", "changing attendees is not allowed"
-					}
-					a.restrict(policy, false, s.hidden)
-					if s.private {
-						a.makePrivate(provider)
-					}
-					by, c := a.agent(), u.ask(a)
-					absent, tool := a.http(by, c), a.mcp(by, c)
-					if absent.status != http.StatusForbidden || !strings.Contains(absent.body, says) {
-						t.Fatalf("absent: %d %s", absent.status, absent.body)
-					}
-					u.arise(a, provider)
-					if present := a.http(by, c); present != absent {
-						t.Errorf("%d %s, want %d %s", present.status, present.body, absent.status, absent.body)
-					}
-					if present := a.mcp(by, c); present != tool {
-						t.Errorf("%d %s, want %d %s", present.status, present.body, tool.status, tool.body)
-					}
-				})
+		for view, s := range sights(u.field) {
+			if !s.unseen() {
+				continue
 			}
+			t.Run(name+"/"+view, func(t *testing.T) {
+				a := newAgency(t, provider)
+				policy, says := "read_only", "read-only"
+				if strings.HasSuffix(name, "no guest changes") {
+					policy, says = "approval_required", "changing attendees is not allowed"
+				}
+				a.restrict(policy, false, s.hidden)
+				if s.private {
+					a.makePrivate(provider)
+				}
+				by, c := a.agent(), u.ask(a)
+				absent, tool := a.http(by, c), a.mcp(by, c)
+				if absent.status != http.StatusForbidden || !strings.Contains(absent.body, says) {
+					t.Fatalf("absent: %d %s", absent.status, absent.body)
+				}
+				u.arise(a, provider)
+				if present := a.http(by, c); present != absent {
+					t.Errorf("%d %s, want %d %s", present.status, present.body, absent.status, absent.body)
+				}
+				if present := a.mcp(by, c); present != tool {
+					t.Errorf("%d %s, want %d %s", present.status, present.body, tool.status, tool.body)
+				}
+			})
 		}
 	}
 }

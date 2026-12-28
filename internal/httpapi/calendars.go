@@ -116,7 +116,7 @@ func AddCalendars(ops *Operations, c Calendars) {
 			}
 			c.Connector.Invalidate(acc.ID)
 			c.Syncer.Wake()
-			return versioned(c.Catalog.Account(ctx, acc.ID))
+			return versioned(acc, nil)
 		})
 	Add(ops, huma.Operation{OperationID: "delete-account", Method: http.MethodDelete, Path: "/accounts/{id}", Summary: "Remove an account",
 		Description: "Removes its calendars, events and proposals, and revokes a Google authorization.", Tags: tags}, manageAcc,

@@ -58,6 +58,9 @@ func (a *api) result(ctx context.Context, c clients.Client, p proposals.Proposal
 	switch p.Status {
 	case proposals.Applied:
 		out.Body.Outcome, out.Body.Message = "applied", "The change was applied."
+		if p.LastError != "" {
+			out.Body.Message = "The change was applied, but " + p.LastError + "."
+		}
 		if p.ResultEventID != "" && p.Operation != proposals.OpDelete {
 			ref := p.ResultEventID
 			if p.Scope == calendar.ScopeThisOccurrence && p.Request.Ref != "" {
@@ -72,7 +75,10 @@ func (a *api) result(ctx context.Context, c clients.Client, p proposals.Proposal
 	case proposals.Pending:
 		out.Body.Outcome = "pending_approval"
 		out.Body.Message = "The change waits for a person's approval (" + p.DecisionReason + "). Nothing changed yet; follow it with get_proposal."
-	case proposals.Applying, proposals.Approved:
+	case proposals.Approved:
+		out.Body.Outcome = "applying"
+		out.Body.Message = "The change is approved, but not sent yet: another change of the same event has to finish first. Do not ask again; check get_proposal shortly."
+	case proposals.Applying:
 		out.Body.Outcome, out.Body.Message = "applying", "The change was sent, but its outcome is not confirmed yet; check get_proposal shortly."
 	case proposals.Stale:
 		out.Body.Outcome, out.Body.Message = "stale", "The event changed meanwhile; read it again and make a new request. "+p.LastError
@@ -164,6 +170,9 @@ func (p PatchInput) patch() *proposals.Patch {
 
 const scopeDoc = "For an occurrence of a recurring event: this_occurrence (default), this_and_future or entire_series."
 
+const responseScopeDoc = "For an occurrence of a recurring event: this_occurrence (default) or entire_series. " +
+	"A response cannot be given for this and future occurrences."
+
 func (a *api) writes() {
 	tags := []string{"Changes"}
 	desc := func(s string) string {
@@ -234,13 +243,15 @@ func (a *api) writes() {
 			return a.submit(ctx, c, proposals.Request{Operation: proposals.OpMove, Calendar: cal, Target: in.Body.Calendar, Ref: in.Ref}, in.Body.Common)
 		})
 	add(a, huma.Operation{OperationID: "respond_to_event", Method: http.MethodPost, Path: "/events/{ref}/respond", Summary: "Answer an invitation",
-		Description: desc("Accepts, declines or tentatively accepts an event the calendar's owner is invited to. " + scopeDoc), Tags: tags},
+		Description: desc("Accepts, declines or tentatively accepts an event the calendar's owner is invited to. " + responseScopeDoc), Tags: tags},
 		mcpserver.ClassWrite,
 		func(ctx context.Context, c clients.Client, in *struct {
 			Ref  string `path:"ref"`
 			Body struct {
 				Response string `json:"response" enum:"accepted,declined,tentative"`
-				Scope    string `json:"scope,omitempty" enum:"this_occurrence,this_and_future,entire_series"`
+				// The schema keeps this_and_future, which is refused with an
+				// explanation.
+				Scope string `json:"scope,omitempty" enum:"this_occurrence,this_and_future,entire_series" doc:"this_occurrence or entire_series"`
 				Common
 			}
 		}) (*ChangeResult, error) {

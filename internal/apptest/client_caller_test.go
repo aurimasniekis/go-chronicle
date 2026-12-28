@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -35,6 +36,10 @@ type faults struct {
 	refuse bool
 	lose   string
 	made   bool
+	// passed is how many of those changes are answered before one is lost. late,
+	// when set, is given a change that is not made, to make it later.
+	passed int
+	late   func(send func())
 	// status, when set, answers those changes in place of losing the answer.
 	// After such an answer the provider answers no reads when blind is set.
 	status      int
@@ -88,6 +93,10 @@ func (f *faults) send(r *http.Request, do func(*http.Request) (*http.Response, e
 	f.set(func() {
 		f.writes++
 		refuse, lose, made, status = f.refuse, r.Method == f.lose, f.made, f.status
+		if lose && f.passed > 0 {
+			f.passed--
+			lose = false
+		}
 		f.down = f.down || lose && f.blind
 		if lose {
 			f.hidden = append(f.hidden, f.hides...)
@@ -99,6 +108,19 @@ func (f *faults) send(r *http.Request, do func(*http.Request) (*http.Response, e
 	reset := errors.New("the connection was reset")
 	var res *http.Response
 	var err error
+	if lose && !made && f.late != nil {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			return nil, err
+		}
+		f.late(func() {
+			again := r.Clone(context.Background())
+			again.Body = io.NopCloser(bytes.NewReader(body))
+			if res, err := do(again); err == nil {
+				_ = res.Body.Close()
+			}
+		})
+	}
 	switch {
 	case refuse:
 		res = answer(http.StatusBadRequest)
@@ -150,6 +172,10 @@ type googleEvents struct {
 	calendars map[string]map[string]map[string]any
 	// keeps leaves a deleted event readable as cancelled, as Google does.
 	keeps bool
+	// patched holds the bodies of the PATCH requests.
+	patched []string
+	// drops keeps only the owner of the guests after a PATCH.
+	drops bool
 }
 
 const firstGoogle, secondGoogle = "me@example.com", "second@example.com"
@@ -204,8 +230,20 @@ func (g *googleEvents) answer(r *http.Request, body map[string]any) (int, any) {
 	if len(parts) == 3 {
 		id = parts[2]
 	}
+	if series, key, ok := strings.Cut(id, "_"); ok && events[id] == nil && events[series] != nil && events[series]["recurrence"] != nil {
+		switch r.Method {
+		case http.MethodPatch:
+			events[id] = instance(events[series], id, key)
+		case http.MethodGet:
+			// Google also reads an occurrence that was never changed.
+			return http.StatusOK, instance(events[series], id, key)
+		}
+	}
 	if id != "" && events[id] == nil {
 		return fail(http.StatusNotFound)
+	}
+	if match := r.Header.Get("If-Match"); match != "" && match != events[id]["etag"] {
+		return fail(http.StatusPreconditionFailed)
 	}
 	switch r.Method {
 	case http.MethodPost:
@@ -216,6 +254,8 @@ func (g *googleEvents) answer(r *http.Request, body map[string]any) (int, any) {
 		body["iCalUID"], body["status"] = id+"@google.com", "confirmed"
 		events[id] = map[string]any{}
 	case http.MethodPatch:
+		b, _ := json.Marshal(body)
+		g.patched = append(g.patched, string(b))
 	case http.MethodDelete:
 		if g.keeps {
 			events[id]["status"], events[id]["etag"] = "cancelled", fmt.Sprintf("\"%d\"", g.writes)
@@ -229,9 +269,76 @@ func (g *googleEvents) answer(r *http.Request, body map[string]any) (int, any) {
 		}
 		return http.StatusOK, map[string]any{"items": slices.Collect(maps.Values(events)), "nextSyncToken": "next", "accessRole": "owner"}
 	}
+	// A patch replaces an array whole. With attendeesOmitted it updates only
+	// the participant's response: what is sent takes the place of the owner's
+	// entry, and the other guests stay.
+	if body["attendeesOmitted"] == true {
+		delete(body, "attendeesOmitted")
+		list, _ := events[id]["attendees"].([]any)
+		sent, _ := body["attendees"].([]any)
+		list = slices.Clone(list)
+		for i, a := range list {
+			if own(a, parts[0]) {
+				for _, s := range sent {
+					if own(s, parts[0]) {
+						list[i] = s
+					}
+				}
+			}
+		}
+		body["attendees"] = list
+	}
 	maps.Copy(events[id], body)
+	// Google tells which attendee is the calendar's owner, whatever is written.
+	if list, ok := body["attendees"].([]any); ok {
+		for _, a := range list {
+			if v, ok := a.(map[string]any); ok && v["email"] == parts[0] {
+				v["self"] = true
+			}
+		}
+	}
+	if list, ok := events[id]["attendees"].([]any); ok && g.drops && r.Method == http.MethodPatch {
+		events[id]["attendees"] = slices.DeleteFunc(slices.Clone(list), func(a any) bool { return !own(a, parts[0]) })
+	}
 	events[id]["etag"] = fmt.Sprintf("\"%d\"", g.writes)
 	return http.StatusOK, events[id]
+}
+
+// own reports whether a is the attendee entry of the calendar's owner.
+func own(a any, email string) bool {
+	v, ok := a.(map[string]any)
+	return ok && v["email"] == email
+}
+
+// instance is the occurrence of a series that Google makes when it is changed.
+func instance(series map[string]any, id, key string) map[string]any {
+	out := maps.Clone(series)
+	delete(out, "recurrence")
+	out["id"], out["recurringEventId"] = id, series["id"]
+	start, end := series["start"].(map[string]any), series["end"].(map[string]any)
+	move := func(at map[string]any, to time.Time) map[string]any {
+		if at["date"] != nil {
+			return map[string]any{"date": to.Format(time.DateOnly)}
+		}
+		zone, _ := time.LoadLocation(at["timeZone"].(string))
+		return map[string]any{"dateTime": to.In(zone).Format(time.RFC3339), "timeZone": at["timeZone"]}
+	}
+	layout, field := "20060102T150405Z", "dateTime"
+	if start["date"] != nil {
+		layout, field = "20060102", "date"
+	}
+	parse := func(v map[string]any) time.Time {
+		l := time.RFC3339
+		if field == "date" {
+			l = time.DateOnly
+		}
+		t, _ := time.Parse(l, v[field].(string))
+		return t
+	}
+	from, _ := time.Parse(layout, key)
+	out["originalStartTime"] = move(start, from)
+	out["start"], out["end"] = move(start, from), move(end, from.Add(parse(end).Sub(parse(start))))
+	return out
 }
 
 func (g *googleEvents) state() string {

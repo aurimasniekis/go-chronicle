@@ -152,8 +152,8 @@ If the user unticks the events permission on Google's page, the account is
 stored read-only. Details of the flow:
 
 - The `state` parameter is single-use, valid for 10 minutes, stored hashed,
-  and bound to the user and session that started it. The PKCE verifier is
-  stored sealed.
+  and bound to the user and session that started it. Declining at Google uses
+  it up. The PKCE verifier is stored sealed.
 - Chronicle requests offline access with forced consent so Google always
   returns a refresh token, and stores only the refresh token (sealed).
   Access tokens are kept in memory.

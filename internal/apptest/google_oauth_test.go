@@ -304,6 +304,48 @@ func TestGoogleStoredClientInUse(t *testing.T) {
 	admin.Want(422, "PUT", "/api/v1/settings/google", map[string]any{"client_id": workID, "write": true, "push": true}, nil, http.Header{"If-Match": {h.Get("ETag")}})
 }
 
+// A callback with an error uses up the state of its own session alone, and
+// sends a fixed code on, never its own text.
+func TestGoogleCallbackWithAnError(t *testing.T) {
+	s, f := oauthServer(t)
+	admin, other := s.Admin(), s.Admin()
+	start := func() (state string) {
+		t.Helper()
+		var start struct {
+			URL string `json:"url"`
+		}
+		admin.Want(200, "POST", "/api/v1/accounts/google/start", nil, &start)
+		consent, err := url.Parse(start.URL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return consent.Query().Get("state")
+	}
+	callback := func(c *apptest.Client, q url.Values, want string) {
+		t.Helper()
+		to := c.NoRedirects().Want(http.StatusSeeOther, "GET", "/api/v1/accounts/google/callback?"+q.Encode(), nil, nil).Get("Location")
+		if to != want {
+			t.Errorf("sent to %q, want %q", to, want)
+		}
+	}
+	const back = "/calendars?google_error="
+
+	for answer, code := range map[string]string{"access_denied": "denied", "Call 000 <b>now</b>": "failed"} {
+		state := start()
+		callback(admin, url.Values{"error": {answer}, "state": {state}}, back+code)
+		callback(admin, url.Values{"code": {"c1"}, "state": {state}}, back+"expired")
+	}
+	if accs, err := s.Catalog.Accounts(t.Context()); err != nil || len(accs) != 0 || f.lastExchange() != nil {
+		t.Fatalf("%d accounts (%v), exchange %v", len(accs), err, f.lastExchange())
+	}
+
+	// Another session can't use up the state.
+	state := start()
+	callback(other, url.Values{"error": {"access_denied"}, "state": {state}}, back+"denied")
+	callback(other, url.Values{"code": {"c2"}, "state": {state}}, back+"expired")
+	callback(admin, url.Values{"code": {"c3"}, "state": {state}}, "/calendars?connected="+url.QueryEscape("me-example-com"))
+}
+
 // A sign-in whose client was removed before the callback fails cleanly.
 func TestGoogleClientRemovedDuringSignIn(t *testing.T) {
 	s, _ := oauthServer(t)
@@ -318,7 +360,7 @@ func TestGoogleClientRemovedDuringSignIn(t *testing.T) {
 	h := admin.NoRedirects().Want(http.StatusSeeOther, "GET",
 		"/api/v1/accounts/google/callback?"+url.Values{"state": {consent.Query().Get("state")}, "code": {"c1"}}.Encode(), nil, nil)
 	dest, _ := url.Parse(h.Get("Location"))
-	if e := dest.Query().Get("google_error"); !strings.Contains(e, "removed while you were signing in") {
+	if e := dest.Query().Get("google_error"); e != "client" {
 		t.Fatalf("callback sent the browser to %s", dest)
 	}
 	if accs, _ := s.Catalog.Accounts(t.Context()); len(accs) != 0 {

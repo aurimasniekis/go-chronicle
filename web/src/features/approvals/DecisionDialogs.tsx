@@ -27,8 +27,13 @@ function toEventTime(v: string, allDay: boolean, tz: string): EventTime | undefi
   return { date_time: new Date(instantOf(m[1], Number(m[2]) * 60 + Number(m[3]), tz)).toISOString(), time_zone: tz }
 }
 
+/** Why a dialog cannot decide any more; its own decision changes the proposal too, hence not while busy. */
+function Changed() {
+  return <Notice tone="danger">This proposal changed after you opened this, so it cannot be decided from here. Close this and look at it again.</Notice>
+}
+
 /** EditApproveDialog changes what a client proposed before approving it. Only the fields changed here are sent. */
-export function EditApproveDialog({ proposal, prefs, onClose, onSubmit }: { proposal: Proposal; prefs: DisplayPrefs; onClose: () => void; onSubmit: (patch: ProposalPatch, note: string) => Promise<boolean> }) {
+export function EditApproveDialog({ proposal, changed, prefs, onClose, onSubmit }: { proposal: Proposal; changed: boolean; prefs: DisplayPrefs; onClose: () => void; onSubmit: (patch: ProposalPatch, note: string) => Promise<boolean> }) {
   const ev = proposal.proposed
   const allDay = proposal.all_day
   const tz = ev?.start.time_zone || prefs.timeZone
@@ -74,6 +79,7 @@ export function EditApproveDialog({ proposal, prefs, onClose, onSubmit }: { prop
     <Dialog open onOpenChange={(o) => !o && !busy && onClose()}>
       <DialogContent title={`Edit and approve #${proposal.number}`} description={`What ${proposal.requester.name} proposed, as you want it applied. The client sees your changes.`} size="lg">
         <form noValidate onSubmit={submit} className="flex flex-col gap-4">
+          {changed && !busy && <Changed />}
           <Field label="Title" required error={errors.title}>
             {(p) => <Input {...p} value={v.title} onChange={set('title')} autoComplete="off" />}
           </Field>
@@ -95,7 +101,7 @@ export function EditApproveDialog({ proposal, prefs, onClose, onSubmit }: { prop
             <Button onClick={onClose} disabled={busy}>
               Cancel
             </Button>
-            <Button type="submit" variant="primary" disabled={busy}>
+            <Button type="submit" variant="primary" disabled={busy || changed}>
               {busy ? 'Approving…' : 'Save and approve'}
             </Button>
           </DialogFooter>
@@ -106,7 +112,7 @@ export function EditApproveDialog({ proposal, prefs, onClose, onSubmit }: { prop
 }
 
 /** RejectDialog asks why, which the client is told. */
-export function RejectDialog({ proposal, onClose, onSubmit }: { proposal: Proposal; onClose: () => void; onSubmit: (reason: string) => Promise<boolean> }) {
+export function RejectDialog({ proposal, changed, onClose, onSubmit }: { proposal: Proposal; changed: boolean; onClose: () => void; onSubmit: (reason: string) => Promise<boolean> }) {
   const [reason, setReason] = React.useState('')
   const [busy, setBusy] = React.useState(false)
   return (
@@ -122,6 +128,7 @@ export function RejectDialog({ proposal, onClose, onSubmit }: { proposal: Propos
             if (ok) onClose()
           }}
         >
+          {changed && !busy && <Changed />}
           <Field label="Reason" hint="Optional.">
             {(p) => <Textarea {...p} autoFocus minRows={2} maxRows={6} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="I keep Friday afternoons free." />}
           </Field>
@@ -129,7 +136,7 @@ export function RejectDialog({ proposal, onClose, onSubmit }: { proposal: Propos
             <Button onClick={onClose} disabled={busy}>
               Cancel
             </Button>
-            <Button type="submit" variant="danger" disabled={busy}>
+            <Button type="submit" variant="danger" disabled={busy || changed}>
               {busy ? 'Rejecting…' : 'Reject'}
             </Button>
           </DialogFooter>

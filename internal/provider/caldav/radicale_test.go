@@ -251,20 +251,30 @@ func TestRecurringScopes(t *testing.T) {
 	a3 := m3.Clone()
 	a3.Title = "Standup v2"
 	a3.Start, a3.End = calendar.At(occ3.Add(30*time.Minute), "Europe/Vilnius"), calendar.At(occ3.Add(45*time.Minute), "Europe/Vilnius")
-	r4, err := c.Apply(ctx, provider.Mutation{Op: "update", CalendarID: cal, Target: &obj, UID: m3.UID, RecurrenceID: rid3,
-		Scope: calendar.ScopeThisAndFuture, Before: &m3, After: a3, NewID: "chr02split", Zone: loc})
+	_, tail, err := calendar.SplitRecurrence(&m3, rid3, loc)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(r4.Objects) != 2 {
-		t.Fatalf("split: %d objects", len(r4.Objects))
+	a3.UID, a3.Recurrence = "", tail
+	split := provider.Mutation{Op: "delete", CalendarID: cal, Target: &obj, UID: m3.UID, RecurrenceID: rid3,
+		Scope: calendar.ScopeThisAndFuture, Before: &m3, Zone: loc}
+	r4, err := c.Apply(ctx, split)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Apply(ctx, split); provider.KindOf(err) != provider.KindConflict {
+		t.Fatalf("ending the series again gave %v, want a conflict", err)
+	}
+	r5, err := c.Apply(ctx, provider.Mutation{Op: "create", CalendarID: cal, After: a3, NewID: "chr02split", Zone: loc})
+	if err != nil {
+		t.Fatal(err)
 	}
 	old := r4.Objects[0]
 	occs, _ = calendar.Expand(&old.Events[0], []*calendar.Event{&old.Events[1]}, start, start.AddDate(1, 0, 0), loc)
 	if len(occs) != 8 { // 9 before 4 May, less the cancelled one
 		t.Fatalf("old series has %d occurrences", len(occs))
 	}
-	nw := r4.Objects[1].Events[0]
+	nw := r5.Objects[0].Events[0]
 	nocc, _ := calendar.Expand(&nw, nil, start, start.AddDate(0, 4, 0), loc)
 	if len(nocc) == 0 || !nocc[0].StartAt.Equal(occ3.Add(30*time.Minute)) || nw.Title != "Standup v2" {
 		t.Fatalf("new series: %+v %v", nw, nocc)

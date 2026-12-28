@@ -61,13 +61,7 @@ func TestUnfinishedChangeWithAnUnreadableCalendar(t *testing.T) {
 				}
 				a.reveal()
 				a.admin.Want(http.StatusOK, "POST", "/api/v1/proposals/"+id+"/retry", nil, nil)
-				// The change of a calendar that was not synchronized is
-				// refused by the provider when it is there already.
-				want := "applied"
-				if made && tc.provider == "CalDAV" {
-					want = "stale"
-				}
-				if p := a.stored(id); p.Status != want {
+				if p := a.stored(id); p.Status != "applied" {
 					t.Errorf("retried: %+v", p)
 				}
 				if n := strings.Count(a.state(), changed); n != 1 {

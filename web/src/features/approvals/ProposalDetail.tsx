@@ -175,7 +175,8 @@ export function ProposalDetail({ proposal: p, calendars, prefs, canReview, busy,
 function Outcome({ p, canReview, busy, onRetry }: { p: Proposal; canReview: boolean; busy: boolean; onRetry: () => void }) {
   const s = STATUSES[p.status]
   if (p.status === 'pending') return null
-  const tone = p.status === 'applied' ? 'success' : p.status === 'failed' ? 'danger' : p.status === 'stale' ? 'warning' : 'neutral'
+  // An applied change with a message is one that needs a look.
+  const tone = p.status === 'applied' && !p.last_error ? 'success' : p.status === 'failed' ? 'danger' : p.status === 'stale' || p.status === 'applied' ? 'warning' : 'neutral'
   return (
     <Notice tone={tone} className="flex flex-wrap items-start justify-between gap-3">
       <div className="min-w-0">

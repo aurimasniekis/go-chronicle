@@ -61,6 +61,10 @@ type Object struct {
 	// Events are the components: a single event, or a series master and
 	// its overrides, all with the same UID.
 	Events []calendar.Event
+	// EndedBy is the Mutation.NewID of the last change of Chronicle that ended
+	// the series before an occurrence, as the object itself says; "" when it
+	// says none. It is known only of an object just read from the provider.
+	EndedBy string
 }
 
 // SyncRequest asks for the changes of one calendar.
@@ -103,6 +107,8 @@ type Mutation struct {
 	// RecurrenceID selects one occurrence of a series (canonical key).
 	RecurrenceID string
 	// Scope is a calendar.Scope* constant for occurrences of a series.
+	// this_and_future is a scope of deletes only: it ends the series before
+	// the occurrence. To change those occurrences, a create follows it.
 	Scope string
 	// Before is the current state of what is changed: the series master
 	// for entire_series and this_and_future, the occurrence for
@@ -111,7 +117,8 @@ type Mutation struct {
 	// After is the wanted state. Nil for delete.
 	After *calendar.Event
 	// NewID is a stable ID for a created object, so a retried create
-	// finds what an earlier attempt made instead of making a second one.
+	// finds what an earlier attempt made instead of making a second one. A
+	// series that the change ends is marked with it (Object.EndedBy).
 	NewID string
 	// SendUpdates is none, all or external: who the provider e-mails.
 	SendUpdates string
@@ -130,6 +137,9 @@ type Result struct {
 	// Missing: the provider answered a delete that it does not find the
 	// object, which Deleted then names.
 	Missing bool
+	// GuestsMissing: the event the provider returned after a response lacks a
+	// guest it listed right before.
+	GuestsMissing bool
 	// UID and RecurrenceID name the component the change produced.
 	UID          string
 	RecurrenceID string
@@ -207,6 +217,10 @@ func (e *Error) Error() string {
 }
 
 func (e *Error) Unwrap() error { return e.Err }
+
+// ErrDeleted is in the chain of a create's conflict when an earlier attempt made
+// the object, it was deleted since, and the provider keeps its ID taken.
+var ErrDeleted = errors.New("the created object was deleted")
 
 // Errorf returns an Error of kind k.
 func Errorf(k ErrorKind, format string, args ...any) *Error {

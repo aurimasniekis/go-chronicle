@@ -279,31 +279,27 @@ func (s *series) master() (start time.Time, title string) {
 // time, moves the series by as much.
 func TestEntireSeriesMovedByAnOccurrence(t *testing.T) {
 	for provider := range providers {
-		for _, k := range seriesKinds {
-			for _, occ := range []struct {
-				name string
-				n    int
-			}{{"changed", 2}, {"after summer time", 3}} {
-				t.Run(provider+"/"+k.name+"/"+occ.name, func(t *testing.T) {
-					s := invited(t, provider, k, thirdMoved)
-					at := k.starts(t)[occ.n]
-					from := at
-					if occ.n == 2 {
-						from = k.moved(at)
-					}
-					later, step := from.Add(time.Hour), func(v time.Time) time.Time { return v.Add(time.Hour) }
-					start := map[string]any{"date_time": later.Format(time.RFC3339), "time_zone": k.zone}
-					if k.allDay {
-						later, step = from.AddDate(0, 0, 1), func(v time.Time) time.Time { return v.AddDate(0, 0, 1) }
-						start = map[string]any{"date": later.Format(time.DateOnly)}
-					}
-					s.apply(s.on("update", k.key(at), "entire_series", map[string]any{"start": start}))
-					got, title := s.master()
-					if want := step(k.starts(t)[0]); !got.Equal(want) || title != "Meeting" {
-						t.Errorf("the series starts %s as %q, want %s", got, title, want)
-					}
-				})
-			}
+		for _, p := range []pick{changedOne.of(zoned), changedOne.of(allDay), {zoned, "after summer time", 3}} {
+			t.Run(provider+"/"+p.String(), func(t *testing.T) {
+				k, occ := p.k, p
+				s := invited(t, provider, k, thirdMoved)
+				at := k.starts(t)[occ.n]
+				from := at
+				if occ.n == 2 {
+					from = k.moved(at)
+				}
+				later, step := from.Add(time.Hour), func(v time.Time) time.Time { return v.Add(time.Hour) }
+				start := map[string]any{"date_time": later.Format(time.RFC3339), "time_zone": k.zone}
+				if k.allDay {
+					later, step = from.AddDate(0, 0, 1), func(v time.Time) time.Time { return v.AddDate(0, 0, 1) }
+					start = map[string]any{"date": later.Format(time.DateOnly)}
+				}
+				s.apply(s.on("update", k.key(at), "entire_series", map[string]any{"start": start}))
+				got, title := s.master()
+				if want := step(k.starts(t)[0]); !got.Equal(want) || title != "Meeting" {
+					t.Errorf("the series starts %s as %q, want %s", got, title, want)
+				}
+			})
 		}
 	}
 }
@@ -312,7 +308,7 @@ func TestEntireSeriesMovedByAnOccurrence(t *testing.T) {
 // title and time, and what the update asks for.
 func TestUpdateFromAChangedOccurrenceOn(t *testing.T) {
 	for provider := range providers {
-		for _, k := range seriesKinds {
+		for _, k := range []kindOfSeries{zoned, allDay} {
 			t.Run(provider+"/"+k.name, func(t *testing.T) {
 				s := invited(t, provider, k, thirdMoved)
 				want := s.occurrences()

@@ -216,63 +216,83 @@ func lines(o []shown) string {
 	return b.String()
 }
 
-var named = []struct {
+// pick is a kind of series and which of its occurrences a change names. Every
+// set-up starts a server, so the tests take each kind and each occurrence, not
+// every pair of them.
+type pick struct {
+	k    kindOfSeries
 	name string
 	n    int
-}{{"first", 0}, {"middle", 1}, {"changed", 2}}
+}
+
+func (p pick) String() string { return p.k.name + "/" + p.name }
+
+var (
+	utc, zoned, allDay = seriesKinds[0], seriesKinds[1], seriesKinds[2]
+	first              = pick{utc, "first", 0}
+	middle             = pick{utc, "middle", 1}
+	changedOne         = pick{utc, "changed", 2}
+)
+
+func (p pick) of(k kindOfSeries) pick {
+	p.k = k
+	return p
+}
 
 // An answer to an invitation changes the owner's participation and nothing else:
 // the series keeps its times, its titles and its changed occurrences.
 func TestResponseChangesOnlyParticipation(t *testing.T) {
+	scopes := map[string][]pick{
+		"entire_series":   {first, middle, changedOne, changedOne.of(zoned), first.of(allDay)},
+		"this_occurrence": {middle, changedOne.of(zoned), first.of(allDay)},
+	}
 	for provider := range providers {
-		for _, k := range seriesKinds {
-			for _, scope := range []string{"entire_series", "this_occurrence"} {
-				for _, occ := range named {
-					t.Run(provider+"/"+k.name+"/"+scope+"/"+occ.name, func(t *testing.T) {
-						s := invited(t, provider, k, thirdMoved)
-						want := s.occurrences()
-						if len(want) != 4 {
-							t.Fatalf("set up %s", lines(want))
-						}
-						for i := range want {
-							// The changed occurrence has its own participation.
-							if scope == "this_occurrence" && i == occ.n || scope == "entire_series" && i != 2 {
-								want[i].Response = "accepted"
-							}
-						}
-						s.apply(s.on("respond", k.key(k.starts(t)[occ.n]), scope, nil))
-						wantOccurrences(t, s.occurrences(), want)
-					})
-				}
-			}
-			// From the first occurrence on is the entire series.
-			t.Run(provider+"/"+k.name+"/this_and_future/first", func(t *testing.T) {
-				s := invited(t, provider, k, noneChanged)
-				want := s.occurrences()
-				for i := range want {
-					want[i].Response = "accepted"
-				}
-				s.apply(s.on("respond", k.key(k.starts(t)[0]), "this_and_future", nil))
-				wantOccurrences(t, s.occurrences(), want)
-			})
-			// From a later one on, the series would have to be divided.
-			for _, occ := range named[1:] {
-				t.Run(provider+"/"+k.name+"/this_and_future/"+occ.name, func(t *testing.T) {
-					s := invited(t, provider, k, thirdMoved)
-					want, writes := s.occurrences(), s.writes()
-					c := s.on("respond", k.key(k.starts(t)[occ.n]), "this_and_future", nil)
-					by := s.agent()
-					for how, got := range map[string]response{"HTTP": s.http(by, c), "MCP": s.mcp(by, c)} {
-						if got.status == http.StatusOK || !strings.Contains(got.body, refusedFuture) {
-							t.Errorf("%s: %d %s", how, got.status, got.body)
+		for scope, picks := range scopes {
+			for _, p := range picks {
+				t.Run(provider+"/"+scope+"/"+p.String(), func(t *testing.T) {
+					s := invited(t, provider, p.k, thirdMoved)
+					want := s.occurrences()
+					if len(want) != 4 {
+						t.Fatalf("set up %s", lines(want))
+					}
+					for i := range want {
+						// The changed occurrence has its own participation.
+						if scope == "this_occurrence" && i == p.n || scope == "entire_series" && i != 2 {
+							want[i].Response = "accepted"
 						}
 					}
-					if s.writes() != writes || s.count("proposals") != 0 {
-						t.Error("stored or written")
-					}
+					s.apply(s.on("respond", p.k.key(p.k.starts(t)[p.n]), scope, nil))
 					wantOccurrences(t, s.occurrences(), want)
 				})
 			}
+		}
+		// From the first occurrence on is the entire series.
+		t.Run(provider+"/this_and_future/first", func(t *testing.T) {
+			s := invited(t, provider, zoned, noneChanged)
+			want := s.occurrences()
+			for i := range want {
+				want[i].Response = "accepted"
+			}
+			s.apply(s.on("respond", zoned.key(zoned.starts(t)[0]), "this_and_future", nil))
+			wantOccurrences(t, s.occurrences(), want)
+		})
+		// From a later one on, the series would have to be divided.
+		for _, p := range []pick{middle, changedOne.of(allDay)} {
+			t.Run(provider+"/this_and_future/"+p.String(), func(t *testing.T) {
+				s := invited(t, provider, p.k, thirdMoved)
+				want, writes := s.occurrences(), s.writes()
+				c := s.on("respond", p.k.key(p.k.starts(t)[p.n]), "this_and_future", nil)
+				by := s.agent()
+				for how, got := range map[string]response{"HTTP": s.http(by, c), "MCP": s.mcp(by, c)} {
+					if got.status == http.StatusOK || !strings.Contains(got.body, refusedFuture) {
+						t.Errorf("%s: %d %s", how, got.status, got.body)
+					}
+				}
+				if s.writes() != writes || s.count("proposals") != 0 {
+					t.Error("stored or written")
+				}
+				wantOccurrences(t, s.occurrences(), want)
+			})
 		}
 	}
 }
@@ -316,58 +336,57 @@ func TestStoredResponseFromAnOccurrenceOn(t *testing.T) {
 // fields of the series; a delete removes all of it.
 func TestEntireSeriesByAnOccurrence(t *testing.T) {
 	for provider := range providers {
-		for _, k := range seriesKinds {
-			for _, occ := range named {
-				at := func(t *testing.T) string { return k.key(k.starts(t)[occ.n]) }
-				t.Run(provider+"/"+k.name+"/description/"+occ.name, func(t *testing.T) {
-					s := invited(t, provider, k, thirdMoved)
-					want := s.occurrences()
-					for i := range want {
-						if i != 2 {
-							want[i].Description = "Notes"
-						}
+		for _, p := range []pick{first, changedOne.of(zoned), middle.of(allDay)} {
+			t.Run(provider+"/description/"+p.String(), func(t *testing.T) {
+				s := invited(t, provider, p.k, thirdMoved)
+				want := s.occurrences()
+				for i := range want {
+					if i != 2 {
+						want[i].Description = "Notes"
 					}
-					s.apply(s.on("update", at(t), "entire_series", map[string]any{"description": "Notes"}))
-					wantOccurrences(t, s.occurrences(), want)
-				})
-				t.Run(provider+"/"+k.name+"/delete/"+occ.name, func(t *testing.T) {
-					s := invited(t, provider, k, thirdMoved)
-					s.apply(s.on("delete", at(t), "entire_series", nil))
-					// The fake Google keeps the changed occurrence of a deleted series.
-					if got := s.occurrences(); len(got) != 0 && (provider != "Google" || len(got) != 1) {
-						t.Errorf("the calendar holds\n%s", lines(got))
-					}
-				})
-				if occ.n == 2 {
-					continue
 				}
-				// A new time of an occurrence moves the series by as much.
-				t.Run(provider+"/"+k.name+"/time/"+occ.name, func(t *testing.T) {
-					s := invited(t, provider, k, noneChanged)
-					later := func(at time.Time) time.Time {
-						if k.allDay {
-							return at.AddDate(0, 0, 1)
+				s.apply(s.on("update", p.k.key(p.k.starts(t)[p.n]), "entire_series", map[string]any{"description": "Notes"}))
+				wantOccurrences(t, s.occurrences(), want)
+			})
+		}
+		for _, p := range []pick{first, changedOne} {
+			t.Run(provider+"/delete/"+p.String(), func(t *testing.T) {
+				s := invited(t, provider, p.k, thirdMoved)
+				s.apply(s.on("delete", p.k.key(p.k.starts(t)[p.n]), "entire_series", nil))
+				// The fake Google keeps the changed occurrence of a deleted series.
+				if got := s.occurrences(); len(got) != 0 && (provider != "Google" || len(got) != 1) {
+					t.Errorf("the calendar holds\n%s", lines(got))
+				}
+			})
+		}
+		// A new time of an occurrence moves the series by as much.
+		for _, p := range []pick{first, middle.of(zoned), middle.of(allDay)} {
+			t.Run(provider+"/time/"+p.String(), func(t *testing.T) {
+				k := p.k
+				s := invited(t, provider, k, noneChanged)
+				later := func(at time.Time) time.Time {
+					if k.allDay {
+						return at.AddDate(0, 0, 1)
+					}
+					return at.Add(time.Hour)
+				}
+				want := s.occurrences()
+				for i := range want {
+					for _, v := range []*string{&want[i].Start, &want[i].End} {
+						at, err := time.Parse(time.RFC3339, *v)
+						if err != nil {
+							t.Fatal(err)
 						}
-						return at.Add(time.Hour)
+						*v = later(at).Format(time.RFC3339)
 					}
-					want := s.occurrences()
-					for i := range want {
-						for _, v := range []*string{&want[i].Start, &want[i].End} {
-							at, err := time.Parse(time.RFC3339, *v)
-							if err != nil {
-								t.Fatal(err)
-							}
-							*v = later(at).Format(time.RFC3339)
-						}
-					}
-					start := map[string]any{"date": later(k.starts(t)[occ.n]).Format(time.DateOnly)}
-					if !k.allDay {
-						start = map[string]any{"date_time": later(k.starts(t)[occ.n]).Format(time.RFC3339), "time_zone": k.zone}
-					}
-					s.apply(s.on("update", at(t), "entire_series", map[string]any{"start": start}))
-					wantOccurrences(t, s.occurrences(), want)
-				})
-			}
+				}
+				start := map[string]any{"date": later(k.starts(t)[p.n]).Format(time.DateOnly)}
+				if !k.allDay {
+					start = map[string]any{"date_time": later(k.starts(t)[p.n]).Format(time.RFC3339), "time_zone": k.zone}
+				}
+				s.apply(s.on("update", k.key(k.starts(t)[p.n]), "entire_series", map[string]any{"start": start}))
+				wantOccurrences(t, s.occurrences(), want)
+			})
 		}
 	}
 }

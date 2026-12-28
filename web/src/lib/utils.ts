@@ -13,3 +13,8 @@ const twMerge = extendTailwindMerge({
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
 }
+
+/** idFrom is v when it has the shape of an ID, so that other text from an address is not shown. */
+export function idFrom(v: unknown): string | undefined {
+  return typeof v === 'string' && /^[\w-]{1,64}$/.test(v) ? v : undefined
+}

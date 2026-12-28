@@ -212,14 +212,23 @@ callback and TerraLink. At that moment:
   the scope of an API token.
 
 Otherwise the request is refused with `401`, or `403` when only the permission
-is missing. Nothing is stored, no new secret is returned, and nothing is sent
-to a calendar provider or a webhook. The audit log records `change.refused`
-(outcome denied) with the change, the permissions it needs and the reason:
-`session_ended`, `token_ended`, `account_disabled` or `permission_missing`.
+is missing; the Google callback, which a browser opens, redirects to the
+calendars page and says why there. Nothing is stored, no new secret is
+returned, and nothing is sent to a calendar provider or a webhook. The audit log
+records `change.refused` (outcome denied) with the change, the permissions it
+needs and the reason: `session_ended`, `token_ended`, `account_disabled` or
+`permission_missing`.
+
+A request whose session is renewed while it runs is refused in the same way,
+and can be sent again. For the Google callback, connect the account again. Each
+write is confirmed by itself, so a request with several writes can keep an
+earlier one. Connecting a CalDAV account, changing its password and refreshing
+an account's calendars contact the provider before the write.
 
 Every TerraLink operation is also confirmed in the same way once the request
 has arrived, before it looks anything up, and is refused with the same
-statuses. A refused read isn't recorded in the audit log. A refused operation
+statuses. A settings section name that doesn't exist is answered before the
+caller is confirmed. A refused read isn't recorded in the audit log. A refused operation
 that manages something is recorded as `change.refused`, with the change
 `terralink.request`. The import of a settings section that still has its
 defaults stores them, and that write is confirmed as any other.
@@ -286,9 +295,13 @@ or token expires.
   `X-CSRF-Token` header; requests authenticated with a bearer token carry no
   cookie and need neither (go-x `webapi.Browser`).
 - The Google OAuth `state` is bound to the user and session that started
-  the flow and is single-use (`internal/connector/connector.go`). The code is
-  exchanged with the client recorded in that state, never with a client named
-  in the callback URL.
+  the flow and is single-use (`internal/connector/connector.go`). A callback
+  with an error from Google uses it up too; a callback in another session
+  doesn't. The code is exchanged with the client recorded in that state, never
+  with a client named in the callback URL.
+- A callback that doesn't connect passes a code of a fixed list to the calendars
+  page (`google_error`), never text from the request. The web app has the
+  sentences and shows a general one for a code it doesn't know.
 - Security headers on every response (`httpmw.SecurityHeaders`); the web
   interface sends a nonce-based Content-Security-Policy without
   `unsafe-eval` (`internal/webui/webui.go`).

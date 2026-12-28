@@ -261,7 +261,11 @@ func (c *Catalog) Accounts(ctx context.Context) ([]Account, error) {
 
 // Account reads an account by ID or slug.
 func (c *Catalog) Account(ctx context.Context, ref string) (Account, error) {
-	a, err := scanAccount(c.st.Read().QueryRowContext(ctx, `SELECT `+accountCols+` FROM accounts a WHERE a.id = ? OR a.slug = ?`, ref, ref))
+	return c.account(ctx, c.st.Read(), ref)
+}
+
+func (c *Catalog) account(ctx context.Context, q settings.Querier, ref string) (Account, error) {
+	a, err := scanAccount(q.QueryRowContext(ctx, `SELECT `+accountCols+` FROM accounts a WHERE a.id = ? OR a.slug = ?`, ref, ref))
 	if errors.Is(err, sql.ErrNoRows) {
 		return a, apperr.New(apperr.CodeNotFound, "account %q not found", ref)
 	}
@@ -493,6 +497,7 @@ func (c *Catalog) UpdateAccount(ctx context.Context, id string, in AccountUpdate
 	if err := v.Err(); err != nil {
 		return cur, err
 	}
+	var next Account
 	err = c.st.Tx(ctx, "account.update", func(tx *sqlitedb.Tx) error {
 		cfg := cur.Config
 		if in.Config != nil {
@@ -520,12 +525,17 @@ func (c *Catalog) UpdateAccount(ctx context.Context, id string, in AccountUpdate
 			details["credentials"] = "replaced"
 		}
 		c.changed(tx, cur.ID)
-		return c.st.Record(ctx, tx, store.Change{Kind: "account", Action: "update", ID: cur.ID, Name: in.Name, Version: cur.Version + 1, Details: details})
+		if err := c.st.Record(ctx, tx, store.Change{Kind: "account", Action: "update", ID: cur.ID, Name: in.Name, Version: cur.Version + 1, Details: details}); err != nil {
+			return err
+		}
+		// Read here: a failing read can't turn a stored change into an error.
+		next, err = c.account(ctx, tx, cur.ID)
+		return err
 	})
 	if err != nil {
 		return cur, err
 	}
-	return c.Account(ctx, cur.ID)
+	return next, nil
 }
 
 // SetAccountStatus records the health of an account. It is not audited:
@@ -638,30 +648,40 @@ type CalendarFilter struct {
 	IDs    []string
 }
 
+// reader reads rows: the database, or a transaction.
+type reader interface {
+	settings.Querier
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}
+
 // Calendars lists calendars.
 func (c *Catalog) Calendars(ctx context.Context, f CalendarFilter) ([]Calendar, error) {
-	q := `SELECT ` + calendarCols + calendarFrom + ` WHERE 1 = 1`
+	return c.calendars(ctx, c.st.Read(), f)
+}
+
+func (c *Catalog) calendars(ctx context.Context, q reader, f CalendarFilter) ([]Calendar, error) {
+	query := `SELECT ` + calendarCols + calendarFrom + ` WHERE 1 = 1`
 	var args []any
 	if f.AccountID != "" {
-		q += ` AND c.account_id = ?`
+		query += ` AND c.account_id = ?`
 		args = append(args, f.AccountID)
 	}
 	if f.Active {
-		q += ` AND c.sync_enabled = 1 AND c.removed = 0 AND a.enabled = 1`
+		query += ` AND c.sync_enabled = 1 AND c.removed = 0 AND a.enabled = 1`
 	}
 	if len(f.IDs) > 0 {
-		q += ` AND c.id IN (` + strings.TrimSuffix(strings.Repeat("?,", len(f.IDs)), ",") + `)`
+		query += ` AND c.id IN (` + strings.TrimSuffix(strings.Repeat("?,", len(f.IDs)), ",") + `)`
 		for _, id := range f.IDs {
 			args = append(args, id)
 		}
 	}
-	q += ` ORDER BY a.name, c.is_primary DESC, COALESCE(NULLIF(c.display_name, ''), c.provider_name), c.id`
-	rows, err := c.st.Read().QueryContext(ctx, q, args...)
+	query += ` ORDER BY a.name, c.is_primary DESC, COALESCE(NULLIF(c.display_name, ''), c.provider_name), c.id`
+	rows, err := q.QueryContext(ctx, query, args...)
 	list, err := store.Collect(rows, err, func(r *sql.Rows) (Calendar, error) { return scanCalendar(r) })
 	if err != nil {
 		return nil, err
 	}
-	stale, err := staleAfter(ctx, c.st.Read())
+	stale, err := staleAfter(ctx, q)
 	if err != nil {
 		return nil, err
 	}
@@ -876,6 +896,7 @@ func (c *Catalog) UpdateCalendar(ctx context.Context, ref string, in CalendarUpd
 	if err := in.Validate(); err != nil {
 		return cur, err
 	}
+	var next Calendar
 	err = c.st.Tx(ctx, "calendar.update", func(tx *sqlitedb.Tx) error {
 		var taken int
 		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM calendars WHERE alias = ? AND id != ?`, in.Alias, cur.ID).Scan(&taken); err != nil {
@@ -925,12 +946,16 @@ func (c *Catalog) UpdateCalendar(ctx context.Context, ref string, in CalendarUpd
 			details["sync_enabled"] = in.SyncEnabled
 		}
 		c.changed(tx, cur.AccountID)
-		return c.st.Record(ctx, tx, store.Change{Kind: "calendar", Action: "update", ID: cur.ID, Name: in.Alias, Version: cur.Version + 1, Details: details})
+		if err := c.st.Record(ctx, tx, store.Change{Kind: "calendar", Action: "update", ID: cur.ID, Name: in.Alias, Version: cur.Version + 1, Details: details}); err != nil {
+			return err
+		}
+		next, err = c.CalendarTx(ctx, tx, cur.ID)
+		return err
 	})
 	if err != nil {
 		return cur, err
 	}
-	return c.Calendar(ctx, cur.ID)
+	return next, nil
 }
 
 // AccountPolicy is the MCP policy and restrictions of every calendar of an
@@ -980,6 +1005,10 @@ func (c *Catalog) UpdateAccountPolicy(ctx context.Context, ref string, in Accoun
 	if err != nil {
 		return cur, nil, err
 	}
+	var (
+		acc   Account
+		after []Calendar
+	)
 	err = c.st.Tx(ctx, "account.policy", func(tx *sqlitedb.Tx) error {
 		restr, _ := json.Marshal(in.Restrictions)
 		ok, err := store.Changed(ctx, tx, `UPDATE accounts SET policy = ?, restrictions = ?, updated_at = ?, version = version + 1 WHERE id = ? AND version = ?`,
@@ -998,12 +1027,15 @@ func (c *Catalog) UpdateAccountPolicy(ctx context.Context, ref string, in Accoun
 			details["restrictions"] = in.Restrictions
 		}
 		c.changed(tx, cur.ID)
-		return c.st.Record(ctx, tx, store.Change{Kind: "account", Action: "policy", ID: cur.ID, Name: cur.Name, Version: cur.Version + 1, Details: details})
+		if err := c.st.Record(ctx, tx, store.Change{Kind: "account", Action: "policy", ID: cur.ID, Name: cur.Name, Version: cur.Version + 1, Details: details}); err != nil {
+			return err
+		}
+		if after, err = c.calendars(ctx, tx, CalendarFilter{AccountID: cur.ID}); err != nil {
+			return err
+		}
+		acc, err = c.account(ctx, tx, cur.ID)
+		return err
 	})
-	if err != nil {
-		return cur, nil, err
-	}
-	after, err := c.Calendars(ctx, CalendarFilter{AccountID: cur.ID})
 	if err != nil {
 		return cur, nil, err
 	}
@@ -1017,8 +1049,7 @@ func (c *Catalog) UpdateAccountPolicy(ctx context.Context, ref string, in Accoun
 			changed = append(changed, PolicyChange{Calendar: cal, From: from})
 		}
 	}
-	acc, err := c.Account(ctx, cur.ID)
-	return acc, changed, err
+	return acc, changed, nil
 }
 
 func jsonEqual(a, b any) bool {

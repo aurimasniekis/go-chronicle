@@ -373,58 +373,24 @@ func (s *series) lookAtWaiting(id string) {
 	}
 }
 
-// master is the stored start of the series and its title.
-func (s *series) master() (start time.Time, title string) {
-	s.t.Helper()
-	s.sync(0)
-	var data string
-	if err := s.Store.Read().QueryRowContext(s.t.Context(), `SELECT data FROM calendar_events WHERE id = ?`, s.event).Scan(&data); err != nil {
-		s.t.Fatal(err)
-	}
-	var ev struct {
-		Title string
-		Start struct {
-			Date     string
-			DateTime time.Time `json:"date_time"`
-		}
-	}
-	if err := json.Unmarshal([]byte(data), &ev); err != nil {
-		s.t.Fatal(err)
-	}
-	if ev.Start.Date != "" {
-		at, err := time.Parse(time.DateOnly, ev.Start.Date)
-		if err != nil {
-			s.t.Fatal(err)
-		}
-		return at, ev.Title
-	}
-	return ev.Start.DateTime, ev.Title
-}
-
-// A new time of a changed occurrence, or of one after the change to summer
-// time, moves the series by as much.
+// A new time of the entire series is refused while one of its occurrences is
+// changed, whichever occurrence the update names.
 func TestEntireSeriesMovedByAnOccurrence(t *testing.T) {
 	for provider := range providers {
-		for _, p := range []pick{changedOne.of(zoned), changedOne.of(allDay), {zoned, "after summer time", 3}} {
+		for _, p := range []pick{changedOne.of(zoned), changedOne.of(allDay), afterSummerTime} {
 			t.Run(provider+"/"+p.String(), func(t *testing.T) {
-				k, occ := p.k, p
+				k := p.k
 				s := invited(t, provider, k, thirdMoved)
-				at := k.starts(t)[occ.n]
+				at := k.starts(t)[p.n]
 				from := at
-				if occ.n == 2 {
+				if p.n == 2 {
 					from = k.moved(at)
 				}
-				later, step := from.Add(time.Hour), func(v time.Time) time.Time { return v.Add(time.Hour) }
-				start := map[string]any{"date_time": later.Format(time.RFC3339), "time_zone": k.zone}
+				start := map[string]any{"date_time": from.Add(time.Hour).Format(time.RFC3339), "time_zone": k.zone}
 				if k.allDay {
-					later, step = from.AddDate(0, 0, 1), func(v time.Time) time.Time { return v.AddDate(0, 0, 1) }
-					start = map[string]any{"date": later.Format(time.DateOnly)}
+					start = map[string]any{"date": from.AddDate(0, 0, 1).Format(time.DateOnly)}
 				}
-				s.apply(s.on("update", k.key(at), "entire_series", map[string]any{"start": start}))
-				got, title := s.master()
-				if want := step(k.starts(t)[0]); !got.Equal(want) || title != "Meeting" {
-					t.Errorf("the series starts %s as %q, want %s", got, title, want)
-				}
+				s.refused(s.on("update", k.key(at), "entire_series", map[string]any{"start": start}), occurrenceMoves)
 			})
 		}
 	}

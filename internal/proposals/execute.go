@@ -137,6 +137,12 @@ func (s *Service) executeLocked(ctx context.Context, id string, found held) (Pro
 	if reason := s.outdated(ctx, p, pl); reason != "" {
 		return s.abandon(ctx, p, Stale, reason, found)
 	}
+	if err := s.keepsOccurrences(ctx, p.Operation, pl); err != nil {
+		if apperr.CodeOf(err) != apperr.CodeInvalid {
+			return p, err
+		}
+		return s.abandon(ctx, p, Failed, err.Error(), found)
+	}
 	if dividesByResponse(p.Operation, pl) {
 		// Stored before such a response was refused.
 		return s.abandon(ctx, p, Failed, errRespondFuture.Message, found)

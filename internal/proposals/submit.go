@@ -405,6 +405,9 @@ func (s *Service) plan(ctx context.Context, req Request, proposed *calendar.Even
 		if pl.scope != "" {
 			return nil, apperr.New(apperr.CodeInvalid, "recurring events cannot be moved to another calendar")
 		}
+		if err := pl.movable(); err != nil {
+			return nil, err
+		}
 	case OpRespond:
 		after := pl.shown.Clone()
 		found := false
@@ -455,6 +458,56 @@ func (s *Service) plan(ctx context.Context, req Request, proposed *calendar.Even
 		return nil, apperr.New(apperr.CodeInvalid, "unknown operation %q", req.Operation)
 	}
 	return pl, pl.times(loc)
+}
+
+// movable refuses to move an event that does not repeat when the move would lose
+// or double something: the copy is made of the event alone, and the original is
+// deleted with all that its object holds. Google takes no video-call link from
+// outside, so a copy there would be without it.
+func (pl *plan) movable() error {
+	switch {
+	case pl.recurrenceID != "":
+		return apperr.New(apperr.CodeInvalid, "the event does not repeat: to move it, name it without an occurrence")
+	case len(pl.object.Events) > 1:
+		return apperr.New(apperr.CodeInvalid, "an event with changed occurrences cannot be moved to another calendar: they would be lost")
+	case pl.after.Status == calendar.StatusCancelled && pl.target.Provider == provider.Google:
+		return apperr.New(apperr.CodeInvalid, "a cancelled event cannot be moved to a Google calendar: Google treats cancelled events as deleted")
+	case pl.after.Conference != nil && pl.after.Conference.URL != "" && pl.target.Provider == provider.Google:
+		return apperr.New(apperr.CodeInvalid, "an event with a video-call link cannot be moved to a Google calendar: Chronicle cannot hand the link over to Google. Move it in the calendar app instead")
+	}
+	return nil
+}
+
+// keepsOccurrences refuses an update of an entire series that moves or removes
+// the original start of a changed or cancelled occurrence, as stored now. The
+// changed one would show beside the series, and the cancelled one come back.
+func (s *Service) keepsOccurrences(ctx context.Context, op string, pl *plan) error {
+	if op != OpUpdate || pl.scope != calendar.ScopeEntireSeries {
+		return nil
+	}
+	changed, err := s.agenda.Changed(ctx, *pl.rec)
+	if err != nil {
+		return err
+	}
+	// The zone that the stored occurrences are worked out in.
+	loc := pl.cal.Location(time.UTC)
+	key, err := calendar.MovedException(pl.before, pl.after, changed, loc)
+	if err != nil {
+		return apperr.New(apperr.CodeInvalid, "recurrence: %v", err)
+	}
+	if key == "" {
+		return nil
+	}
+	at, err := calendar.ParseRecurrenceKey(key)
+	if err != nil {
+		return err
+	}
+	date := at.Instant(loc).In(loc).Format("2006-01-02 15:04 MST")
+	if at.IsDate() {
+		date = at.Instant(loc).Format(calendar.DateLayout)
+	}
+	return apperr.New(apperr.CodeInvalid, "the occurrence of %s was changed or cancelled on its own, and this update of the series would move or remove its original date: "+
+		"it could show twice or come back. Make the change in the calendar app, or use this_and_future from an occurrence after every changed or cancelled one", date)
 }
 
 // seriesFrom is the series as it continues from the occurrence with the
@@ -798,6 +851,9 @@ func (s *Service) Submit(ctx context.Context, sub Submission) (Proposal, error) 
 		if err := validateEvent(pl.after, pl.shown, pl.before); err != nil {
 			return Proposal{}, err
 		}
+	}
+	if err := s.keepsOccurrences(ctx, req.Operation, pl); err != nil {
+		return Proposal{}, err
 	}
 	conflicts, err := s.conflicts(ctx, pl)
 	if err != nil {

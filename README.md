@@ -206,7 +206,7 @@ Not verified:
 
 By design or not yet done (see [the implementation plan](docs/implementation-plan.md#remaining)):
 
-- Moves between calendars are a create and a delete; recurring events cannot be moved between calendars.
+- Moves between calendars are a create and a delete; recurring events cannot be moved between calendars, nor cancelled events to Google.
 - CalDAV scheduling (iTIP/iMIP) is not implemented: attendee changes do not send invitations on CalDAV.
 - Rate limits are in memory and reset at restart.
 - Back up with `chronicle backup`, which runs while the server does. Keep the master key separately: the copy does not contain it ([backup](docs/backup.md)).

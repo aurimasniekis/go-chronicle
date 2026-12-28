@@ -203,7 +203,45 @@ is added once.
 
 Without a recurrence key in the ref, a change to a series is `entire_series`.
 `update_event` with `recurrence` is only meaningful with `entire_series`.
-Recurring events cannot be moved to another calendar.
+
+An update of the entire series is refused when it would move or remove the
+original start of a changed or cancelled occurrence: a new start, time zone,
+all-day or recurrence rule, or a rule without the `EXDATE` of a cancelled one.
+The changed occurrence could show beside the series on the same date, and the
+cancelled one come back. Make such a change in the calendar app, or use
+`this_and_future` from an occurrence after every changed or cancelled one.
+Chronicle checks what it has stored, when the update is asked for or edited and
+again right before it is written. A new title, place, guest list or end leaves
+the original starts as they are and is not refused.
+
+### Moving to another calendar
+
+A move copies the event and then deletes the original. The copy is made of what
+Chronicle models: title, description, location, start and end, status,
+visibility, transparency, guests with their responses, and reminders. Nobody is told
+about the copy. With `send_updates` `all` (which needs `allow_invitations`, off by
+default), Google is asked to tell the guests that the original was removed;
+otherwise guests are not notified. A copy in a CalDAV calendar also keeps the link
+and name of a video call.
+
+Everything else stays behind and goes with the original: attachments,
+categories, comments, properties that Chronicle does not know, and the phone
+number and ID of a video call. A CalDAV alarm that is set for a fixed time,
+counted from the end, or due after the start is not copied either. An event with
+a Google calendar's default reminders arrives in a CalDAV calendar without
+reminders.
+
+These moves are refused before anything is written, and the original stays:
+
+- recurring events and single occurrences;
+- an event stored together with changed occurrences although it has no recurrence
+  rule (CalDAV);
+- to a Google calendar, a cancelled event: Google treats cancelled events as
+  deleted. Another CalDAV calendar takes it, still cancelled;
+- to a Google calendar, an event with a video-call link, from CalDAV or from
+  another Google calendar: Chronicle cannot hand the link over to Google. Move it
+  in the calendar app. A link that is only written in the description or
+  location is text and moves with it.
 
 ### Splitting a series
 

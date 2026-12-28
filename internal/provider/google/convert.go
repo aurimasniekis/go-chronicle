@@ -278,6 +278,11 @@ func remindersTo(r *calendar.Reminders) *gcal.EventReminders {
 	return g
 }
 
+// errCancelled refuses to write an event as cancelled, which would delete it.
+func errCancelled() error {
+	return provider.Errorf(provider.KindUnsupported, "Google treats cancelled events as deleted, so an event cannot be written as cancelled")
+}
+
 // patchOf returns the partial event that turns before into after: only
 // changed fields are sent, so what Chronicle does not model (attachments,
 // extended properties, guest permissions) stays as it is. A change Google
@@ -312,6 +317,9 @@ func patchOf(before, after *calendar.Event, def *time.Location, requestID string
 		case calendar.FieldStart, calendar.FieldEnd:
 			p.Start, p.End = toDateTime(after.Start, def), toDateTime(after.End, def)
 		case calendar.FieldStatus:
+			if after.Status == calendar.StatusCancelled {
+				return nil, errCancelled()
+			}
 			p.Status = after.Status
 		case calendar.FieldAttendees:
 			p.Attendees = attendeesTo(after.Attendees)

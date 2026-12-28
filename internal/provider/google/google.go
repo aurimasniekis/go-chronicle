@@ -272,6 +272,9 @@ func (c *Client) Apply(ctx context.Context, m provider.Mutation) (provider.Resul
 }
 
 func (c *Client) create(ctx context.Context, m provider.Mutation) (provider.Result, error) {
+	if m.After.Status == calendar.StatusCancelled {
+		return provider.Result{}, errCancelled()
+	}
 	g := fullEvent(m.After, m.Zone)
 	if validID(m.NewID) {
 		g.Id = m.NewID

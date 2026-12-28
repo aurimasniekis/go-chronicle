@@ -213,6 +213,16 @@ func (a *Agenda) Override(ctx context.Context, master EventRecord, recurrenceID 
 	return &r, err
 }
 
+// Changed lists the recurrence keys of the occurrences of a series that are
+// stored on their own, changed or cancelled. Google may give a cancelled one no
+// UID, but its ID is that of the series and the recurrence key.
+func (a *Agenda) Changed(ctx context.Context, master EventRecord) ([]string, error) {
+	rows, err := a.st.Read().QueryContext(ctx, `SELECT recurrence_id FROM calendar_events WHERE calendar_id = ? AND recurrence_id != ''
+		AND (uid = ? OR provider_id = ? || '_' || recurrence_id) ORDER BY recurrence_id`,
+		master.CalendarID, master.Event.UID, master.Event.ProviderID)
+	return store.Collect(rows, err, func(r *sql.Rows) (key string, err error) { return key, r.Scan(&key) })
+}
+
 // Occurrence reads one occurrence by reference.
 func (a *Agenda) Occurrence(ctx context.Context, ref string) (Occurrence, error) {
 	eventID, rid := ParseRef(ref)

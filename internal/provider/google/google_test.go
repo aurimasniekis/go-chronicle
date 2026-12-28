@@ -299,6 +299,31 @@ func TestLocateNeedsAReadableCalendar(t *testing.T) {
 	}
 }
 
+// Google takes a cancelled event as deleted, so none is written as cancelled.
+func TestNoEventIsWrittenAsCancelled(t *testing.T) {
+	f, c := newFake(t)
+	at := time.Date(2026, 3, 12, 10, 0, 0, 0, time.UTC)
+	f.put("one", map[string]any{"summary": "One", "start": timed(at), "end": timed(at.Add(time.Hour))})
+	now, err := c.Get(t.Context(), "primary", "one")
+	if err != nil {
+		t.Fatal(err)
+	}
+	version, after := f.version, now.Events[0].Clone()
+	after.Status = calendar.StatusCancelled
+	for _, m := range []provider.Mutation{
+		{Op: "create", After: after, NewID: "chr0123456789abcdef"},
+		{Op: "update", Target: now, Before: &now.Events[0], After: after},
+	} {
+		m.CalendarID, m.Zone = "primary", time.UTC
+		if _, err := c.Apply(t.Context(), m); provider.KindOf(err) != provider.KindUnsupported || provider.IsUncertain(err) {
+			t.Errorf("%s: %v", m.Op, err)
+		}
+	}
+	if f.version != version || len(f.events) != 1 {
+		t.Errorf("Google holds %v", f.events)
+	}
+}
+
 func TestUpdateSendsOnlyChangesWithIfMatch(t *testing.T) {
 	f, c := newFake(t)
 	start := time.Date(2026, 3, 12, 10, 0, 0, 0, time.UTC)

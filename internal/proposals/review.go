@@ -91,6 +91,9 @@ func (s *Service) storeEdit(ctx context.Context, tx *sqlitedb.Tx, p Proposal, ed
 	if err := validateEvent(pl.after, pl.shown, pl.before); err != nil {
 		return err
 	}
+	if err := s.keepsOccurrences(ctx, p.Operation, pl); err != nil {
+		return err
+	}
 	conflicts, err := s.conflicts(ctx, pl)
 	if err != nil {
 		return err

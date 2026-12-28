@@ -1,6 +1,7 @@
 import { vi } from 'vitest'
 
-type Handler = (r: { path: string; body: unknown; ifMatch: string | undefined }) => { status?: number; body?: unknown; etag?: string }
+type Reply = { status?: number; body?: unknown; etag?: string }
+type Handler = (r: { path: string; body: unknown; ifMatch: string | undefined }) => Reply | Promise<Reply>
 
 /** fakeServer answers fetch from routes named "METHOD /path" below /api/v1; anything else is an empty list. */
 export function fakeServer(routes: Record<string, Handler>) {
@@ -13,11 +14,20 @@ export function fakeServer(routes: Record<string, Handler>) {
       const ifMatch = (init.headers as Record<string, string>)['If-Match']
       const body = init.body ? (JSON.parse(init.body as string) as unknown) : undefined
       if (init.method !== 'GET') sent.push({ route, body, ifMatch })
-      const r = routes[route]?.({ path, body, ifMatch }) ?? { body: { items: [] } }
+      const r: Reply = (await routes[route]?.({ path, body, ifMatch })) ?? { body: { items: [] } }
       return new Response(JSON.stringify(r.body), { status: r.status ?? 200, headers: r.etag ? { ETag: r.etag } : {} })
     }),
   )
   return sent
+}
+
+/** held is a gate for answers that come late: a route awaits `wait`, the test calls `release`. */
+export function held() {
+  let release = () => {}
+  const wait = new Promise<void>((done) => {
+    release = done
+  })
+  return { wait, release }
 }
 
 /** refused is the answer to an update that names an old version. */

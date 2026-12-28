@@ -16,6 +16,13 @@ generated from Conventional Commits by the release workflow.
 
 ### Changed
 
+- The MCP policy of an account and the calendars of an MCP client are saved against the version you started editing.
+  When a newer one arrives, what you chose stays on screen until you reload.
+- The calendars form of an MCP client keeps unsaved choices while its sheet is open, and starts anew for another
+  client.
+- Editing an MCP client token sends only what you changed.
+- On Approvals, the proposal shown stays selected when new ones arrive, a decision applies to the proposal and version
+  you see, and the page moves on to the next one only if you still look at the decided one.
 - Disabling or deleting an account, or resetting its password or two-factor as an administrator, revokes its API tokens
   for good. People who change their own password keep their tokens.
 - Disabling or deleting an account turns off the MCP clients and webhooks it created. They stay off when the account is
@@ -89,13 +96,6 @@ generated from Conventional Commits by the release workflow.
 - Issuing, renaming, expiring or revoking an MCP client token, and deleting a client, takes effect only together with
   its audit entry; if the entry cannot be written, the request fails and changes nothing.
 
-### Fixed
-
-- Saving the MCP policy of an account or the calendars of an MCP client is refused when the record changed after you
-  started editing. What you chose stays on screen until you reload.
-- Choosing another MCP client starts its calendars form anew.
-- On Approvals, the proposal shown stays selected when new ones arrive, and a decision applies to the proposal and
-  version you saw.
 
 ## [0.2.1] - 2026-12-26
 

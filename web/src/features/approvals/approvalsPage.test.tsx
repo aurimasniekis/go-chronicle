@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { shortcuts } from '@/lib/shortcuts'
 import { sessionQuery } from '@/lib/session'
-import { fakeServer, refused } from '@/test/server'
+import { fakeServer, held, refused } from '@/test/server'
 import { ApprovalsPage, type ApprovalsSearch } from './ApprovalsPage'
 
 const at = '2026-03-04T12:00:00Z'
@@ -13,10 +13,11 @@ const event = (title: string) => ({ title, start: { date_time: at, time_zone: 'U
 const proposal = (n: number, title: string) => ({ id: `p${n}`, number: n, title, status: 'pending', operation: 'create', calendar: 'work', calendar_id: 'c1', requester: { name: 'assistant' }, effective_access: 'approval_required', created_at: at, proposed: event(title), version: 1 })
 
 /** A server whose queue lists the newest proposal first, on a wide screen. */
-function start() {
+function start({ late }: { late?: Promise<void> } = {}) {
   const queue = [proposal(1, 'Lunch')]
   const view = (p: (typeof queue)[number]) => ({ body: p, etag: `"${p.id}-${p.version}"` })
-  const decision = (p: string, status: string) => ({ ifMatch }: { ifMatch?: string }) => {
+  const decision = (p: string, status: string) => async ({ ifMatch }: { ifMatch?: string }) => {
+    await late
     const found = queue.find((x) => x.id === p)!
     if (ifMatch !== view(found).etag) return refused
     Object.assign(found, { status, version: found.version + 1 })
@@ -25,7 +26,7 @@ function start() {
   const routes: Parameters<typeof fakeServer>[0] = {
     'GET /proposals': () => ({ body: { items: queue.filter((p) => p.status === 'pending') } }),
   }
-  for (const id of ['p1', 'p2']) {
+  for (const id of ['p1', 'p2', 'p3']) {
     routes[`GET /proposals/${id}`] = () => view(queue.find((p) => p.id === id)!)
     routes[`POST /proposals/${id}/approve`] = decision(id, 'applied')
     routes[`POST /proposals/${id}/edit-approve`] = decision(id, 'applied')
@@ -33,9 +34,17 @@ function start() {
   const sent = fakeServer(routes)
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   qc.setQueryData(sessionQuery.queryKey, { authenticated: true, permissions: [{ object: '*', action: '*' }] } as never)
+  const searched = vi.fn()
+  let leave = () => {}
   function Page() {
     const [search, setSearch] = React.useState<ApprovalsSearch>({})
-    return <ApprovalsPage search={search} onSearch={setSearch} />
+    const [left, setLeft] = React.useState(false)
+    leave = () => setLeft(true)
+    const onSearch = (s: ApprovalsSearch) => {
+      searched(s)
+      setSearch(s)
+    }
+    return left ? null : <ApprovalsPage search={search} onSearch={onSearch} />
   }
   render(
     <QueryClientProvider client={qc}>
@@ -50,7 +59,7 @@ function start() {
     await update()
     await screen.findByRole('button', { name: /Dentist/, hidden: true })
   }
-  return { queue, sent, arrive, update }
+  return { queue, sent, arrive, update, searched, leave: () => act(async () => leave()) }
 }
 
 const shown = (name: string) => screen.findByRole('heading', { level: 2, name })
@@ -137,5 +146,70 @@ describe('deciding while the queue changes', () => {
     expect(s.sent).toHaveLength(1)
     fireEvent.click(await approve())
     await waitFor(() => expect(s.sent).toHaveLength(2))
+  })
+})
+
+describe('a decision that is answered late', () => {
+  /** Lunch is approved with two more waiting, and the answer is held back. */
+  const approveLunch = async () => {
+    const gate = held()
+    const s = start({ late: gate.wait })
+    await shown('Lunch')
+    await approve()
+    await s.arrive()
+    s.queue.unshift(proposal(3, 'Gym'))
+    await s.update()
+    fireEvent.click(await approve())
+    await waitFor(() => expect(s.sent).toHaveLength(1))
+    const answer = async () => {
+      await act(async () => gate.release())
+      await waitFor(() => expect(screen.queryByRole('button', { name: /Lunch/, hidden: true })).toBeNull())
+      // The rest of the decision runs after the list was fetched again.
+      await act(() => new Promise<void>((done) => setTimeout(done, 20)))
+    }
+    return { ...s, answer }
+  }
+
+  it('stays on a proposal opened meanwhile, which the next click decides', async () => {
+    const s = await approveLunch()
+    fireEvent.click(screen.getByRole('button', { name: /Gym/ }))
+    await shown('Gym')
+    await s.answer()
+    await shown('Gym')
+    fireEvent.click(await approve())
+    await waitFor(() => expect(s.sent).toHaveLength(2))
+    expect(s.sent[1]).toMatchObject({ route: 'POST /proposals/p3/approve' })
+  })
+
+  it('leaves a filter changed meanwhile', async () => {
+    const s = await approveLunch()
+    fireEvent.click(screen.getByRole('button', { name: /^All/ }))
+    s.searched.mockClear()
+    await s.answer()
+    expect(screen.getByRole('button', { name: /^All/ })).toHaveAttribute('aria-current', 'page')
+    expect(s.searched).not.toHaveBeenCalled()
+  })
+
+  it('moves nowhere once the page is left', async () => {
+    const s = await approveLunch()
+    await s.leave()
+    s.searched.mockClear()
+    await s.answer()
+    await waitFor(() => expect(s.queue.find((p) => p.id === 'p1')!.status).toBe('applied'))
+    expect(s.searched).not.toHaveBeenCalled()
+  })
+
+  it('sends one decision for a click handled twice', async () => {
+    const gate = held()
+    const s = start({ late: gate.wait })
+    await shown('Lunch')
+    const button = await approve()
+    act(() => {
+      button.click()
+      button.click()
+    })
+    await act(async () => gate.release())
+    await waitFor(() => expect(s.queue[0]!.status).toBe('applied'))
+    expect(s.sent).toHaveLength(1)
   })
 })

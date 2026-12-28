@@ -29,7 +29,8 @@ export function useVersionedDraft<T>(current: Version<T>) {
       setEdit((e) => {
         const from = e ?? { etag: current.etag, initial: current.values, draft: current.values }
         const draft = next(from.draft)
-        return same(draft, from.initial) ? undefined : { ...from, draft }
+        // A choice taken back, or set to what the record has now, is no change.
+        return same(draft, from.initial) || same(draft, current.values) ? undefined : { ...from, draft }
       }),
     discard: () => setEdit(undefined),
     /** `sent` was saved as `version`: what was changed meanwhile now starts from that. */

@@ -67,7 +67,8 @@ export function ClientSheet({ client, tab, onTab, onClose, onEdit, onDelete }: P
           <TabsContent value="details">
             <Details client={client} manage={manage} onDelete={() => onDelete(client)} />
           </TabsContent>
-          <TabsContent value="grants">
+          {/* Stays mounted, so that unsaved choices are kept while another tab is shown. */}
+          <TabsContent value="grants" forceMount className="data-[state=inactive]:hidden">
             <Grants client={client} manage={manage} />
           </TabsContent>
           <TabsContent value="tokens">
@@ -153,8 +154,11 @@ function Grants({ client, manage }: { client: McpClient; manage: boolean }) {
   const accDirty = (id: string) => accChoice(id) !== (initial.acc[id] ?? 'none')
 
   const save = useAppMutation({
-    mutationFn: ({ etag, draft }: { etag: string; draft: GrantDraft }) =>
-      api.put('/mcp-clients/{id}/grants', {
+    mutationFn: ({ etag, draft }: { etag: string; draft: GrantDraft }) => {
+      // A choice made for an account or calendar that has been removed since is left out.
+      const gone = <T extends { id: string }>(list: T[] | undefined, saved: string[], id: string) => !saved.includes(id) && !list?.some((x) => x.id === id)
+      const savedAccounts = (client.account_grants ?? []).map((g) => g.account_id)
+      return api.put('/mcp-clients/{id}/grants', {
         path: { id: client.id },
         ifMatch: etag,
         body: {
@@ -162,20 +166,23 @@ function Grants({ client, manage }: { client: McpClient; manage: boolean }) {
           grants: Object.entries(draft.cal).flatMap(([calendar, access]) => {
             const cal = calendars.data?.find((c) => c.id === calendar)
             if (access === 'account' || (access === 'none' && (!cal || (draft.acc[cal.account_id] ?? 'none') === 'none'))) return []
-            return [{ calendar, access }]
+            return gone(calendars.data, [...savedCal.keys()], calendar) ? [] : [{ calendar, access }]
           }),
-          account_grants: Object.entries(draft.acc).flatMap(([account, access]) => (access === 'none' ? [] : [{ account, access }])),
+          account_grants: Object.entries(draft.acc).flatMap(([account, access]) => (access === 'none' || gone(accounts.data, savedAccounts, account) ? [] : [{ account, access }])),
         },
-      }),
+      })
+    },
     invalidate: [['mcp-clients']],
     silentErrors: true,
     success: `The calendars of ${client.name} were saved.`,
     onSuccess: (c, sent) => {
-      qc.setQueryData<McpClient[]>(['mcp-clients', 'list'], (list) => list?.map((x) => (x.id === c.id ? c : x)))
+      qc.setQueryData<McpClient[]>(['mcp-clients', 'list'], (list) => list?.map((x) => (x.id === c.id && c.version >= x.version ? c : x)))
       saved({ etag: c.etag ?? '', values: grantsOf(c) }, sent.draft)
     },
   })
-  const refused = save.error instanceof ApiError && save.error.status === 412
+  // A failed save says something about the changes it sent, not about ones begun since.
+  const error = save.variables?.etag === edit?.etag ? save.error : null
+  const refused = error instanceof ApiError && error.status === 412
   // The list also brings the version this form is saving, which is no news.
   const changed = !!edit && (outdated || refused) && !save.isPending
   const reset = () => {
@@ -242,7 +249,7 @@ function Grants({ client, manage }: { client: McpClient; manage: boolean }) {
           )}
         </section>
       ))}
-      {changed ? <ChangedNotice noun="client" onReload={() => void reload()} /> : edit && save.error && !refused && <Notice tone="danger">{errorMessage(save.error)}</Notice>}
+      {changed ? <ChangedNotice noun="client" onReload={() => void reload()} /> : edit && error && !refused && <Notice tone="danger">{errorMessage(error)}</Notice>}
       {manage && edit && (
         <div className="flex items-center justify-end gap-2">
           <Button onClick={reset} disabled={save.isPending}>
@@ -427,11 +434,15 @@ function Tokens({ client, manage }: { client: McpClient; manage: boolean }) {
 function EditToken({ client, token, onClose }: { client: McpClient; token: McpToken; onClose: () => void }) {
   const [name, setName] = React.useState(token.name)
   const [ttl, setTtl] = React.useState('keep')
+  // The name the dialog opened with; the token itself follows the list.
+  const [opened] = React.useState(token.name)
+  const renamed = name !== opened
   const save = useAppMutation({
     mutationFn: () =>
       api.patch('/mcp-clients/{id}/tokens/{token}', {
         path: { id: client.id, token: token.id },
-        body: { name: name.trim() || 'token', ...(ttl === 'keep' ? {} : { ttl_days: Number(ttl) }) },
+        // Only what was edited, so that nothing else is set back to what the dialog opened with.
+        body: { ...(renamed ? { name: name.trim() || 'token' } : {}), ...(ttl === 'keep' ? {} : { ttl_days: Number(ttl) }) },
       }),
     invalidate: [['mcp-clients']],
     silentErrors: true,
@@ -448,7 +459,8 @@ function EditToken({ client, token, onClose }: { client: McpClient; token: McpTo
           className="flex flex-col gap-4"
           onSubmit={(e) => {
             e.preventDefault()
-            save.mutate()
+            if (renamed || ttl !== 'keep') save.mutate()
+            else onClose()
           }}
         >
           {save.error && <Notice tone="danger">{errorMessage(save.error)}</Notice>}

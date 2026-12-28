@@ -74,21 +74,42 @@ export function ApprovalsPage({ search, onSearch }: Props) {
   const decidedElsewhere = !!selected && selected.status !== 'pending' && waiting === selected.id && !pending
   const select = (p: Proposal | undefined, replace = false) => onSearch({ ...search, proposal: p?.id }, replace)
 
-  const run = async (d: Decision, on = selected && etag ? { proposal: selected, etag } : undefined) => {
-    if (!on) return false
+  // What the page shows now, for a decision that is answered later; nothing once it is left.
+  const view = React.useRef<{ filter: FilterId; address: string | undefined; selected: string | undefined }>(undefined)
+  React.useLayoutEffect(() => {
+    view.current = { filter: filter.id, address: search.proposal, selected: selectedId }
+    return () => {
+      view.current = undefined
+    }
+  })
+
+  const settle = async (d: Decision, on: { proposal: Proposal; etag: string }) => {
     const { proposal } = on
     const index = items.findIndex((p) => p.id === proposal.id)
+    const url = window.location.href
     const ok = await decide(proposal, on.etag, d)
     if (!ok) return false
-    setWaiting(undefined)
-    // Deciding moves on to the next proposal that still waits.
-    if (filter.id === 'pending' && d.kind !== 'retry') {
+    setWaiting((w) => (w === proposal.id ? undefined : w))
+    // Deciding moves on to the next proposal that still waits, unless the person has moved since.
+    const now = view.current
+    const stayed = now?.selected === proposal.id && now.filter === filter.id && now.address === search.proposal && window.location.href === url
+    if (stayed && filter.id === 'pending' && d.kind !== 'retry') {
       const next = items[index + 1] ?? items[index - 1]
       setOpened(undefined)
       setSettling(true)
       select(next && next.id !== proposal.id ? next : undefined, true)
     }
     return true
+  }
+
+  // A second press before the page renders again joins the decision on its way.
+  const sending = React.useRef<Promise<boolean>>(undefined)
+  const run = (d: Decision, on = selected && etag ? { proposal: selected, etag } : undefined) => {
+    if (!on) return Promise.resolve(false)
+    sending.current ??= settle(d, on).finally(() => {
+      sending.current = undefined
+    })
+    return sending.current
   }
 
   const busy = pending || settling || !etag
@@ -109,13 +130,14 @@ export function ApprovalsPage({ search, onSearch }: Props) {
 
   const detail = selected && (
     <>
-      {decidedElsewhere && (
-        <div role="status">
+      {/* Always there, so that screen readers announce what appears in it. */}
+      <div role="status">
+        {decidedElsewhere && (
           <Notice tone="warning" className="mx-5 mb-4 lg:mx-0">
             #{selected.number} no longer waits for a decision: it changed elsewhere while it was shown here.
           </Notice>
-        </div>
-      )}
+        )}
+      </div>
       <ProposalDetail
         proposal={selected}
         calendars={byId}

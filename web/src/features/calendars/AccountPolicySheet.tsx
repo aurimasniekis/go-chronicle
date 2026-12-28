@@ -28,7 +28,9 @@ export function AccountPolicySheet({ account: a, calendars, readOnly, onClose }:
     success: `The MCP policy of ${a.name} was saved.`,
     onSuccess: onClose,
   })
-  const refused = save.error instanceof ApiError && save.error.status === 412
+  // A failed save says something about the changes it sent, not about ones begun since.
+  const error = save.variables?.etag === edit?.etag ? save.error : null
+  const refused = error instanceof ApiError && error.status === 412
   // The list also brings the version this form is saving, which is no news.
   const changed = !!edit && (outdated || refused) && !save.isPending
   const reload = async () => {
@@ -55,7 +57,7 @@ export function AccountPolicySheet({ account: a, calendars, readOnly, onClose }:
         }
       >
         <div className="flex flex-col gap-6">
-          {changed ? <ChangedNotice noun="account" onReload={() => void reload()} /> : save.error && !refused && <Notice tone="danger">{errorMessage(save.error)}</Notice>}
+          {changed ? <ChangedNotice noun="account" onReload={() => void reload()} /> : error && !refused && <Notice tone="danger">{errorMessage(error)}</Notice>}
           {own.length > 0 && (
             <Notice>
               {own.length === 1 ? `${own[0]!.name} sets its own policy` : `${own.length} calendars set their own policy`} and {own.length === 1 ? 'is' : 'are'} not affected:{' '}

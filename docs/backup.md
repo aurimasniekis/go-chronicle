@@ -64,9 +64,13 @@ run are deleted by the next run once an hour old.
 ## Restoring
 
 1. Stop the server.
-2. Put the backup in place of the database file and remove any `-wal` and
-   `-shm` files next to it.
-3. Start the server with the **same master key** as when the backup was made.
+2. Set all files of the database aside, not only the database file: `chronicle.db`,
+   `chronicle.db-wal` and `chronicle.db-shm` (or the names `data.database` gives), and
+   move them out of the data directory instead of deleting them. After a crash the newest
+   writes can be in the `-wal` file, so keep it until the restored database has been
+   checked. Left next to the copy, it could be applied to it.
+3. Copy the backup in place of the database file, under the name `data.database` gives.
+4. Start the server with the **same master key** as when the backup was made.
 
 Provider credentials in the backup may have changed since: an account whose
 password or Google authorization is no longer valid shows as needing sign-in;

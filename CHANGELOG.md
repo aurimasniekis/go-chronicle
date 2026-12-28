@@ -75,6 +75,11 @@ generated from Conventional Commits by the release workflow.
 - Issuing, renaming, expiring or revoking an MCP client token, and deleting a client, takes effect only together with
   its audit entry; if the entry cannot be written, the request fails and changes nothing.
 
+### Fixed
+
+- `chronicle backup` accepts a relative data directory or `-dir`, such as the default `data`, and paths that contain
+  spaces, `?`, `#` or `%`.
+
 ## [0.2.1] - 2026-12-26
 
 ### Changed

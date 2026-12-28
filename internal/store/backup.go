@@ -36,6 +36,16 @@ func Backup(ctx context.Context, dbPath, dir string, keep int, now time.Time) (s
 	if keep < 1 {
 		return "", fmt.Errorf("keep must be at least 1, got %d", keep)
 	}
+	// Absolute paths: the SQLite URIs below name files by path, and a
+	// relative path would be read as the URI's host.
+	dbPath, err := filepath.Abs(dbPath)
+	if err != nil {
+		return "", fmt.Errorf("database: %w", err)
+	}
+	dir, err = filepath.Abs(dir)
+	if err != nil {
+		return "", fmt.Errorf("backup directory: %w", err)
+	}
 	if _, err := os.Stat(dbPath); err != nil {
 		return "", fmt.Errorf("database: %w", err)
 	}
@@ -87,9 +97,11 @@ func sweepPartials(dir string, now time.Time) {
 }
 
 func vacuumInto(ctx context.Context, src, dst string) (err error) {
-	u := url.URL{Scheme: "file", Path: filepath.ToSlash(src)}
-	u.RawQuery = url.Values{"mode": {"ro"}, "_pragma": {"busy_timeout(30000)"}}.Encode()
-	db, err := sql.Open("sqlite", u.String())
+	dsn, err := fileURI(src, url.Values{"mode": {"ro"}, "_pragma": {"busy_timeout(30000)"}})
+	if err != nil {
+		return fmt.Errorf("open database: %w", err)
+	}
+	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return fmt.Errorf("open database: %w", err)
 	}
@@ -103,9 +115,25 @@ func vacuumInto(ctx context.Context, src, dst string) (err error) {
 	return checkCopy(ctx, dst)
 }
 
+// fileURI returns the SQLite URI of the file at path with the given query
+// parameters. The path is made absolute first, so a relative path does not
+// become the URI's host, and its ?, # and % are escaped, so SQLite reads them
+// as part of the name.
+func fileURI(path string, query url.Values) (string, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	u := url.URL{Scheme: "file", Path: filepath.ToSlash(abs), RawQuery: query.Encode()}
+	return u.String(), nil
+}
+
 func checkCopy(ctx context.Context, path string) (err error) {
-	u := url.URL{Scheme: "file", Path: filepath.ToSlash(path), RawQuery: "mode=ro&immutable=1"}
-	db, err := sql.Open("sqlite", u.String())
+	dsn, err := fileURI(path, url.Values{"mode": {"ro"}, "immutable": {"1"}})
+	if err != nil {
+		return fmt.Errorf("check backup: %w", err)
+	}
+	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return err
 	}

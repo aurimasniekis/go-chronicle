@@ -189,7 +189,7 @@ func (a *api) reads() {
 			return &eventList{Body: body}, err
 		})
 	add(a, huma.Operation{OperationID: "search_events", Method: http.MethodGet, Path: "/events/search", Summary: "Search events by text",
-		Description: "Matches title, description and location. The default range is 30 days back to 180 days ahead.", Tags: tags}, mcpserver.ClassRead,
+		Description: "Matches title, description and location, as far as you can see them; private events are not searched. The default range is 30 days back to 180 days ahead.", Tags: tags}, mcpserver.ClassRead,
 		func(ctx context.Context, c clients.Client, in *struct {
 			Q string `query:"q" required:"true" minLength:"2" maxLength:"200"`
 			RangeInput

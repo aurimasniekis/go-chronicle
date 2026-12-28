@@ -329,7 +329,7 @@ other than `a-z 0-9 _ -` replaced by `_`. Example:
 | `chronicle.proposal.approved.v1` | `proposal.approved` | A person or an auto-approve policy approved a proposal. |
 | `chronicle.proposal.rejected.v1` | `proposal.rejected` | A person rejected a proposal. |
 | `chronicle.proposal.applied.v1` | `proposal.applied` | The change reached the provider. |
-| `chronicle.proposal.failed.v1` | `proposal.failed` | Applying failed. |
+| `chronicle.proposal.failed.v1` | `proposal.failed` | Applying failed, or a change with an earlier attempt was withdrawn or stopped. |
 | `chronicle.proposal.stale.v1` | `proposal.stale` | The event changed after the proposal was made. |
 | `chronicle.proposal.expired.v1` | `proposal.expired` | Not decided in time. |
 | `chronicle.proposal.withdrawn.v1` | `proposal.withdrawn` | The client withdrew it, a person withdrew it while it waited, or it was approved by the policy and stopped before it was written. |

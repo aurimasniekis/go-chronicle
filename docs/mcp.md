@@ -142,8 +142,10 @@ under `auto_approve`, as they would let the client see more of an event:
 - moving an event that is not private to a calendar whose `hidden_fields` lack
   a field that the event's calendar hides, whether or not the event has it.
 
-The person reviewing reads which of the two it is. Like every approval by the
-policy alone, the decision is taken again right before the write.
+The person reviewing reads which of the two it is. For the first, the reason
+says that the client sees the event only as busy time, also for a series where
+only one occurrence is private. Like every approval by the policy alone, the
+decision is taken again right before the write.
 
 Conflicts are checked against busy, timed occurrences on **every** active
 calendar, not only the target calendar and not only those the client can
@@ -321,9 +323,13 @@ The proposal life cycle:
 
 ```
 pending ──approve──▶ approved ──▶ applying ──▶ applied
-   │                                  │  └─────▶ failed ──retry──▶ approved
-   ├──reject──▶ rejected               └────────▶ stale
-   ├──withdraw▶ withdrawn ◀──stop── approved (by the policy alone)
+   │                    │             ├──────▶ failed ──retry──▶ approved
+   │                    │             └──────▶ stale
+   │                    ├──▶ failed      not written, or withdrawn or stopped after an earlier attempt
+   │                    ├──▶ withdrawn   withdrawn or stopped with no attempt made
+   │                    └──▶ stale       the event changed
+   ├──reject──▶ rejected
+   ├──withdraw▶ withdrawn
    ├──expire──▶ expired
    └──(event changed)──▶ stale
 ```
@@ -459,7 +465,8 @@ A person can withdraw a change that waits, in Approvals or with
 change that was never attempted is not written and ends `withdrawn`. One with
 an earlier attempt, such as a retry, may have reached the calendar: it ends
 `failed`, and the reason keeps the warning of that attempt and says what may be
-there. A retry of it looks for what is already there.
+there. That sentence follows any earlier attempt, also one that the provider refused, as Chronicle does not ask the
+provider again when you withdraw. A retry of it looks for what is already there.
 
 #### Changes in two steps
 

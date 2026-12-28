@@ -46,6 +46,10 @@ func shared(t *testing.T) func(t *testing.T, provider string) *series {
 	servers, meeting := map[string]*series{}, map[string]any{}
 	return func(sub *testing.T, provider string) *series {
 		sub.Helper()
+		if provider == "CalDAV" {
+			// The server below is started on t, which a subtest cannot skip.
+			caldavURL(sub)
+		}
 		s := servers[provider]
 		fresh := s == nil
 		if fresh {

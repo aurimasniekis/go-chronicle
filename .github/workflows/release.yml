@@ -33,8 +33,19 @@ jobs:
           node-version: 24
           cache: pnpm
           cache-dependency-path: web/pnpm-lock.yaml
+      # A real CalDAV server for the CalDAV provider and the end-to-end API
+      # scenarios, as in CI; without it those tests skip.
+      - name: Radicale
+        run: |
+          make radicale
+          for i in $(seq 1 30); do curl -sf -o /dev/null http://127.0.0.1:5232/ && exit 0; sleep 1; done
+          docker logs chronicle-radicale; exit 1
       - name: Test
-        run: go test -count=1 ./...
+        env:
+          CHRONICLE_TEST_CALDAV_URL: http://127.0.0.1:5232/
+          # Shared runners stall: a longer limit on how long a test's write may hold the lock.
+          SQLITETEST_TX_MAX: 1s
+        run: go test -count=1 -timeout 20m ./...
       - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
           distribution: goreleaser

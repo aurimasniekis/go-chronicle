@@ -19,9 +19,8 @@ disclosing publicly.
 
 ## Supported versions
 
-Chronicle has not had a tagged release yet. Security fixes are made on the
-`main` branch only; run a build of the latest `main`. Once releases exist,
-only the latest release will receive security fixes.
+The latest release, 0.3.x, is supported. Security fixes are made on the `main`
+branch and published in a new release; earlier releases do not receive them.
 
 ## Scope
 

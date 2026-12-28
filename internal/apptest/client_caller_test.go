@@ -226,6 +226,9 @@ func (g *googleEvents) answer(r *http.Request, body map[string]any) (int, any) {
 	if len(parts) == 3 {
 		id = parts[2]
 	}
+	if series, key, ok := strings.Cut(id, "_"); ok && r.Method == http.MethodPatch && events[id] == nil && events[series] != nil {
+		events[id] = instance(events[series], id, key)
+	}
 	if id != "" && events[id] == nil {
 		return fail(http.StatusNotFound)
 	}
@@ -255,8 +258,47 @@ func (g *googleEvents) answer(r *http.Request, body map[string]any) (int, any) {
 		return http.StatusOK, map[string]any{"items": slices.Collect(maps.Values(events)), "nextSyncToken": "next", "accessRole": "owner"}
 	}
 	maps.Copy(events[id], body)
+	// Google tells which attendee is the calendar's owner, whatever is written.
+	if list, ok := body["attendees"].([]any); ok {
+		for _, a := range list {
+			if v, ok := a.(map[string]any); ok && v["email"] == parts[0] {
+				v["self"] = true
+			}
+		}
+	}
 	events[id]["etag"] = fmt.Sprintf("\"%d\"", g.writes)
 	return http.StatusOK, events[id]
+}
+
+// instance is the occurrence of a series that Google makes when it is changed.
+func instance(series map[string]any, id, key string) map[string]any {
+	out := maps.Clone(series)
+	delete(out, "recurrence")
+	out["id"], out["recurringEventId"] = id, series["id"]
+	start, end := series["start"].(map[string]any), series["end"].(map[string]any)
+	move := func(at map[string]any, to time.Time) map[string]any {
+		if at["date"] != nil {
+			return map[string]any{"date": to.Format(time.DateOnly)}
+		}
+		zone, _ := time.LoadLocation(at["timeZone"].(string))
+		return map[string]any{"dateTime": to.In(zone).Format(time.RFC3339), "timeZone": at["timeZone"]}
+	}
+	layout, field := "20060102T150405Z", "dateTime"
+	if start["date"] != nil {
+		layout, field = "20060102", "date"
+	}
+	parse := func(v map[string]any) time.Time {
+		l := time.RFC3339
+		if field == "date" {
+			l = time.DateOnly
+		}
+		t, _ := time.Parse(l, v[field].(string))
+		return t
+	}
+	from, _ := time.Parse(layout, key)
+	out["originalStartTime"] = move(start, from)
+	out["start"], out["end"] = move(start, from), move(end, from.Add(parse(end).Sub(parse(start))))
+	return out
 }
 
 func (g *googleEvents) state() string {

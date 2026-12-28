@@ -89,6 +89,12 @@ generated from Conventional Commits by the release workflow.
 - Issuing, renaming, expiring or revoking an MCP client token, and deleting a client, takes effect only together with
   its audit entry; if the entry cannot be written, the request fails and changes nothing.
 
+### Fixed
+
+- Answering an invitation changes only your participation: with `entire_series` the series keeps its times and title,
+  on CalDAV an answer to one occurrence no longer answers the others, and `this_and_future`, which divided the series,
+  is refused. An update of the entire series no longer copies a changed occurrence's other fields to it.
+
 ## [0.2.1] - 2026-12-26
 
 ### Changed

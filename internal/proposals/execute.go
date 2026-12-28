@@ -131,6 +131,10 @@ func (s *Service) executeLocked(ctx context.Context, id string, found held) (Pro
 	if pl.before != nil && calendar.ContentHash(pl.before) != p.baseHash {
 		return s.abandon(ctx, p, Stale, "the event changed after the proposal was made", found)
 	}
+	if dividesByResponse(p.Operation, pl) {
+		// Stored before such a response was refused.
+		return s.abandon(ctx, p, Failed, errRespondFuture.Message, found)
+	}
 	if splits(p.Operation, pl.scope) && pl.split == nil {
 		if pl.split, err = newSplit(pl.before, pl.after, pl.recurrenceID, s.loc(pl.cal)); err != nil {
 			return s.abandon(ctx, p, Failed, err.Error(), found)

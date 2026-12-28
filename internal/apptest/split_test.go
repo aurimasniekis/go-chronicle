@@ -268,10 +268,6 @@ func TestInterruptedSplit(t *testing.T) {
 					s := start(t, provider)
 					call, want := s.call("update", "this_and_future"), divided
 					before := at.holds
-					if how == "answer to the invitation" {
-						call = s.call("respond", "this_and_future")
-						want = "Meeting 3"
-					}
 					var by agent
 					var id string
 					if how == "approved by a person, client off" {
@@ -288,6 +284,11 @@ func TestInterruptedSplit(t *testing.T) {
 						s.wire.set(func() { s.wire.lose = "" })
 					} else {
 						by, id = s.lost(call, at.step, at.made, 0)
+					}
+					if how == "answer to the invitation" {
+						// Stored before such a response was refused: what is half
+						// made is finished.
+						s.sqlDo(`UPDATE proposals SET operation = 'respond', request = json_set(request, '$.operation', 'respond') WHERE id = ?`, id)
 					}
 					if strings.HasPrefix(how, "client off") {
 						s.disable(by)

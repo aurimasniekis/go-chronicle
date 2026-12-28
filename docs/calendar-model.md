@@ -230,8 +230,11 @@ show that it is gone, as a calendar that is out of reach answers the same; see
 
 `respond_to_event` sets the response of the attendee entry marked `self`
 (Google's `self` flag; for CalDAV the entry matching the account's email). It
-fails when the calendar's owner is not an attendee. It accepts the same
-scopes as updates.
+fails when the calendar's owner is not an attendee, and changes nothing else of
+the event. Its scope is `this_occurrence` or `entire_series`.
+`this_and_future` is refused, as dividing the series would make the one who
+answers the organizer of a new one; named with the first occurrence it means
+the entire series.
 
 ### Creating events
 

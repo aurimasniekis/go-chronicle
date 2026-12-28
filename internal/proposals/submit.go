@@ -201,6 +201,8 @@ func (s *Service) plan(ctx context.Context, req Request, proposed *calendar.Even
 	}
 	pl.rec, pl.object = &rec, obj
 	pl.recurrenceID = rid
+	// named is the occurrence a change of the entire series names.
+	var named *calendar.Event
 	recurring := rec.Event.IsRecurring() && rec.RecurrenceID == ""
 	switch {
 	case !recurring || rid == "" && req.Scope == "":
@@ -261,13 +263,18 @@ func (s *Service) plan(ctx context.Context, req Request, proposed *calendar.Even
 			shown.Recurrence = slices.Clone(rec.Event.Recurrence)
 			pl.shown = shown
 		case calendar.ScopeEntireSeries:
+			// The series is what changes: the named occurrence only says where
+			// an update moves it from, and is what a delete shows.
 			pl.series = true
 			pl.before = rec.Event.Clone()
 			pl.shown = pl.before
 			if occ != nil {
-				pl.shown = occurrence()
-				pl.shown.Recurrence = slices.Clone(rec.Event.Recurrence)
-				pl.shown.RecurrenceID = ""
+				named = occurrence()
+				named.Recurrence = slices.Clone(rec.Event.Recurrence)
+				named.RecurrenceID = ""
+				if req.Operation == OpDelete {
+					pl.shown = named
+				}
 			}
 		default:
 			return nil, apperr.New(apperr.CodeInvalid, "scope must be this_occurrence, this_and_future or entire_series")
@@ -306,12 +313,18 @@ func (s *Service) plan(ctx context.Context, req Request, proposed *calendar.Even
 		if err != nil {
 			return nil, apperr.New(apperr.CodeInvalid, "%v", err)
 		}
-		if pl.scope == calendar.ScopeEntireSeries && pl.shown != pl.before {
+		if named != nil {
 			// The client edited one occurrence's times for the whole
 			// series: the master moves by as much.
-			if after, err = shiftSeries(pl.before, pl.shown, after, loc); err != nil {
+			edited, err := req.Patch.apply(named, loc)
+			if err != nil {
 				return nil, apperr.New(apperr.CodeInvalid, "%v", err)
 			}
+			moved, err := shiftSeries(pl.before, named, edited, loc)
+			if err != nil {
+				return nil, apperr.New(apperr.CodeInvalid, "%v", err)
+			}
+			after.Start, after.End = moved.Start, moved.End
 		}
 		pl.after = after
 	default:
@@ -320,8 +333,8 @@ func (s *Service) plan(ctx context.Context, req Request, proposed *calendar.Even
 	return pl, pl.times(loc)
 }
 
-// shiftSeries applies the changes made to one occurrence to the series
-// master: fields as they are, times by the same offset.
+// shiftSeries returns edited, a changed occurrence, with the times of the
+// series master moved by as much as those of the occurrence.
 func shiftSeries(master, occ, edited *calendar.Event, loc *time.Location) (*calendar.Event, error) {
 	out := edited.Clone()
 	out.RecurrenceID = ""
@@ -488,6 +501,18 @@ func changeOf(req Request, pl *plan, clientID string, conflicts bool) policy.Cha
 	return ch
 }
 
+// errRespondFuture refuses a response to this and future occurrences. It would
+// divide the series and make the one who answers the organizer of a new one.
+var errRespondFuture = apperr.New(apperr.CodeInvalid,
+	"a response cannot be given for this and future occurrences: use this_occurrence for single dates, or entire_series")
+
+// dividesByResponse reports whether writing pl would divide a series to answer
+// an invitation. The second step of a response that already ended the old series
+// has its split, and is finished.
+func dividesByResponse(op string, pl *plan) bool {
+	return op == OpRespond && pl.scope == calendar.ScopeThisAndFuture && pl.split == nil
+}
+
 // decide asks the policy about a change, with the requester's access to the
 // calendars of pl (target: of a move).
 func decide(req Request, pl *plan, clientID string, conflicts bool, access, target policy.Access) policy.Decision {
@@ -571,6 +596,9 @@ func (s *Service) Submit(ctx context.Context, sub Submission) (Proposal, error) 
 	pl, err := s.plan(ctx, req, nil)
 	if err != nil {
 		return Proposal{}, err
+	}
+	if dividesByResponse(req.Operation, pl) {
+		return Proposal{}, errRespondFuture
 	}
 	if req.Operation == OpCreate || req.Operation == OpUpdate {
 		if err := validateEvent(pl.after); err != nil {

@@ -167,6 +167,9 @@ func (p PatchInput) patch() *proposals.Patch {
 
 const scopeDoc = "For an occurrence of a recurring event: this_occurrence (default), this_and_future or entire_series."
 
+const responseScopeDoc = "For an occurrence of a recurring event: this_occurrence (default) or entire_series. " +
+	"A response cannot be given for this and future occurrences."
+
 func (a *api) writes() {
 	tags := []string{"Changes"}
 	desc := func(s string) string {
@@ -237,13 +240,15 @@ func (a *api) writes() {
 			return a.submit(ctx, c, proposals.Request{Operation: proposals.OpMove, Calendar: cal, Target: in.Body.Calendar, Ref: in.Ref}, in.Body.Common)
 		})
 	add(a, huma.Operation{OperationID: "respond_to_event", Method: http.MethodPost, Path: "/events/{ref}/respond", Summary: "Answer an invitation",
-		Description: desc("Accepts, declines or tentatively accepts an event the calendar's owner is invited to. " + scopeDoc), Tags: tags},
+		Description: desc("Accepts, declines or tentatively accepts an event the calendar's owner is invited to. " + responseScopeDoc), Tags: tags},
 		mcpserver.ClassWrite,
 		func(ctx context.Context, c clients.Client, in *struct {
 			Ref  string `path:"ref"`
 			Body struct {
 				Response string `json:"response" enum:"accepted,declined,tentative"`
-				Scope    string `json:"scope,omitempty" enum:"this_occurrence,this_and_future,entire_series"`
+				// The schema keeps this_and_future, which is refused with an
+				// explanation.
+				Scope string `json:"scope,omitempty" enum:"this_occurrence,this_and_future,entire_series" doc:"this_occurrence or entire_series"`
 				Common
 			}
 		}) (*ChangeResult, error) {

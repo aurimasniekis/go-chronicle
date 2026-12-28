@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -685,7 +686,11 @@ func (c *Client) change(ctx context.Context, m provider.Mutation, w *timeWriter,
 				case ical.PropRecurrenceRule, ical.PropRecurrenceDates, ical.PropExceptionDates:
 					continue
 				}
+				// The parameters too: a response changes the override's own.
 				ov.Props[name] = slices.Clone(props)
+				for i := range ov.Props[name] {
+					ov.Props[name][i].Params = maps.Clone(ov.Props[name][i].Params)
+				}
 			}
 			ov.Children = append(ov.Children, master.Children...)
 			rid, err := w.recurrenceIDProp(master, m.RecurrenceID)

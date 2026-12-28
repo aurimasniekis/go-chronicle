@@ -199,8 +199,9 @@ Every change also takes:
 
 `scope` is `this_occurrence` (default for a ref with a recurrence key),
 `this_and_future` or `entire_series`; see
-[calendar-model.md](calendar-model.md#changes-to-recurring-events). A new
-start without a new end keeps the duration.
+[calendar-model.md](calendar-model.md#changes-to-recurring-events).
+`respond_to_event` does not take `this_and_future`. A new start without a new
+end keeps the duration.
 
 `create_event` and `update_event` validate: title required (≤ 1024
 characters), description ≤ 64 KiB, start and end required and of the same
@@ -349,7 +350,7 @@ event changed. A change that has waited for an hour ends `failed`, unwritten.
 
 #### Changes in two steps
 
-An update or a response for this and future occurrences first ends the old
+An update of this and future occurrences first ends the old
 series, then creates its new part. Chronicle asks for both by the same rule:
 
 | Old series | New part | The change ends |

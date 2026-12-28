@@ -51,9 +51,20 @@ func (p *Patch) Empty() bool {
 // apply returns ev with the patch applied. A new start without a new end
 // keeps the duration.
 func (p *Patch) apply(ev *calendar.Event, loc *time.Location) (*calendar.Event, error) {
-	out := ev.Clone()
+	out, unlisted, err := p.applyBesides(ev, loc)
+	if err := cmp.Or(err, unlisted); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// applyBesides is apply, except that a guest list that cannot be applied does
+// not keep the rest of the patch from being: unlisted is why it cannot, and out
+// has the guests of ev then. What else is wrong is in err, whatever the list.
+func (p *Patch) applyBesides(ev *calendar.Event, loc *time.Location) (out *calendar.Event, unlisted, err error) {
+	out = ev.Clone()
 	if p == nil {
-		return out, nil
+		return out, nil, nil
 	}
 	set := func(dst *string, v *string) {
 		if v != nil {
@@ -65,13 +76,6 @@ func (p *Patch) apply(ev *calendar.Event, loc *time.Location) (*calendar.Event, 
 	set(&out.Location, p.Location)
 	set(&out.Visibility, p.Visibility)
 	set(&out.Transparency, p.Transparency)
-	if p.Attendees != nil {
-		list, err := guests(ev.Attendees, *p.Attendees)
-		if err != nil {
-			return nil, err
-		}
-		out.Attendees = list
-	}
 	if p.Recurrence != nil {
 		out.Recurrence = slices.Clone(*p.Recurrence)
 	}
@@ -86,7 +90,7 @@ func (p *Patch) apply(ev *calendar.Event, loc *time.Location) (*calendar.Event, 
 		if p.End == nil {
 			end, err := keepDuration(ev, *p.Start, loc)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			out.End = end
 		}
@@ -95,7 +99,14 @@ func (p *Patch) apply(ev *calendar.Event, loc *time.Location) (*calendar.Event, 
 	if p.End != nil {
 		out.End = *p.End
 	}
-	return out, nil
+	if p.Attendees != nil {
+		list, err := guests(ev.Attendees, *p.Attendees)
+		if err != nil {
+			return out, err, nil
+		}
+		out.Attendees = list
+	}
+	return out, nil, nil
 }
 
 // Guest is a guest in the new guest list of an update.
@@ -474,7 +485,7 @@ func (s *Service) plan(ctx context.Context, req Request, proposed *calendar.Even
 		if named != nil {
 			pl.shared = cmp.Or(pl.shared, sharedIn(named))
 		}
-		after, err := req.Patch.apply(from, loc)
+		after, unlisted, err := req.Patch.applyBesides(from, loc)
 		if err != nil {
 			cannot(err)
 			after = from.Clone()
@@ -482,7 +493,8 @@ func (s *Service) plan(ctx context.Context, req Request, proposed *calendar.Even
 		if named != nil {
 			// The client edited one occurrence's times for the whole
 			// series: the master moves by as much.
-			edited, err := req.Patch.apply(named, loc)
+			edited, unnamed, err := req.Patch.applyBesides(named, loc)
+			unlisted = cmp.Or(unlisted, unnamed)
 			var moved *calendar.Event
 			if err == nil {
 				moved, err = shiftSeries(pl.before, named, edited, loc)
@@ -492,6 +504,11 @@ func (s *Service) plan(ctx context.Context, req Request, proposed *calendar.Even
 			} else {
 				after.Start, after.End = moved.Start, moved.End
 			}
+		}
+		// Last, so that whatever else is wrong is answered the same whether
+		// or not the list can be applied.
+		if unlisted != nil {
+			cannot(unlisted)
 		}
 		pl.after = after
 	default:
@@ -703,6 +720,9 @@ func (pl *plan) times(loc *time.Location) error {
 	return nil
 }
 
+// maxGuests is the most guests an event may be given.
+const maxGuests = 200
+
 // validateEvent checks the wanted event of a create or update. on is what the
 // event has: an address of a guest who is there is not checked again.
 func validateEvent(ev *calendar.Event, on ...*calendar.Event) error {
@@ -730,7 +750,7 @@ func validateEvent(ev *calendar.Event, on ...*calendar.Event) error {
 	for _, a := range ev.Attendees {
 		checkAddress(&v, a.Email, there(a.Email))
 	}
-	v.Check(len(ev.Attendees) <= 200, "attendees", "too many attendees")
+	v.Check(len(ev.Attendees) <= maxGuests, "attendees", "too many attendees")
 	return v.Err()
 }
 
@@ -738,13 +758,14 @@ func checkAddress(v *apperr.Validation, email string, there bool) {
 	v.Check(strings.Contains(email, "@") || there, "attendees", "%q is not an e-mail address", email)
 }
 
-// validateAddresses checks every address of a guest list, also of guests who
-// are on the event.
+// validateAddresses checks a guest list by itself: its length and every
+// address, also of guests who are on the event.
 func validateAddresses(list []Guest) error {
 	var v apperr.Validation
 	for _, a := range list {
 		checkAddress(&v, a.Email, false)
 	}
+	v.Check(len(list) <= maxGuests, "attendees", "too many attendees")
 	return v.Err()
 }
 
@@ -942,6 +963,9 @@ func (s *Service) submit(ctx context.Context, sub Submission) (Proposal, error) 
 		}
 		if pl.shared != "" {
 			unmet = cmp.Or(unmet, error(apperr.New(apperr.CodeInvalid, "%v", sharedAddress(pl.shared))))
+			// The change is refused: what the other checks and the policy
+			// say does not depend on which guests it would have.
+			pl.after.Attendees = nil
 		}
 	}
 	if dividesByResponse(req.Operation, pl) {

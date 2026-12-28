@@ -6,6 +6,8 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -138,6 +140,102 @@ func TestBackupPartialFiles(t *testing.T) {
 	left, _ := filepath.Glob(filepath.Join(dir, "*.partial"))
 	if len(left) != 1 {
 		t.Errorf("partial files left behind: %v", left)
+	}
+}
+
+func TestBackupSameSecond(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "chronicle.db")
+	openProbeStore(t, dbPath)
+	dir := t.TempDir()
+	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+
+	// Several runs for each of several seconds: exactly one of each reports
+	// success, and nothing is left over.
+	for round := range 5 {
+		var wg sync.WaitGroup
+		var ok atomic.Int32
+		for range 3 {
+			wg.Go(func() {
+				if _, err := store.Backup(t.Context(), dbPath, dir, 10, now.Add(time.Duration(round)*time.Second)); err == nil {
+					ok.Add(1)
+				}
+			})
+		}
+		wg.Wait()
+		if n := ok.Load(); n != 1 {
+			t.Fatalf("round %d: %d runs reported success, want 1", round, n)
+		}
+	}
+	all, _ := filepath.Glob(filepath.Join(dir, "*"))
+	if len(all) != 5 {
+		t.Errorf("directory holds %v, want the five copies only", all)
+	}
+
+	// A run whose second another run is still writing fails and leaves that
+	// run's file alone.
+	later := now.Add(time.Minute)
+	other := filepath.Join(dir, strings.TrimSuffix(store.BackupFile(later), ".db")+".partial")
+	if err := os.WriteFile(other, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(other, later, later); err != nil {
+		t.Fatal(err)
+	}
+	if path, err := store.Backup(t.Context(), dbPath, dir, 10, later); err == nil {
+		t.Errorf("Backup reported %s while another run writes that second", path)
+	}
+	if b, err := os.ReadFile(other); err != nil || string(b) != "x" {
+		t.Errorf("the other run's file = %q, %v", b, err)
+	}
+}
+
+func TestBackupSweepsInterruptedRuns(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "chronicle.db")
+	openProbeStore(t, dbPath)
+	dir := t.TempDir()
+	now := time.Now()
+	old := now.Add(-3 * time.Hour)
+	file := func(name string, mod time.Time) {
+		t.Helper()
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(p, mod, mod); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Left by runs that died: removed.
+	file("chronicle-dead.partial", old)
+	file("chronicle-dead.partial-journal", old)
+	file("chronicle-orphan.partial-journal", old)
+	// Still being written: the journal is old, the copy is not.
+	file("chronicle-live.partial", now)
+	file("chronicle-live.partial-journal", old)
+	// Not an unfinished copy.
+	file("chronicle-notes.partial.txt", old)
+
+	path, err := store.Backup(t.Context(), dbPath, dir, 3, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, e := range entries {
+		got = append(got, e.Name())
+	}
+	want := []string{
+		filepath.Base(path),
+		"chronicle-live.partial",
+		"chronicle-live.partial-journal",
+		"chronicle-notes.partial.txt",
+	}
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Errorf("directory holds %v, want %v", got, want)
 	}
 }
 

@@ -58,15 +58,20 @@ The copy does not contain the master key: back that up separately, as above.
 Run it as the user the server runs as. Run as another user while the server is
 stopped, it opens the database and leaves `-wal` and `-shm` files owned by
 that user, which the server then cannot use; remove them or fix their owner
-before starting. Unfinished copies (`chronicle-*.partial`) from an interrupted
-run are deleted by the next run once an hour old.
+before starting.
+
+A backup started in the same second as another one into the same directory
+fails instead of replacing its copy. An interrupted run can leave an unfinished
+copy (`chronicle-*.partial`) and its journal (`chronicle-*.partial-journal`); a
+later run deletes them once neither has changed for an hour.
 
 ## Restoring
 
 1. Stop the server.
 2. Set all files of the database aside, not only the database file: `chronicle.db`,
-   `chronicle.db-wal` and `chronicle.db-shm` (or the names `data.database` gives), and
-   move them out of the data directory instead of deleting them. After a crash the newest
+   `chronicle.db-wal` and `chronicle.db-shm` (or the names `data.database` gives), as
+   far as they exist (after a normal stop there may be no `-wal` and `-shm`). Move
+   them out of the data directory instead of deleting them. After a crash the newest
    writes can be in the `-wal` file, so keep it until the restored database has been
    checked. Left next to the copy, it could be applied to it.
 3. Copy the backup in place of the database file, under the name `data.database` gives.

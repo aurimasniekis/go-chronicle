@@ -101,7 +101,8 @@ generated from Conventional Commits by the release workflow.
 ### Fixed
 
 - `chronicle backup` accepts a relative data directory or `-dir`, such as the default `data`, and paths that contain
-  spaces, `?`, `#` or `%`.
+  spaces, `#` or `%`; `-dir` may also contain `?`. Of two backups started in the same second into one directory, one
+  fails instead of replacing the other's copy, and a later backup also deletes the journal of an interrupted one.
 - Answering an invitation changes only your participation: with `entire_series` the series keeps its times and title,
   on CalDAV an answer to one occurrence no longer answers the others, and `this_and_future`, which divided the series,
   is refused. Other guests' entries stay as they are, after a response and after an update of the guest list, and a

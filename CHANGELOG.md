@@ -13,9 +13,9 @@ generated from Conventional Commits by the release workflow.
 - The database is not changed: no migration runs at start, and going back to 0.3.0 needs no restore.
 - People with the viewer role see proposals about repeating events (a series, or an occurrence of one) that were made
   before the update as `Busy`, as they see proposals about private events.
-- Custom API tokens without `events:private` see proposals about private events as `Busy`, and cannot approve, edit and
-  approve, or retry them (`403`). Without `publishing:manage` they see a webhook's `url` as scheme and host only, and
-  importing a webhook needs `publishing:manage`.
+- Custom API tokens without `events:private` see proposals about private events and about repeating events made before
+  the update as `Busy`, and cannot approve, edit and approve, or retry them (`403`). Without `publishing:manage` they
+  see a webhook's `url` as scheme and host only, and importing a webhook needs `publishing:manage`.
 
 ### Changed
 
@@ -32,19 +32,18 @@ generated from Conventional Commits by the release workflow.
 - The reason given when a change waits because it would show an MCP client more of what it sees only as busy time is
   worded more precisely.
 - For a move to another calendar Chronicle asks for nobody to be notified, whatever `send_updates` says. `send_updates`
-  has no effect on a move, so it
-  no longer needs `allow_invitations`; the answer to the client says so and the proposal shows `none`. For a CalDAV
-  original the server is also asked to send no reply to the organizer (`Schedule-Reply: F`). A CalDAV server that sends
-  messages itself may still do so.
+  has no effect on a move, so it no longer needs `allow_invitations`; the answer to the client says so and the proposal
+  shows `none`. For a CalDAV original the server is also asked to send no reply to the organizer (`Schedule-Reply: F`).
+  A CalDAV server that sends messages itself may still do so.
+- Webhooks, Pulse and the summaries of the publishing screen show a private event as busy time at every stage of a
+  proposal. An update of an event that was private carries no field-by-field values.
 
 ### Fixed
 
-- Webhooks, Pulse and the summaries of the publishing screen show a private event as busy time at every stage of a
-  proposal. An update of an event that was private carries no field-by-field values.
 - Events whose CalDAV file name contains `%`, `#` or `?` can be changed.
 - A `delete_event` or `move_event` sent again with its `idempotency_key` returns the first proposal also when the event
-  is gone, as it is once the change is applied. The client must still be able to read the
-  calendar, for a move both calendars.
+  is gone, as it is once the change is applied. The client must still be able to read the calendar, for a move both
+  calendars.
 - An update of one occurrence that Chronicle reads at Google before the first write ends `stale` when its
   visibility is not what the change was planned from.
 - A changed occurrence named by its own event ID is not listed as a conflict with itself: `ignore` of `check_conflicts`

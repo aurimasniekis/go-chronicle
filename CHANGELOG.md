@@ -8,6 +8,8 @@ generated from Conventional Commits by the release workflow.
 
 ### Changed
 
+- Audit entries name a webhook's scheme and host, and a CalDAV account by its user name and the server's host.
+- The error of a failed webhook delivery names the address by its scheme and host.
 - Without `events:private` (only custom API tokens can review or read the audit log without it), approving, editing and
   approving, or retrying a change whose result would show a private event answers `403`, and `GET /audit-events` names
   the entries about proposals for private events, or proposals that no longer exist, `Busy`.
@@ -21,6 +23,7 @@ generated from Conventional Commits by the release workflow.
 
 ### Fixed
 
+- Events whose CalDAV file name contains `%`, `#` or `?` can be changed.
 - A `delete_event` or `move_event` sent again with its `idempotency_key` returns the first proposal also when the event
   is gone, as it is once the change is applied (before, it answered `404`). The client must still be able to read the
   calendar, for a move both calendars.

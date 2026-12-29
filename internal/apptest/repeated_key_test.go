@@ -85,6 +85,48 @@ func TestRepeatedKeyWhenTheEventIsGone(t *testing.T) {
 	}
 }
 
+// removeAccount removes the account of a calendar.
+func (a *agency) removeAccount(calendar string) {
+	a.t.Helper()
+	var id string
+	if err := a.Store.Read().QueryRowContext(a.t.Context(), `SELECT account_id FROM calendars WHERE id = ?`, calendar).Scan(&id); err != nil {
+		a.t.Fatal(err)
+	}
+	p := "/api/v1/accounts/" + id
+	a.admin.Want(http.StatusNoContent, "DELETE", p, nil, nil, a.etag(p))
+}
+
+// A move or delete that waits for approval, or was rejected, is returned for its
+// key also when its event is gone in the meantime.
+func TestRepeatedKeyOfAnUnappliedChangeWhenTheEventIsGone(t *testing.T) {
+	for _, op := range []string{"move", "delete"} {
+		for _, status := range []string{"pending", "rejected"} {
+			t.Run(op+"/"+status, func(t *testing.T) {
+				a := newAgency(t, "Google")
+				a.policy(0, "approval_required")
+				by, call := a.agent(), a.call(op).with("idempotency_key", "once")
+				first := a.asked(by, call)
+				if status == "rejected" {
+					p := "/api/v1/proposals/" + first.Proposal.ID
+					a.admin.Want(http.StatusOK, "POST", p+"/reject", map[string]any{}, nil, a.etag(p))
+				}
+				a.policy(0, "auto_approve")
+				if got := a.asked(a.agent(), a.call("delete")); got.Outcome != "applied" {
+					t.Fatalf("%+v", got)
+				}
+				if got := a.http(a.agent(), a.call(op)); got.status != http.StatusNotFound {
+					t.Fatalf("the event is not gone: %d %s", got.status, got.body)
+				}
+				for endpoint, do := range a.endpoints() {
+					if again := do(by, call).change(t); again.Proposal.ID != first.Proposal.ID || again.Proposal.Status != status {
+						t.Errorf("%s: %+v", endpoint, again)
+					}
+				}
+			})
+		}
+	}
+}
+
 var requestID = regexp.MustCompile(`"request_id":"[^"]*"`)
 
 // A client that may no longer read a calendar of its move or delete gets the
@@ -96,12 +138,16 @@ func TestRepeatedKeyWithoutAccess(t *testing.T) {
 			t.Run(provider+"/"+op, func(t *testing.T) {
 				for _, loss := range []struct {
 					name, query string
+					remove      bool // the account, through the API
 					calendar    int
 					reads       bool
 				}{
 					{name: "grant removed", query: `DELETE FROM mcp_grants WHERE client_id = ?1 AND calendar_id = ?2`},
 					{name: "calendar hidden", query: `UPDATE calendars SET policy = 'hidden' WHERE ?1 <> '' AND id = ?2`},
 					{name: "grant to the target removed", query: `DELETE FROM mcp_grants WHERE client_id = ?1 AND calendar_id = ?2`, calendar: 1},
+					{name: "account removed", remove: true},
+					{name: "grant lowered to busy time", query: `UPDATE mcp_grants SET access = 'availability' WHERE client_id = ?1 AND calendar_id = ?2`},
+					{name: "grant to the target lowered to busy time", query: `UPDATE mcp_grants SET access = 'availability' WHERE client_id = ?1 AND calendar_id = ?2`, calendar: 1},
 					{name: "grant lowered to read", query: `UPDATE mcp_grants SET access = 'read' WHERE client_id = ?1 AND calendar_id = ?2`, reads: true},
 				} {
 					if loss.calendar == 1 && op != "move" {
@@ -110,7 +156,9 @@ func TestRepeatedKeyWithoutAccess(t *testing.T) {
 					t.Run(loss.name, func(t *testing.T) {
 						a := newAgency(t, provider)
 						by, call, first := a.applied(op, a.http)
-						if _, err := a.Store.Write().ExecContext(t.Context(), loss.query, by.id, a.calendars[loss.calendar]); err != nil {
+						if loss.remove {
+							a.removeAccount(a.calendars[loss.calendar])
+						} else if _, err := a.Store.Write().ExecContext(t.Context(), loss.query, by.id, a.calendars[loss.calendar]); err != nil {
 							t.Fatal(err)
 						}
 						for endpoint, do := range a.endpoints() {

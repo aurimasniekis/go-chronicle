@@ -76,7 +76,8 @@ func masked(ctx context.Context, p proposals.Proposal) bool {
 }
 
 // mayShow refuses to approve or retry p, with the reviewer's patch, when the
-// result would show the caller what it reads as busy time.
+// result would show the caller what it reads as busy time, or would change who
+// the guests of such an event are, as a guest reads it.
 func mayShow(ctx context.Context, p proposals.Proposal, patch proposals.Patch) error {
 	verb := "approving"
 	switch p.Status {
@@ -89,6 +90,9 @@ func mayShow(ctx context.Context, p proposals.Proposal, patch proposals.Patch) e
 	if p.Proposed == nil || !masked(ctx, p) {
 		return nil
 	}
+	if patch.Attendees != nil || changesGuests(p) {
+		return apperr.New(apperr.CodeForbidden, "the change is to the guests of a private event: %s it needs %s", verb, identity.EventsPrivate)
+	}
 	result := *p.Proposed
 	if patch.Visibility != nil {
 		result.Visibility = *patch.Visibility
@@ -97,6 +101,15 @@ func mayShow(ctx context.Context, p proposals.Proposal, patch proposals.Patch) e
 		return nil
 	}
 	return apperr.New(apperr.CodeForbidden, "the change would show a private event: %s it needs %s", verb, identity.EventsPrivate)
+}
+
+// changesGuests reports whether p adds or removes a guest.
+func changesGuests(p proposals.Proposal) bool {
+	var was []calendar.Attendee
+	if p.Original != nil {
+		was = p.Original.Attendees
+	}
+	return calendar.Lacks(was, p.Proposed.Attendees) || calendar.Lacks(p.Proposed.Attendees, was)
 }
 
 // maskAudit withholds the names of private events from those who may not see
@@ -243,7 +256,8 @@ func AddProposals(ops *Operations, d Proposals) {
 		})
 	Add(ops, huma.Operation{OperationID: "approve-proposal", Method: http.MethodPost, Path: "/proposals/{id}/approve", Summary: "Approve and apply a proposal",
 		Description: "Applies the change at the provider unless the event changed since the proposal was made (then it becomes stale). " +
-			"Answers with the proposal in its new state. Without `events:private`, a change that would show a private event answers 403.", Tags: tags}, review,
+			"Answers with the proposal in its new state. Without `events:private`, a change that would show a private event, " +
+			"or change the guests of one, answers 403.", Tags: tags}, review,
 		func(ctx context.Context, in *struct {
 			DecisionInput
 			Body decisionBody
@@ -261,7 +275,8 @@ func AddProposals(ops *Operations, d Proposals) {
 	Add(ops, huma.Operation{OperationID: "edit-and-approve-proposal", Method: http.MethodPost, Path: "/proposals/{id}/edit-approve",
 		Summary: "Change a proposal, then approve and apply it",
 		Description: "For creates and updates. The client's version is kept beside yours. " +
-			"Without `events:private`, a result that would show a private event answers 403.",
+			"Without `events:private`, a result that would show a private event answers 403, and so does a change to the guests of one, " +
+			"also one that the client asked for.",
 		Tags: tags}, review,
 		func(ctx context.Context, in *struct {
 			DecisionInput
@@ -301,7 +316,7 @@ func AddProposals(ops *Operations, d Proposals) {
 			return decided(ctx, before, p, err)
 		})
 	Add(ops, huma.Operation{OperationID: "retry-proposal", Method: http.MethodPost, Path: "/proposals/{id}/retry", Summary: "Apply a failed proposal again",
-		Description: "Without `events:private`, retrying a change that would show a private event answers 403.", Tags: tags}, review,
+		Description: "Without `events:private`, retrying a change that would show a private event, or change the guests of one, answers 403.", Tags: tags}, review,
 		func(ctx context.Context, in *ByID) (*Versioned[proposals.Proposal], error) {
 			before, err := d.Proposals.Get(ctx, in.ID)
 			if err != nil {

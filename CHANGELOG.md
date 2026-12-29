@@ -8,6 +8,8 @@ generated from Conventional Commits by the release workflow.
 
 ### Changed
 
+- Without `events:private`, approving, editing and approving, or retrying a change to the guests of a private event
+  answers `403`.
 - Without `events:private` (only custom API tokens can review or read the audit log without it), approving, editing and
   approving, or retrying a change whose result would show a private event answers `403`, and `GET /audit-events` names
   the entries about proposals for private events, or proposals that no longer exist, `Busy`.

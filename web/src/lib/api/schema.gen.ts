@@ -754,7 +754,7 @@ export interface paths {
         put?: never;
         /**
          * Approve and apply a proposal
-         * @description Applies the change at the provider unless the event changed since the proposal was made (then it becomes stale). Answers with the proposal in its new state. Without `events:private`, a change that would show a private event answers 403.
+         * @description Applies the change at the provider unless the event changed since the proposal was made (then it becomes stale). Answers with the proposal in its new state. Without `events:private`, a change that would show a private event, or change the guests of one, answers 403.
          *
          *     Requires `proposals:review`.
          */
@@ -776,7 +776,7 @@ export interface paths {
         put?: never;
         /**
          * Change a proposal, then approve and apply it
-         * @description For creates and updates. The client's version is kept beside yours. Without `events:private`, a result that would show a private event answers 403.
+         * @description For creates and updates. The client's version is kept beside yours. Without `events:private`, a result that would show a private event answers 403, and so does a change to the guests of one, also one that the client asked for.
          *
          *     Requires `proposals:review`.
          */
@@ -838,7 +838,7 @@ export interface paths {
         put?: never;
         /**
          * Apply a failed proposal again
-         * @description Without `events:private`, retrying a change that would show a private event answers 403.
+         * @description Without `events:private`, retrying a change that would show a private event, or change the guests of one, answers 403.
          *
          *     Requires `proposals:review`.
          */

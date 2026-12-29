@@ -169,8 +169,9 @@ callers without `events:private`, also in the answers to decisions and in a
 proposal's history, where recorded reasons and errors are withheld (the reason
 given when a person approved or rejected it stays), and their searches do not
 match them. Such a caller cannot approve, edit and approve, or retry a change
-whose result would show a private event (`403`). In
-`GET /api/v1/audit-events` it reads `Busy` as the name in entries about a
+whose result would show a private event, or that adds or removes guests of one, as a guest reads it; editing and
+approving with a new guest list for a private event is refused too (`403`). Rejecting needs no more than the review.
+In `GET /api/v1/audit-events` it reads `Busy` as the name in entries about a
 proposal for a private event, and about a proposal that no longer exists. The
 change feed (`/api/v1/changes`) only shows a change to callers whose permissions cover its kind
 (`internal/httpapi/visibility.go`).

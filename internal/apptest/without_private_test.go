@@ -1,7 +1,10 @@
 package apptest_test
 
 import (
+	"encoding/json"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -164,5 +167,165 @@ func TestRetryThatShowsAPrivateEventNeedsThePermission(t *testing.T) {
 				t.Errorf("retry of a change that stays private: %d %s", got.status, got.body)
 			}
 		})
+	}
+}
+
+// Without events:private, nobody changes the guests of a private event while
+// approving: a guest reads it in their own calendar.
+func TestGuestsOfAPrivateEventNeedThePermission(t *testing.T) {
+	for provider := range providers {
+		t.Run(provider, func(t *testing.T) {
+			a := newAgency(t, provider)
+			a.restrictions(0, "approval_required", nil)
+			a.makePrivate(provider)
+			narrow := a.narrow()
+			patch := func(changes map[string]any) map[string]any { return map[string]any{"patch": changes} }
+			guests := []map[string]any{{"email": "guest@example.com"}}
+
+			p := a.proposed(map[string]any{"location": "elsewhere"})
+			writes := a.writes()
+			for what, changes := range map[string]map[string]any{
+				"a guest":                    {"attendees": guests},
+				"a guest, kept confidential": {"attendees": guests, "visibility": "confidential"},
+				"an empty guest list":        {"attendees": []map[string]any{}},
+			} {
+				got := a.decideAs(narrow, p, "edit-approve", patch(changes))
+				if got.status != http.StatusForbidden || !strings.Contains(got.body, "the change is to the guests of a private event: approving it needs events:private") {
+					t.Errorf("%s: %d %s", what, got.status, got.body)
+				}
+			}
+			if n := a.writes() - writes; n != 0 {
+				t.Errorf("%d writes after refused edits", n)
+			}
+			got := a.decideAs(a.admin, p, "edit-approve", patch(map[string]any{"attendees": guests}))
+			if got.status != http.StatusOK || !strings.Contains(got.body, `"status":"applied"`) {
+				t.Errorf("the administrator adds a guest: %d %s", got.status, got.body)
+			}
+		})
+	}
+}
+
+// The guests of an open event need no more than the review.
+func TestGuestsOfAnOpenEventNeedNoMoreThanTheReview(t *testing.T) {
+	a := newAgency(t, "Google")
+	a.restrictions(0, "approval_required", nil)
+	p := a.proposed(map[string]any{"location": "elsewhere"})
+	got := a.decideAs(a.narrow(), p, "edit-approve", map[string]any{"patch": map[string]any{"attendees": []map[string]any{{"email": "guest@example.com"}}}})
+	if got.status != http.StatusOK || !strings.Contains(got.body, `"status":"applied"`) {
+		t.Errorf("edit and approve: %d %s", got.status, got.body)
+	}
+}
+
+// Without events:private, nobody approves or retries a client's change to the
+// guests of a private event, and anyone who reviews may still reject it.
+func TestAClientsGuestsOfAPrivateEventNeedThePermission(t *testing.T) {
+	for provider := range providers {
+		t.Run(provider, func(t *testing.T) {
+			a := newAgency(t, provider)
+			a.restrictions(0, "approval_required", nil)
+			a.makePrivate(provider)
+			narrow := a.narrow()
+			guests := []map[string]any{{"email": "guest@example.com"}}
+			refused := func(what, verb string, got response) {
+				t.Helper()
+				if got.status != http.StatusForbidden || !strings.Contains(got.body, verb+" it needs events:private") {
+					t.Errorf("%s: %d %s", what, got.status, got.body)
+				}
+			}
+			create := func(changes map[string]any) string {
+				c := a.call("create")
+				maps.Copy(c.args["event"].(map[string]any), changes)
+				return "/api/v1/proposals/" + a.asked(a.agent(), c).Proposal.ID
+			}
+			invite := a.proposed(map[string]any{"attendees": guests})
+			created := create(map[string]any{"visibility": "private", "attendees": guests})
+
+			writes := a.writes()
+			for what, p := range map[string]string{"an update": invite, "a create": created} {
+				refused("approve "+what, "approving", a.decideAs(narrow, p, "approve", map[string]any{}))
+				refused("edit and approve "+what, "approving",
+					a.decideAs(narrow, p, "edit-approve", map[string]any{"patch": map[string]any{"location": "there"}}))
+			}
+			if n := a.writes() - writes; n != 0 {
+				t.Errorf("%d writes after refused approvals", n)
+			}
+			if got := a.decideAs(narrow, created, "reject", map[string]any{}); got.status != http.StatusOK {
+				t.Errorf("reject: %d %s", got.status, got.body)
+			}
+
+			a.wire.set(func() { a.wire.refuse = true })
+			got := a.decideAs(a.admin, invite, "approve", map[string]any{})
+			a.wire.set(func() { a.wire.refuse = false })
+			if got.status != http.StatusOK || !strings.Contains(got.body, `"status":"failed"`) {
+				t.Fatalf("approve: %d %s", got.status, got.body)
+			}
+			writes = a.writes()
+			refused("retry", "retrying", send(t.Context(), narrow, request{"POST", invite + "/retry", nil, nil}))
+			if n := a.writes() - writes; n != 0 {
+				t.Errorf("%d writes after the refused retry", n)
+			}
+
+			// A private event without guests needs no more than the review.
+			got = a.decideAs(narrow, create(map[string]any{"visibility": "private"}), "approve", map[string]any{})
+			if got.status != http.StatusOK || !strings.Contains(got.body, `"status":"applied"`) {
+				t.Errorf("approve a create without guests: %d %s", got.status, got.body)
+			}
+		})
+	}
+}
+
+// The changes of an edited proposal are those from its original to its result.
+func TestChangesOfAnEditedProposal(t *testing.T) {
+	for provider := range providers {
+		t.Run(provider, func(t *testing.T) {
+			a := newAgency(t, provider)
+			a.restrictions(0, "approval_required", nil)
+			narrow := a.narrow()
+			want := func(what, path, location, status string, fields ...string) {
+				t.Helper()
+				edit := map[string]any{"patch": map[string]any{"location": location}}
+				got := a.decideAs(narrow, path, "edit-approve", edit)
+				later := send(t.Context(), narrow, request{"GET", path, nil, nil})
+				for _, r := range []response{got, later} {
+					var p struct {
+						Status  string
+						Changes []struct{ Field string }
+					}
+					if err := json.Unmarshal([]byte(r.body), &p); err != nil {
+						t.Fatal(err)
+					}
+					var names []string
+					for _, c := range p.Changes {
+						names = append(names, c.Field)
+					}
+					if p.Status != status || !slices.Equal(names, fields) {
+						t.Errorf("%s: %d %s", what, r.status, r.body)
+					}
+				}
+			}
+			want("an unchanged event", a.proposed(map[string]any{"title": "Renamed"}), "there", "applied", "title", "location")
+
+			p := a.proposed(map[string]any{"title": "Renamed again"})
+			if provider == "Google" {
+				a.onGoogle(func(e map[string]any) { e["description"] = "Another agenda" })
+			} else {
+				a.guestsOnEvent("DESCRIPTION:Another agenda\r\n")
+				a.sync(0)
+			}
+			want("a changed event", p, "elsewhere", "stale", "title", "location")
+		})
+	}
+}
+
+// A proposal to create has no event to compare with: all of it is new.
+func TestChangesOfAnEditedCreate(t *testing.T) {
+	a := newAgency(t, "Google")
+	a.restrictions(0, "approval_required", nil)
+	p := "/api/v1/proposals/" + a.asked(a.agent(), a.call("create")).Proposal.ID
+	got := a.decideAs(a.admin, p, "edit-approve", map[string]any{"patch": map[string]any{"location": "there"}})
+	for _, part := range []string{`"status":"applied"`, `{"field":"title","before":""`, `{"field":"location","before":"","after":"there"}`} {
+		if !strings.Contains(got.body, part) {
+			t.Errorf("no %s in %d %s", part, got.status, got.body)
+		}
 	}
 }

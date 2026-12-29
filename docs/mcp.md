@@ -385,8 +385,10 @@ pending ──approve──▶ approved ──▶ applying ──▶ applied
   the start time stored with the proposal has passed.
 - **Reviewers** approve, edit and approve (creates and updates only; the
   client's version is kept beside the reviewer's), reject with a reason, or
-  retry failed proposals. Clients cannot decide proposals: there is no tool
-  for it and client tokens are refused by the admin API.
+  retry failed proposals. An API token without `events:private` reads a
+  proposal about a private event as `Busy` and can only reject or withdraw it.
+  Clients cannot decide proposals: there is no tool for it and client tokens
+  are refused by the admin API.
 
 ### Approval and writing
 

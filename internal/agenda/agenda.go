@@ -255,6 +255,15 @@ func (a *Agenda) ChangedPrivate(ctx context.Context, master EventRecord) (privat
 	return private, err
 }
 
+// SeriesPrivate reports whether the series of an occurrence that is stored on
+// its own is private.
+func (a *Agenda) SeriesPrivate(ctx context.Context, changed EventRecord) (private bool, err error) {
+	err = a.st.Read().QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM calendar_events WHERE calendar_id = ? AND recurrence_id = ''
+		AND uid = ? AND json_extract(data, '$.visibility') IN (?, ?))`,
+		changed.CalendarID, changed.Event.UID, calendar.VisibilityPrivate, calendar.VisibilityConfidential).Scan(&private)
+	return private, err
+}
+
 // Occurrence reads one occurrence by reference.
 func (a *Agenda) Occurrence(ctx context.Context, ref string) (Occurrence, error) {
 	eventID, rid := ParseRef(ref)

@@ -213,7 +213,7 @@ func TestPublishedPrivateEvents(t *testing.T) {
 					c.args["changes"] = map[string]any{"visibility": "default", "title": "Now open"}
 					path := p.ask(c)
 					p.published([]string{"SECRET", "Now open"}, nil)
-					// A proposal made by an earlier version holds no note.
+					// Also without the note of what the change opens.
 					p.sql(`UPDATE proposals SET proposed = json_remove(proposed, '$.private', '$.unveils')`)
 					p.decide(path, "approve", map[string]any{}, "applied")
 					// The event is open now, its earlier title stays private.
@@ -318,6 +318,24 @@ func TestPublishedPrivateEvents(t *testing.T) {
 					p.wire.set(func() { p.wire.refuse = true })
 					p.decide(path, "edit-approve", map[string]any{"patch": map[string]any{"visibility": "default"}}, "failed")
 					p.published([]string{"Renamed"}, nil)
+				})
+				t.Run("stored event data that cannot be read", func(t *testing.T) {
+					p, _ := publishingPrivate(t, provider, setting, false)
+					p.inApp("public", "", "")
+					first, second := p.ask(p.agency.call("update")), p.ask(p.agency.call("update"))
+					p.published(nil, nil)
+					p.sql(`UPDATE calendar_events SET data = '[]'`)
+					p.decide(first, "reject", map[string]any{}, "rejected")
+					id := strings.TrimPrefix(second, "/api/v1/proposals/")
+					p.sql(`UPDATE proposals SET expires_at = 1 WHERE id = ?`, id)
+					p.lookAtWaiting(id)
+					got := p.published([]string{"SECRET", "Renamed"}, nil)
+					for _, kind := range []string{"proposal.rejected", "proposal.expired"} {
+						// Busy time has no title.
+						if told, ok := got[kind]; !ok || told != (titles{}) {
+							t.Errorf("%s shows %+v", kind, told)
+						}
+					}
 				})
 			})
 		}

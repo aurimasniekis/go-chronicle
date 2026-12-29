@@ -518,7 +518,10 @@ func (s *Service) emit(ctx context.Context, tx *sqlitedb.Tx, p Proposal, action 
 		busy.Original = p.Scope != calendar.ScopeThisAndFuture && p.Proposed.Private()
 	} else {
 		if busy, err = s.privateNow(ctx, p); err != nil {
-			return err
+			// Nothing waits for this answer. The error may quote the stored event,
+			// so it is not logged.
+			s.log.Warn("cannot tell whether an event is private; publishing it as busy", "proposal", p.ID)
+			busy = publish.Busy{Original: true, Proposed: true}
 		}
 		// Nor what the change would open, or what the client asked to be private.
 		busy.Proposed = busy.Proposed || p.unveils || p.ClientProposed.Private()

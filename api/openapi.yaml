@@ -4056,7 +4056,7 @@ paths:
   /proposals:
     get:
       description: |-
-        Newest first. Every change of an MCP client is a proposal, also the ones a calendar applies without approval.
+        Newest first. Every change of an MCP client is a proposal, also the ones a calendar applies without approval. Without `events:private`, proposals about private events read as `Busy`, and `q` does not match them.
 
         Requires `proposals:read`.
       operationId: list-proposals
@@ -4217,7 +4217,7 @@ paths:
   /proposals/{id}/approve:
     post:
       description: |-
-        Applies the change at the provider unless the event changed since the proposal was made (then it becomes stale). Answers with the proposal in its new state. Without `events:private`, a change that would show a private event, or change the guests of one, answers 403.
+        Applies the change at the provider unless the event changed since the proposal was made (then it becomes stale). Answers with the proposal in its new state. Without `events:private`, a proposal about a private event answers 403.
 
         Requires `proposals:review`.
       operationId: approve-proposal
@@ -4267,7 +4267,7 @@ paths:
   /proposals/{id}/edit-approve:
     post:
       description: |-
-        For creates and updates. The client's version is kept beside yours. Without `events:private`, a result that would show a private event answers 403, and so does a change to the guests of one, also one that the client asked for.
+        For creates and updates. The client's version is kept beside yours. Without `events:private`, a proposal about a private event answers 403.
 
         Requires `proposals:review`.
       operationId: edit-and-approve-proposal
@@ -4395,7 +4395,7 @@ paths:
   /proposals/{id}/retry:
     post:
       description: |-
-        Without `events:private`, retrying a change that would show a private event, or change the guests of one, answers 403.
+        Without `events:private`, a proposal about a private event answers 403.
 
         Requires `proposals:review`.
       operationId: retry-proposal

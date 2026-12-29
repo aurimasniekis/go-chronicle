@@ -2,6 +2,7 @@ package apptest_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"maps"
 	"net/http"
 	"slices"
@@ -15,15 +16,7 @@ import (
 
 // narrow is an API token that reviews changes and reads the audit log without
 // events:private.
-func (a *agency) narrow() *apptest.Client {
-	a.t.Helper()
-	var issued struct {
-		Token string `json:"token"`
-	}
-	a.admin.Want(http.StatusCreated, "POST", "/api/v1/auth/tokens", map[string]any{"name": "narrow", "permissions": []map[string]string{
-		{"object": "proposals", "action": "read"}, {"object": "proposals", "action": "review"}, {"object": "audit", "action": "read"}}}, &issued)
-	return a.WithToken(issued.Token)
-}
+func (a *agency) narrow() *apptest.Client { return a.token() }
 
 // decideAs decides on the proposal at path as c does who just read it.
 func (a *agency) decideAs(c *apptest.Client, path, action string, body any) response {
@@ -40,47 +33,346 @@ func (a *agency) proposed(changes map[string]any) string {
 	return "/api/v1/proposals/" + a.asked(a.agent(), c).Proposal.ID
 }
 
-// Without events:private, nobody approves a change whose result would show a
-// private event.
-func TestApprovalThatShowsAPrivateEventNeedsThePermission(t *testing.T) {
-	a := newAgency(t, "Google")
-	a.restrictions(0, "approval_required", nil)
-	a.makePrivate("Google")
-	narrow := a.narrow()
-	public := func(v string) map[string]any { return map[string]any{"patch": map[string]any{"visibility": v}} }
+// privacyCase is a change that a client asks for, and whether an event that it is
+// about or writes is private.
+type privacyCase struct {
+	name    string
+	call    agentCall
+	private bool
+	// refused: only the refusals are looked at, as writing it would leave the
+	// next ones without their event.
+	refused bool
+}
 
-	refused := func(what, path, action string, body any) {
-		t.Helper()
-		got := a.decideAs(narrow, path, action, body)
-		if got.status != http.StatusForbidden || !strings.Contains(got.body, "events:private") {
-			t.Errorf("%s: %d %s", what, got.status, got.body)
+// token is an API token that reads and reviews changes, with more permissions.
+func (a *agency) token(more ...string) *apptest.Client {
+	a.t.Helper()
+	permissions := []map[string]string{}
+	for _, p := range append([]string{"proposals:read", "proposals:review", "audit:read"}, more...) {
+		object, action, _ := strings.Cut(p, ":")
+		permissions = append(permissions, map[string]string{"object": object, "action": action})
+	}
+	var issued struct {
+		Token string `json:"token"`
+	}
+	a.callers++
+	a.admin.Want(http.StatusCreated, "POST", "/api/v1/auth/tokens",
+		map[string]any{"name": fmt.Sprintf("token%d", a.callers), "permissions": permissions}, &issued)
+	return a.WithToken(issued.Token)
+}
+
+// fails makes a stored proposal one that the provider refused.
+func (a *agency) fails(id string) {
+	a.t.Helper()
+	a.onStored(`UPDATE proposals SET status = 'failed', last_error = 'refused', version = version + 1 WHERE id = ?`, id)
+}
+
+func (a *agency) onStored(statement, id string) {
+	a.t.Helper()
+	err := a.Store.DB.Tx(a.t.Context(), "test.change", func(tx *sqlitedb.Tx) error {
+		_, err := tx.ExecContext(a.t.Context(), statement, id)
+		return err
+	})
+	if err != nil {
+		a.t.Fatal(err)
+	}
+}
+
+// readsAsBusy checks that everything c reads of a proposal is about busy time, or
+// that nothing is.
+func (a *agency) readsAsBusy(c *apptest.Client, id string, want bool) {
+	a.t.Helper()
+	type row struct{ ID, Title string }
+	var one row
+	c.Want(http.StatusOK, "GET", "/api/v1/proposals/"+id, nil, &one)
+	var all, found struct{ Items []row }
+	c.Want(http.StatusOK, "GET", "/api/v1/proposals", nil, &all)
+	// In the title of every event of these tests.
+	c.Want(http.StatusOK, "GET", "/api/v1/proposals?q=e", nil, &found)
+	var history struct {
+		Items []struct{ Details map[string]any }
+	}
+	c.Want(http.StatusOK, "GET", "/api/v1/proposals/"+id+"/history", nil, &history)
+	var log struct {
+		Items []struct{ Target struct{ Name string } }
+	}
+	c.Want(http.StatusOK, "GET", "/api/v1/audit-events?target_kind=proposal&target_id="+id, nil, &log)
+	of := func(r row) bool { return r.ID == id }
+	listed := slices.IndexFunc(all.Items, of)
+	if listed < 0 || len(history.Items) == 0 || len(log.Items) == 0 {
+		a.t.Fatalf("listed at %d, %d entries of history, %d of the audit log", listed, len(history.Items), len(log.Items))
+	}
+	_, fields := history.Items[0].Details["fields"]
+	for what, busy := range map[string]bool{
+		"get": one.Title == "Busy", "list": all.Items[listed].Title == "Busy", "search": !slices.ContainsFunc(found.Items, of),
+		"history": !fields, "audit log": log.Items[0].Target.Name == "Busy",
+	} {
+		if busy != want {
+			a.t.Errorf("%s: busy %v, want %v", what, busy, want)
 		}
 	}
-	shows := a.proposed(map[string]any{"visibility": "default"})
-	refused("approve", shows, "approve", map[string]any{})
-	refused("edit and approve", shows, "edit-approve", map[string]any{"patch": map[string]any{"location": "there"}})
-	refused("edit without changes", shows, "edit-approve", map[string]any{"patch": map[string]any{}})
-	keeps := a.proposed(map[string]any{"location": "elsewhere"})
-	refused("edit to default", keeps, "edit-approve", public("default"))
-	refused("edit to public", keeps, "edit-approve", public("public"))
-	if v := a.atGoogle(firstGoogle, "meeting", "visibility"); v != "private" {
-		t.Fatalf("visibility %v after refused approvals", v)
-	}
+}
 
-	// What is wrong with the reviewer's own change is not told.
-	got := a.decideAs(narrow, keeps, "edit-approve", map[string]any{"patch": map[string]any{"end": map[string]any{"date": "soon"}}})
-	if got.status != http.StatusBadRequest && got.status != http.StatusUnprocessableEntity ||
-		!strings.Contains(got.body, "the change was not accepted") {
-		t.Errorf("a wrong edit: %d %s", got.status, got.body)
+// decisions runs the changes: without events:private a proposal about a private
+// event reads as busy time and is only rejected. Everything else is decided by
+// whoever reviews.
+func (a *agency) decisions(cases []privacyCase) {
+	a.restrictions(0, "approval_required", nil)
+	narrow, wide, by := a.token(), a.token("events:private"), a.agent()
+	t := a.t
+	propose := func(t *testing.T, c privacyCase) (id, path string) {
+		t.Helper()
+		got := a.http(by, c.call)
+		if got.status != http.StatusOK || got.change(t).Outcome != "pending_approval" {
+			t.Fatalf("%d %s", got.status, got.body)
+		}
+		id = got.change(t).Proposal.ID
+		return id, "/api/v1/proposals/" + id
 	}
+	edit := map[string]any{"patch": map[string]any{"description": "Agenda"}}
+	run := func(name string, do func(t *testing.T)) {
+		t.Run(name, func(sub *testing.T) {
+			a.For(sub)
+			a.t = sub
+			defer func() { a.t = t }()
+			do(sub)
+		})
+	}
+	for _, c := range cases {
+		run(c.name, func(t *testing.T) {
+			id, path := propose(t, c)
+			a.readsAsBusy(narrow, id, c.private)
+			a.readsAsBusy(wide, id, false)
+			if !c.private {
+				if got := a.decideAs(narrow, path, "reject", map[string]any{}); got.status != http.StatusOK {
+					t.Errorf("reject: %d %s", got.status, got.body)
+				}
+				return
+			}
+			version := func() string { return a.admin.Want(http.StatusOK, "GET", path, nil, nil).Get("ETag") }
+			writes, before := a.writes(), version()
+			refused := func(what string, got response) {
+				t.Helper()
+				if got.status != http.StatusForbidden || !strings.Contains(got.body, "needs events:private") {
+					t.Errorf("%s: %d %s", what, got.status, got.body)
+				}
+				if n := a.writes() - writes; n != 0 || version() != before {
+					t.Errorf("after %s: %d writes, version %s, was %s", what, n, version(), before)
+				}
+			}
+			refused("approve", a.decideAs(narrow, path, "approve", map[string]any{}))
+			refused("edit and approve", a.decideAs(narrow, path, "edit-approve", edit))
+			refused("an edit that changes nothing", a.decideAs(narrow, path, "edit-approve", map[string]any{"patch": map[string]any{}}))
+			a.fails(id)
+			before = version()
+			refused("retry", send(t.Context(), narrow, request{"POST", path + "/retry", nil, nil}))
+			_, path = propose(t, c)
+			got := a.decideAs(narrow, path, "reject", map[string]any{})
+			if got.status != http.StatusOK || !strings.Contains(got.body, `"status":"rejected"`) || !strings.Contains(got.body, `"title":"Busy"`) {
+				t.Errorf("reject: %d %s", got.status, got.body)
+			}
+		})
+	}
+	for i, c := range cases {
+		if c.refused {
+			continue
+		}
+		run(c.name+", approved", func(t *testing.T) {
+			_, path := propose(t, c)
+			who := narrow
+			if c.private {
+				who = []*apptest.Client{a.admin, wide}[i%2]
+			}
+			action, body := "approve", map[string]any{}
+			if c.call.tool == "update_event" || c.call.tool == "create_event" {
+				action, body = "edit-approve", edit
+			}
+			if got := a.decideAs(who, path, action, body); got.status != http.StatusOK || !strings.Contains(got.body, `"status":"applied"`) {
+				t.Errorf("%s: %d %s", action, got.status, got.body)
+			}
+		})
+	}
+}
 
-	// A result that stays private needs no more than the review.
-	if got := a.decideAs(narrow, shows, "edit-approve", public("confidential")); got.status != http.StatusOK {
-		t.Errorf("edit to confidential: %d %s", got.status, got.body)
+// filled is a call with these fields of its event or its changes set.
+func (c agentCall) filled(part string, fields map[string]any) agentCall {
+	c.args = maps.Clone(c.args)
+	of, _ := c.args[part].(map[string]any)
+	of = maps.Clone(of)
+	maps.Copy(of, fields)
+	c.args[part] = of
+	return c
+}
+
+// Without events:private, a proposal about a private event is only read as busy
+// time and rejected, whatever it asks for.
+func TestDecisionsOnAnEventWithoutThePermission(t *testing.T) {
+	for provider, me := range map[string]string{"Google": firstGoogle, "CalDAV": ownerDAV} {
+		guests := map[string]any{"attendees": []map[string]any{{"email": me}, {"email": "guest@example.com"}}}
+		for _, private := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/private %v", provider, private), func(t *testing.T) {
+				a := newAgency(t, provider)
+				kept := "default"
+				if private {
+					a.makePrivate(provider)
+					kept = "confidential"
+				}
+				update := func(changes map[string]any) agentCall {
+					c := a.call("update")
+					c.args["changes"] = changes
+					return c
+				}
+				a.decisions([]privacyCase{
+					{name: "update", call: update(map[string]any{"location": "elsewhere"}), private: private},
+					{name: "guests", call: update(guests), private: private},
+					{name: "visibility kept", call: update(map[string]any{"visibility": kept, "location": "there"}), private: private},
+					{name: "visibility public", call: update(map[string]any{"visibility": "public"}), private: private, refused: true},
+					{name: "made private", call: update(map[string]any{"visibility": "private", "location": "here"}), private: true, refused: true},
+					{name: "respond", call: a.call("respond"), private: private},
+					{name: "create open", call: a.call("create")},
+					{name: "create private", call: a.call("create").filled("event", map[string]any{"visibility": "private"}), private: true},
+					{name: "delete", call: a.call("delete"), private: private, refused: true},
+					{name: "move", call: a.call("move"), private: private},
+				})
+			})
+		}
 	}
-	p := a.proposed(map[string]any{"visibility": "default"})
-	if got := a.decideAs(a.admin, p, "approve", map[string]any{}); got.status != http.StatusOK {
-		t.Errorf("the administrator approves: %d %s", got.status, got.body)
+}
+
+// conceal makes the series, its changed third occurrence or both private.
+func (s *series) conceal(master, changed bool) {
+	s.t.Helper()
+	if s.provider == "Google" {
+		g := s.google.events
+		g.set(func() {
+			for id, e := range g.calendars[firstGoogle] {
+				if is := strings.Contains(id, "_"); is && changed || !is && master {
+					e["visibility"], e["etag"] = "private", "\"private "+id+"\""
+				}
+			}
+		})
+	} else {
+		st, body := dav(s.t, "GET", s.at("meeting"), "", nil)
+		if st != http.StatusOK {
+			s.t.Fatalf("GET: %d %s", st, body)
+		}
+		const begin = "BEGIN:VEVENT\r\n"
+		parts := strings.Split(body, begin)
+		for i, part := range parts[1:] {
+			if is := strings.Contains(part, "RECURRENCE-ID"); is && changed || !is && master {
+				parts[i+1] = "CLASS:PRIVATE\r\n" + part
+			}
+		}
+		if st, b := dav(s.t, "PUT", s.at("meeting"), strings.Join(parts, begin), map[string]string{"Content-Type": "text/calendar"}); st/100 != 2 {
+			s.t.Fatalf("PUT: %d %s", st, b)
+		}
+	}
+	s.sync(0)
+}
+
+// A change of an occurrence is also about its series, and one of a series also
+// about the occurrences that were changed on their own.
+func TestDecisionsOnASeriesWithoutThePermission(t *testing.T) {
+	for provider, me := range map[string]string{"Google": firstGoogle, "CalDAV": ownerDAV} {
+		guests := map[string]any{"attendees": []map[string]any{{"email": me}, {"email": "guest@example.com"}}}
+		for _, hidden := range []struct {
+			name            string
+			master, changed bool
+		}{
+			{"all open", false, false}, {"a private series with an open occurrence", true, false}, {"an open series with a private occurrence", false, true},
+		} {
+			t.Run(provider+"/"+hidden.name, func(t *testing.T) {
+				k := seriesKinds[0]
+				s := invited(t, provider, k, thirdMoved)
+				s.conceal(hidden.master, hidden.changed)
+				const one, future, entire = "this_occurrence", "this_and_future", "entire_series"
+				on := func(op string, n int, scope string, changes map[string]any) agentCall {
+					return s.on(op, k.key(k.starts(t)[n]), scope, changes)
+				}
+				location := func(v string) map[string]any { return map[string]any{"location": v} }
+				var occurrence string
+				if err := s.Store.Read().QueryRowContext(t.Context(), `SELECT id FROM calendar_events WHERE calendar_id = ? AND recurrence_id != ''`,
+					s.calendars[0]).Scan(&occurrence); err != nil {
+					t.Fatal(err)
+				}
+				series, some := hidden.master, hidden.master || hidden.changed
+				s.decisions([]privacyCase{
+					{name: "update an occurrence", call: on("update", 1, one, location("a")), private: series},
+					{name: "update the changed occurrence", call: on("update", 2, one, location("b")), private: some},
+					{name: "update the changed occurrence by its own ID", call: s.agency.call("update").of(s.event, occurrence), private: some, refused: true},
+					{name: "update the series", call: on("update", 0, entire, location("c")), private: some},
+					{name: "respond for an occurrence", call: on("respond", 1, one, nil), private: series},
+					{name: "respond for the changed occurrence", call: on("respond", 2, one, nil), private: some},
+					{name: "respond for the series", call: on("respond", 0, entire, nil), private: some},
+					{name: "guests from an occurrence on", call: on("update", 1, future, guests), private: some, refused: true},
+					{name: "guests from the changed occurrence on", call: on("update", 2, future, guests), private: some, refused: true},
+					{name: "visibility from the changed occurrence on", call: on("update", 2, future, map[string]any{"visibility": "default", "location": "d"}), private: some, refused: true},
+					{name: "delete the changed occurrence", call: on("delete", 2, one, nil), private: some, refused: true},
+					{name: "delete from an occurrence on", call: on("delete", 1, future, nil), private: some, refused: true},
+					{name: "delete the series", call: on("delete", 0, entire, nil), private: some, refused: true},
+					{name: "delete an occurrence", call: on("delete", 1, one, nil), private: series},
+					{name: "update from the changed occurrence on", call: on("update", 2, future, location("e")), private: some},
+				})
+			})
+		}
+	}
+}
+
+// A proposal stored without the note of what is private: a change of a series or
+// an occurrence counts as private, and whoever may see private events decides on
+// it as on any other.
+func TestDecisionsOnProposalsStoredWithoutTheNote(t *testing.T) {
+	for provider := range providers {
+		t.Run(provider, func(t *testing.T) {
+			k := seriesKinds[0]
+			s := invited(t, provider, k, thirdMoved)
+			s.restrictions(0, "approval_required", nil)
+			narrow, wide, by := s.token(), s.token("events:private"), s.agent()
+			stored := func(c agentCall) (id, path string) {
+				t.Helper()
+				id = s.asked(by, c).Proposal.ID
+				s.onStored(`UPDATE proposals SET proposed = iif(operation = 'delete', NULL, json_remove(proposed, '$.private')) WHERE id = ?`, id)
+				return id, "/api/v1/proposals/" + id
+			}
+			on := func(op string, n int, scope string, changes map[string]any) agentCall {
+				return s.on(op, k.key(k.starts(t)[n]), scope, changes)
+			}
+			applied := func(who *apptest.Client, path, action string, body any) {
+				t.Helper()
+				if got := s.decideAs(who, path, action, body); got.status != http.StatusOK || !strings.Contains(got.body, `"status":"applied"`) {
+					t.Errorf("%s: %d %s", action, got.status, got.body)
+				}
+			}
+			edit := map[string]any{"patch": map[string]any{"description": "Agenda"}}
+			for i, c := range []agentCall{
+				on("update", 1, "this_occurrence", map[string]any{"location": "a"}),
+				on("update", 0, "entire_series", map[string]any{"location": "b"}),
+				on("respond", 2, "this_occurrence", nil),
+				on("delete", 1, "this_occurrence", nil),
+				on("update", 2, "this_and_future", map[string]any{"location": "c"}),
+			} {
+				id, path := stored(c)
+				s.readsAsBusy(narrow, id, true)
+				if got := s.decideAs(narrow, path, "approve", map[string]any{}); got.status != http.StatusForbidden {
+					t.Errorf("%s approved: %d %s", c.tool, got.status, got.body)
+				}
+				who := []*apptest.Client{s.admin, wide}[i%2]
+				s.readsAsBusy(who, id, false)
+				if i == 1 {
+					applied(who, path, "edit-approve", edit)
+					s.readsAsBusy(narrow, id, true)
+				} else {
+					applied(who, path, "approve", map[string]any{})
+				}
+			}
+			// This one holds the only event it is about.
+			id, path := stored(s.agency.call("create"))
+			s.readsAsBusy(narrow, id, false)
+			applied(narrow, path, "approve", map[string]any{})
+			id, path = stored(s.agency.call("create").filled("event", map[string]any{"visibility": "private"}))
+			s.readsAsBusy(narrow, id, true)
+			applied(s.admin, path, "approve", map[string]any{})
+		})
 	}
 }
 
@@ -123,154 +415,6 @@ func TestAuditLogNamesOfPrivateEvents(t *testing.T) {
 	}
 	if got := log(narrow); strings.Contains(got, "open title") {
 		t.Errorf("after the proposal is gone, the narrow token reads %s", got)
-	}
-}
-
-// Without events:private, nobody retries a change whose result would show a
-// private event.
-func TestRetryThatShowsAPrivateEventNeedsThePermission(t *testing.T) {
-	for provider := range providers {
-		t.Run(provider, func(t *testing.T) {
-			a := newAgency(t, provider)
-			a.restrictions(0, "approval_required", nil)
-			a.makePrivate(provider)
-			narrow := a.narrow()
-			// failed is a proposal that the provider refused to apply.
-			failed := func(changes map[string]any) string {
-				t.Helper()
-				p := a.proposed(changes)
-				a.wire.set(func() { a.wire.refuse = true })
-				got := a.decideAs(a.admin, p, "approve", map[string]any{})
-				a.wire.set(func() { a.wire.refuse = false })
-				if got.status != http.StatusOK || !strings.Contains(got.body, `"status":"failed"`) {
-					t.Fatalf("approve: %d %s", got.status, got.body)
-				}
-				return p
-			}
-			retry := func(p string) response { return send(t.Context(), narrow, request{"POST", p + "/retry", nil, nil}) }
-			read := func(p string) string {
-				return a.admin.Want(http.StatusOK, "GET", p, nil, nil).Get("ETag")
-			}
-			shows := failed(map[string]any{"visibility": "default"})
-			keeps := failed(map[string]any{"location": "elsewhere"})
-
-			writes, before := a.writes(), read(shows)
-			if got := retry(shows); got.status != http.StatusForbidden || !strings.Contains(got.body, "retrying it needs events:private") {
-				t.Errorf("retry: %d %s", got.status, got.body)
-			}
-			if n := a.writes() - writes; n != 0 || read(shows) != before {
-				t.Errorf("after the refused retry: %d writes, version %s, was %s", n, read(shows), before)
-			}
-
-			// A result that stays private needs no more than the review.
-			if got := retry(keeps); got.status != http.StatusOK || !strings.Contains(got.body, `"status":"applied"`) {
-				t.Errorf("retry of a change that stays private: %d %s", got.status, got.body)
-			}
-		})
-	}
-}
-
-// Without events:private, nobody changes the guests of a private event while
-// approving: a guest reads it in their own calendar.
-func TestGuestsOfAPrivateEventNeedThePermission(t *testing.T) {
-	for provider := range providers {
-		t.Run(provider, func(t *testing.T) {
-			a := newAgency(t, provider)
-			a.restrictions(0, "approval_required", nil)
-			a.makePrivate(provider)
-			narrow := a.narrow()
-			patch := func(changes map[string]any) map[string]any { return map[string]any{"patch": changes} }
-			guests := []map[string]any{{"email": "guest@example.com"}}
-
-			p := a.proposed(map[string]any{"location": "elsewhere"})
-			writes := a.writes()
-			for what, changes := range map[string]map[string]any{
-				"a guest":                    {"attendees": guests},
-				"a guest, kept confidential": {"attendees": guests, "visibility": "confidential"},
-				"an empty guest list":        {"attendees": []map[string]any{}},
-			} {
-				got := a.decideAs(narrow, p, "edit-approve", patch(changes))
-				if got.status != http.StatusForbidden || !strings.Contains(got.body, "the change is to the guests of a private event: approving it needs events:private") {
-					t.Errorf("%s: %d %s", what, got.status, got.body)
-				}
-			}
-			if n := a.writes() - writes; n != 0 {
-				t.Errorf("%d writes after refused edits", n)
-			}
-			got := a.decideAs(a.admin, p, "edit-approve", patch(map[string]any{"attendees": guests}))
-			if got.status != http.StatusOK || !strings.Contains(got.body, `"status":"applied"`) {
-				t.Errorf("the administrator adds a guest: %d %s", got.status, got.body)
-			}
-		})
-	}
-}
-
-// The guests of an open event need no more than the review.
-func TestGuestsOfAnOpenEventNeedNoMoreThanTheReview(t *testing.T) {
-	a := newAgency(t, "Google")
-	a.restrictions(0, "approval_required", nil)
-	p := a.proposed(map[string]any{"location": "elsewhere"})
-	got := a.decideAs(a.narrow(), p, "edit-approve", map[string]any{"patch": map[string]any{"attendees": []map[string]any{{"email": "guest@example.com"}}}})
-	if got.status != http.StatusOK || !strings.Contains(got.body, `"status":"applied"`) {
-		t.Errorf("edit and approve: %d %s", got.status, got.body)
-	}
-}
-
-// Without events:private, nobody approves or retries a client's change to the
-// guests of a private event, and anyone who reviews may still reject it.
-func TestAClientsGuestsOfAPrivateEventNeedThePermission(t *testing.T) {
-	for provider := range providers {
-		t.Run(provider, func(t *testing.T) {
-			a := newAgency(t, provider)
-			a.restrictions(0, "approval_required", nil)
-			a.makePrivate(provider)
-			narrow := a.narrow()
-			guests := []map[string]any{{"email": "guest@example.com"}}
-			refused := func(what, verb string, got response) {
-				t.Helper()
-				if got.status != http.StatusForbidden || !strings.Contains(got.body, verb+" it needs events:private") {
-					t.Errorf("%s: %d %s", what, got.status, got.body)
-				}
-			}
-			create := func(changes map[string]any) string {
-				c := a.call("create")
-				maps.Copy(c.args["event"].(map[string]any), changes)
-				return "/api/v1/proposals/" + a.asked(a.agent(), c).Proposal.ID
-			}
-			invite := a.proposed(map[string]any{"attendees": guests})
-			created := create(map[string]any{"visibility": "private", "attendees": guests})
-
-			writes := a.writes()
-			for what, p := range map[string]string{"an update": invite, "a create": created} {
-				refused("approve "+what, "approving", a.decideAs(narrow, p, "approve", map[string]any{}))
-				refused("edit and approve "+what, "approving",
-					a.decideAs(narrow, p, "edit-approve", map[string]any{"patch": map[string]any{"location": "there"}}))
-			}
-			if n := a.writes() - writes; n != 0 {
-				t.Errorf("%d writes after refused approvals", n)
-			}
-			if got := a.decideAs(narrow, created, "reject", map[string]any{}); got.status != http.StatusOK {
-				t.Errorf("reject: %d %s", got.status, got.body)
-			}
-
-			a.wire.set(func() { a.wire.refuse = true })
-			got := a.decideAs(a.admin, invite, "approve", map[string]any{})
-			a.wire.set(func() { a.wire.refuse = false })
-			if got.status != http.StatusOK || !strings.Contains(got.body, `"status":"failed"`) {
-				t.Fatalf("approve: %d %s", got.status, got.body)
-			}
-			writes = a.writes()
-			refused("retry", "retrying", send(t.Context(), narrow, request{"POST", invite + "/retry", nil, nil}))
-			if n := a.writes() - writes; n != 0 {
-				t.Errorf("%d writes after the refused retry", n)
-			}
-
-			// A private event without guests needs no more than the review.
-			got = a.decideAs(narrow, create(map[string]any{"visibility": "private"}), "approve", map[string]any{})
-			if got.status != http.StatusOK || !strings.Contains(got.body, `"status":"applied"`) {
-				t.Errorf("approve a create without guests: %d %s", got.status, got.body)
-			}
-		})
 	}
 }
 

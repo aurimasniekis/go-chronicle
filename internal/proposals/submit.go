@@ -302,6 +302,25 @@ type plan struct {
 	start, end time.Time
 }
 
+// private reports whether an event that pl is about or writes is private: the
+// event, its series, and for a change of a series each occurrence of it that was
+// changed on its own.
+func (s *Service) private(ctx context.Context, pl *plan) (bool, error) {
+	switch {
+	case pl.private || pl.before.Private() || pl.shown.Private() || pl.after.Private():
+		return true, nil
+	case pl.rec == nil:
+		return false, nil
+	case pl.rec.Event.Private():
+		return true, nil
+	case pl.rec.RecurrenceID != "":
+		return s.agenda.SeriesPrivate(ctx, *pl.rec)
+	case pl.series:
+		return s.agenda.ChangedPrivate(ctx, *pl.rec)
+	}
+	return false, nil
+}
+
 // loc is the zone of a calendar: its own, else Chronicle's.
 func (s *Service) loc(cal catalog.Calendar) *time.Location {
 	def := time.UTC
@@ -1061,18 +1080,19 @@ func (s *Service) submit(ctx context.Context, sub Submission) (Proposal, error) 
 	} else if pl.shown != nil {
 		title = pl.shown.Title
 	}
+	private, err := s.private(ctx, pl)
+	if err != nil {
+		return Proposal{}, err
+	}
 	asked, _ := json.Marshal(requester{sub.Requester, sub.TokenID})
 	reqJSON, _ := json.Marshal(req)
 	changesJSON, _ := json.Marshal(changes)
 	conflictsJSON, _ := json.Marshal(conflicts)
-	var original, proposed any
+	proposed, _ := json.Marshal(stored{Event: pl.after, Private: private})
+	var original any
 	if pl.shown != nil {
 		b, _ := json.Marshal(pl.shown)
 		original = string(b)
-	}
-	if pl.after != nil {
-		b, _ := json.Marshal(stored{Event: pl.after})
-		proposed = string(b)
 	}
 	var clientID any
 	if sub.ClientID != "" {
@@ -1115,7 +1135,7 @@ func (s *Service) submit(ctx context.Context, sub Submission) (Proposal, error) 
 			effective_access, send_updates, justification, correlation_id, idempotency_key, decided_by, decided_at, decision_reason, expires_at,
 			created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			id, number, req.Operation, pl.cal.ID, targetID, eventID, pl.recurrenceID, pl.scope, clientID, string(asked), string(status), title,
-			pl.start.UnixMilli(), pl.end.UnixMilli(), original, proposed, string(reqJSON), string(changesJSON), string(conflictsJSON), baseETag,
+			pl.start.UnixMilli(), pl.end.UnixMilli(), original, string(proposed), string(reqJSON), string(changesJSON), string(conflictsJSON), baseETag,
 			baseHash, string(sub.Access), req.SendUpdates, sub.Justification, sub.CorrelationID, sub.IdempotencyKey, decidedBy, decidedAt, reason,
 			expires, tx.NowMillis(), tx.NowMillis())
 		if err != nil {

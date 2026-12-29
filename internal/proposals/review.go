@@ -108,7 +108,11 @@ func (s *Service) storeEdit(ctx context.Context, tx *sqlitedb.Tx, p Proposal, ed
 	}
 	// The changes are those to the event as the proposal holds it, as at submit.
 	changes := calendar.Diff(p.Original, pl.after)
-	proposed, _ := marshal(stored{Event: pl.after, Client: client})
+	private, err := s.private(ctx, pl)
+	if err != nil {
+		return err
+	}
+	proposed, _ := marshal(stored{Event: pl.after, Client: client, Private: p.Private || private})
 	ok, err := store.Changed(ctx, tx, `UPDATE proposals SET proposed = ?, changes = ?, conflicts = ?, title = ?, start_at = ?, end_at = ?, edited = 1,
 		updated_at = ?, version = version + 1 WHERE id = ? AND version = ?`, proposed, mustJSON(changes), mustJSON(conflicts), pl.after.Title,
 		pl.start.UnixMilli(), pl.end.UnixMilli(), tx.NowMillis(), p.ID, p.Version)

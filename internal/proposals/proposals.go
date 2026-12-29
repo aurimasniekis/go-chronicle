@@ -186,6 +186,10 @@ type Proposal struct {
 	// ETag is the tag to send as If-Match when changing this version.
 	humakit.ETagField
 
+	// Private: an event that the change is about or writes is private, or, as
+	// it was stored without a note of that, may be.
+	Private bool `json:"-"`
+
 	baseHash string
 	baseETag string
 	idemKey  string
@@ -245,15 +249,28 @@ const cols = `p.id, p.number, p.operation, p.calendar_id, COALESCE(c.alias, ''),
 	COALESCE(p.event_id, ''), p.recurrence_id, p.scope, COALESCE(p.client_id, ''), p.requester, p.status, p.title, p.start_at, p.end_at,
 	p.original, p.proposed, p.request, p.changes, p.conflicts, p.base_etag, p.base_hash, p.effective_access, p.send_updates, p.justification,
 	p.correlation_id, p.idempotency_key, p.edited, p.decided_by, p.decided_at, p.decision_reason, p.result_event_id, p.last_error, p.expires_at,
-	p.created_at, p.updated_at, p.version`
+	p.created_at, p.updated_at, p.version, ` + isPrivate
 
 const from = ` FROM proposals p LEFT JOIN calendars c ON c.id = p.calendar_id LEFT JOIN calendars t ON t.id = p.target_calendar_id`
 
-// stored is the JSON of the proposed column: the event, and what the
-// client asked for when a reviewer edited it.
+// isPrivate tells whether an event that a proposal is about or writes is private.
+// A proposal without the note in its proposed column holds one event: for a
+// change of a series or an occurrence nothing tells of the others, so it counts
+// as private.
+const isPrivate = `(COALESCE(json_extract(p.proposed, '$.private'), p.scope != '')
+	OR COALESCE(json_extract(p.original, '$.visibility'), '') IN (` + hidden + `)
+	OR COALESCE(json_extract(p.proposed, '$.event.visibility'), '') IN (` + hidden + `)
+	OR COALESCE(json_extract(p.proposed, '$.client.visibility'), '') IN (` + hidden + `))`
+
+const hidden = `'` + calendar.VisibilityPrivate + `', '` + calendar.VisibilityConfidential + `'`
+
+// stored is the JSON of the proposed column: the event, what the client asked
+// for when a reviewer edited it, and whether an event that the proposal is about
+// or writes is private.
 type stored struct {
-	Event  *calendar.Event `json:"event,omitempty"`
-	Client *calendar.Event `json:"client,omitempty"`
+	Event   *calendar.Event `json:"event,omitempty"`
+	Client  *calendar.Event `json:"client,omitempty"`
+	Private bool            `json:"private"`
 }
 
 func scan(r interface{ Scan(...any) error }) (Proposal, error) {
@@ -266,7 +283,7 @@ func scan(r interface{ Scan(...any) error }) (Proposal, error) {
 	err := r.Scan(&p.ID, &p.Number, &p.Operation, &p.CalendarID, &p.Calendar, &p.TargetID, &p.Target, &p.EventID, &rid, &p.Scope, &p.ClientID,
 		&asked, &p.Status, &p.Title, &start, &end, &original, &proposed, &request, &changes, &conflicts, &p.baseETag, &p.baseHash,
 		&p.EffectiveAccess, &p.SendUpdates, &p.Justification, &p.CorrelationID, &p.idemKey, &p.Edited, &p.DecidedBy, &decided, &p.DecisionReason,
-		&p.ResultEventID, &p.LastError, &expires, &created, &updated, &p.Version)
+		&p.ResultEventID, &p.LastError, &expires, &created, &updated, &p.Version, &p.Private)
 	if err != nil {
 		return p, err
 	}
@@ -363,10 +380,7 @@ func (s *Service) List(ctx context.Context, f Filter) ([]Proposal, error) {
 		like := "%" + strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(f.Search) + "%"
 		args = append(args, like, like)
 		if f.NoPrivate {
-			for _, visibility := range []string{`p.original, '$.visibility'`, `p.proposed, '$.event.visibility'`, `p.proposed, '$.client.visibility'`} {
-				where = append(where, `COALESCE(json_extract(`+visibility+`), '') NOT IN (?, ?)`)
-				args = append(args, calendar.VisibilityPrivate, calendar.VisibilityConfidential)
-			}
+			where = append(where, `NOT `+isPrivate)
 		}
 	}
 	if f.Before > 0 {

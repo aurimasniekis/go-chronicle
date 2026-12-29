@@ -72,44 +72,16 @@ const withheld = "details are withheld: the event is private"
 
 // masked reports whether the caller reads p as about busy time only.
 func masked(ctx context.Context, p proposals.Proposal) bool {
-	return Can(identity.EventsPrivate).Check(ctx) != nil && (p.Original.Private() || p.Proposed.Private() || p.ClientProposed.Private())
+	return Can(identity.EventsPrivate).Check(ctx) != nil && p.Private
 }
 
-// mayShow refuses to approve or retry p, with the reviewer's patch, when the
-// result would show the caller what it reads as busy time, or would change who
-// the guests of such an event are, as a guest reads it.
-func mayShow(ctx context.Context, p proposals.Proposal, patch proposals.Patch) error {
-	verb := "approving"
-	switch p.Status {
-	case proposals.Pending:
-	case proposals.Failed:
-		verb = "retrying"
-	default:
+// mayApply refuses to let p be written on the word of a caller who reads it as
+// about busy time only. Such a caller can reject or withdraw it.
+func mayApply(ctx context.Context, p proposals.Proposal) error {
+	if !masked(ctx, p) {
 		return nil
 	}
-	if p.Proposed == nil || !masked(ctx, p) {
-		return nil
-	}
-	if patch.Attendees != nil || changesGuests(p) {
-		return apperr.New(apperr.CodeForbidden, "the change is to the guests of a private event: %s it needs %s", verb, identity.EventsPrivate)
-	}
-	result := *p.Proposed
-	if patch.Visibility != nil {
-		result.Visibility = *patch.Visibility
-	}
-	if result.Private() {
-		return nil
-	}
-	return apperr.New(apperr.CodeForbidden, "the change would show a private event: %s it needs %s", verb, identity.EventsPrivate)
-}
-
-// changesGuests reports whether p adds or removes a guest.
-func changesGuests(p proposals.Proposal) bool {
-	var was []calendar.Attendee
-	if p.Original != nil {
-		was = p.Original.Attendees
-	}
-	return calendar.Lacks(was, p.Proposed.Attendees) || calendar.Lacks(p.Proposed.Attendees, was)
+	return apperr.New(apperr.CodeForbidden, "the event is private: approving or retrying a change to it needs %s", identity.EventsPrivate)
 }
 
 // maskAudit withholds the names of private events from those who may not see
@@ -188,13 +160,9 @@ func maskHistory(items []proposals.HistoryEntry) []proposals.HistoryEntry {
 	return items
 }
 
-// decided answers a decision on the proposal that was before it, masked like a
-// read. What is wrong with a change can quote the event, so it is withheld too.
-func decided(ctx context.Context, before, p proposals.Proposal, err error) (*Versioned[proposals.Proposal], error) {
+// decided answers a decision with the proposal, masked like a read.
+func decided(ctx context.Context, p proposals.Proposal, err error) (*Versioned[proposals.Proposal], error) {
 	if err != nil {
-		if apperr.CodeOf(err) == apperr.CodeInvalid && masked(ctx, before) {
-			err = apperr.New(apperr.CodeInvalid, "the change was not accepted; the reason is withheld: the event is private")
-		}
 		return nil, err
 	}
 	return versioned(maskProposal(ctx, p), nil)
@@ -215,7 +183,8 @@ func AddProposals(ops *Operations, d Proposals) {
 	read, review := Can(identity.ProposalsRead), Can(identity.ProposalsReview)
 	tags := []string{"Approvals"}
 	Add(ops, huma.Operation{OperationID: "list-proposals", Method: http.MethodGet, Path: "/proposals", Summary: "List proposals",
-		Description: "Newest first. Every change of an MCP client is a proposal, also the ones a calendar applies without approval.", Tags: tags}, read,
+		Description: "Newest first. Every change of an MCP client is a proposal, also the ones a calendar applies without approval. " +
+			"Without `events:private`, proposals about private events read as `Busy`, and `q` does not match them.", Tags: tags}, read,
 		func(ctx context.Context, in *proposalListInput) (*List[proposals.Proposal], error) {
 			f := proposals.Filter{CalendarID: in.Calendar, ClientID: in.Client, From: in.From, To: in.To, Search: in.Q, Before: in.Before, Limit: in.Limit,
 				NoPrivate: Can(identity.EventsPrivate).Check(ctx) != nil}
@@ -256,8 +225,7 @@ func AddProposals(ops *Operations, d Proposals) {
 		})
 	Add(ops, huma.Operation{OperationID: "approve-proposal", Method: http.MethodPost, Path: "/proposals/{id}/approve", Summary: "Approve and apply a proposal",
 		Description: "Applies the change at the provider unless the event changed since the proposal was made (then it becomes stale). " +
-			"Answers with the proposal in its new state. Without `events:private`, a change that would show a private event, " +
-			"or change the guests of one, answers 403.", Tags: tags}, review,
+			"Answers with the proposal in its new state. Without `events:private`, a proposal about a private event answers 403.", Tags: tags}, review,
 		func(ctx context.Context, in *struct {
 			DecisionInput
 			Body decisionBody
@@ -266,17 +234,16 @@ func AddProposals(ops *Operations, d Proposals) {
 			if err != nil {
 				return nil, err
 			}
-			if err := mayShow(ctx, before, proposals.Patch{}); err != nil {
+			if err := mayApply(ctx, before); err != nil {
 				return nil, err
 			}
 			p, err := d.Proposals.Approve(ctx, in.ID, before.Version, reviewer(ctx), in.Body.Note)
-			return decided(ctx, before, p, err)
+			return decided(ctx, p, err)
 		})
 	Add(ops, huma.Operation{OperationID: "edit-and-approve-proposal", Method: http.MethodPost, Path: "/proposals/{id}/edit-approve",
 		Summary: "Change a proposal, then approve and apply it",
 		Description: "For creates and updates. The client's version is kept beside yours. " +
-			"Without `events:private`, a result that would show a private event answers 403, and so does a change to the guests of one, " +
-			"also one that the client asked for.",
+			"Without `events:private`, a proposal about a private event answers 403.",
 		Tags: tags}, review,
 		func(ctx context.Context, in *struct {
 			DecisionInput
@@ -286,11 +253,11 @@ func AddProposals(ops *Operations, d Proposals) {
 			if err != nil {
 				return nil, err
 			}
-			if err := mayShow(ctx, before, in.Body.Patch); err != nil {
+			if err := mayApply(ctx, before); err != nil {
 				return nil, err
 			}
 			p, err := d.Proposals.EditAndApprove(ctx, in.ID, before.Version, reviewer(ctx), in.Body.Patch, in.Body.Note)
-			return decided(ctx, before, p, err)
+			return decided(ctx, p, err)
 		})
 	Add(ops, huma.Operation{OperationID: "reject-proposal", Method: http.MethodPost, Path: "/proposals/{id}/reject", Summary: "Reject a proposal", Tags: tags}, review,
 		func(ctx context.Context, in *struct {
@@ -302,7 +269,7 @@ func AddProposals(ops *Operations, d Proposals) {
 				return nil, err
 			}
 			p, err := d.Proposals.Reject(ctx, in.ID, before.Version, reviewer(ctx), in.Body.Reason)
-			return decided(ctx, before, p, err)
+			return decided(ctx, p, err)
 		})
 	Add(ops, huma.Operation{OperationID: "withdraw-proposal", Method: http.MethodPost, Path: "/proposals/{id}/withdraw", Summary: "Withdraw an approved change that waits",
 		Description: "For a proposal with `waiting` true. A change that was never attempted is not written and ends as withdrawn. One with an earlier attempt, which may have reached the calendar, ends as failed, says what may be there and can be retried.",
@@ -313,20 +280,20 @@ func AddProposals(ops *Operations, d Proposals) {
 				return nil, err
 			}
 			p, err := d.Proposals.WithdrawWaiting(ctx, in.ID, before.Version, reviewer(ctx))
-			return decided(ctx, before, p, err)
+			return decided(ctx, p, err)
 		})
 	Add(ops, huma.Operation{OperationID: "retry-proposal", Method: http.MethodPost, Path: "/proposals/{id}/retry", Summary: "Apply a failed proposal again",
-		Description: "Without `events:private`, retrying a change that would show a private event, or change the guests of one, answers 403.", Tags: tags}, review,
+		Description: "Without `events:private`, a proposal about a private event answers 403.", Tags: tags}, review,
 		func(ctx context.Context, in *ByID) (*Versioned[proposals.Proposal], error) {
 			before, err := d.Proposals.Get(ctx, in.ID)
 			if err != nil {
 				return nil, err
 			}
-			if err := mayShow(ctx, before, proposals.Patch{}); err != nil {
+			if err := mayApply(ctx, before); err != nil {
 				return nil, err
 			}
 			p, err := d.Proposals.Retry(ctx, in.ID, before.Version, reviewer(ctx))
-			return decided(ctx, before, p, err)
+			return decided(ctx, p, err)
 		})
 }
 

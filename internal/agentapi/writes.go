@@ -160,6 +160,40 @@ func (a *api) target(ctx context.Context, c clients.Client, ref string) (string,
 	return rec.CalendarID, nil
 }
 
+// targetOrRepeated is target for a change after which the event may be gone,
+// as a move or a delete leaves it. For an event that is not found it answers
+// with the calendar of the request that the client made with the key, if that
+// named the same event and the client may still read every calendar of it.
+// Submit then returns what that request made, or refuses another request.
+func (a *api) targetOrRepeated(ctx context.Context, c clients.Client, ref, key string) (string, error) {
+	cal, notFound := a.target(ctx, c, ref)
+	key = strings.TrimSpace(key)
+	if key == "" || apperr.CodeOf(notFound) != apperr.CodeNotFound {
+		return cal, notFound
+	}
+	first, used, err := a.Proposals.Repeated(ctx, c.ID, key)
+	if err != nil {
+		return "", err
+	}
+	if !used || first.Ref != ref {
+		return "", notFound
+	}
+	calendars := []string{first.Calendar}
+	if first.Operation == proposals.OpMove {
+		calendars = append(calendars, first.Target)
+	}
+	for _, id := range calendars {
+		acc, err := a.Clients.AccessTo(ctx, c, id)
+		if err != nil {
+			return "", err
+		}
+		if !acc.Effective.CanRead() {
+			return "", notFound
+		}
+	}
+	return first.Calendar, nil
+}
+
 // PatchInput changes fields of an event; leave out what stays.
 type PatchInput struct {
 	Title        *string             `json:"title,omitempty" maxLength:"1024"`
@@ -231,7 +265,7 @@ func (a *api) writes() {
 				Common
 			}
 		}) (*ChangeResult, error) {
-			cal, err := a.target(ctx, c, in.Ref)
+			cal, err := a.targetOrRepeated(ctx, c, in.Ref, in.Body.IdempotencyKey)
 			if err != nil {
 				return nil, err
 			}
@@ -249,7 +283,7 @@ func (a *api) writes() {
 				Common
 			}
 		}) (*ChangeResult, error) {
-			cal, err := a.target(ctx, c, in.Ref)
+			cal, err := a.targetOrRepeated(ctx, c, in.Ref, in.Body.IdempotencyKey)
 			if err != nil {
 				return nil, err
 			}

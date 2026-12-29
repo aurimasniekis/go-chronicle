@@ -245,8 +245,7 @@ func TestWaitingMoveStoredWithSendUpdates(t *testing.T) {
 }
 
 // A key sent again for a move that an earlier version began with send_updates
-// is not told that nobody was asked to be notified. (Once a move is applied its
-// reference is gone, and the repeated request is not found.)
+// is not told that nobody was asked to be notified.
 func TestRepeatedKeyOfAMoveBegunWithSendUpdates(t *testing.T) {
 	a := newAgency(t, "Google")
 	a.wire.set(func() { a.wire.lose = http.MethodDelete })

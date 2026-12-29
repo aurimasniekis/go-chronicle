@@ -555,6 +555,14 @@ Send an `idempotency_key` with every change. Within one client:
   making a second one;
 - the same key with a different request answers `409 Conflict`.
 
+A change of an existing event has to name one the client can read, with one
+exception: a `delete_event` or `move_event` sent again with its key returns
+the first proposal also when its event is gone, as it is once the change is
+applied. The client must still be able to read the calendar, for a move both
+calendars; otherwise the answer is `404`, as for a key it never used. An
+`update_event` or `respond_to_event` for an event that is not found answers
+`404`, and so does any change that names another event that is not found.
+
 Keys are kept for 7 days.
 
 ## Untrusted content

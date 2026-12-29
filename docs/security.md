@@ -170,17 +170,26 @@ accepted elsewhere.
 | `manager` | reviewer + `calendars:manage`, `accounts:manage`, `clients:read`, `clients:manage`, `publishing:read`, `publishing:manage`, `settings:read`, `audit:read` |
 | `admin` | everything (`*`), including `users:manage` and `settings:manage` |
 
-Every admin API operation declares exactly one permission
-(`internal/httpapi`). Private and confidential events are masked as busy for
-callers without `events:private`, also in the answers to decisions and in a
-proposal's history, where recorded reasons and errors are withheld (the reason
-given when a person approved or rejected it stays), and their searches do not
-match them. Such a caller cannot approve, edit and approve, or retry a change
-whose result would show a private event (`403`). In
-`GET /api/v1/audit-events` it reads `Busy` as the name in entries about a
-proposal for a private event, and about a proposal that no longer exists. The
-change feed (`/api/v1/changes`) only shows a change to callers whose permissions cover its kind
-(`internal/httpapi/visibility.go`).
+Every admin API operation declares exactly one permission (`internal/httpapi`).
+Private and confidential events are masked as busy for callers without
+`events:private`. The change feed (`/api/v1/changes`) only shows a change to
+callers whose permissions cover its kind (`internal/httpapi/visibility.go`).
+
+Without `events:private`, a proposal about a private event reads as `Busy` and
+can be rejected or withdrawn, but not approved, edited and approved, or retried
+(`403`), whatever it asks for, deletes included:
+
+- A proposal is about a private event when any event that it is about or writes
+  is private: the event before or after the change, the series of an occurrence,
+  and for a change of a series or a part of it, any occurrence of that series
+  that was changed on its own. Chronicle records this with the proposal. Where
+  a proposal of 0.3.0 or earlier is about a series or an occurrence, it counts
+  as private.
+- `Busy` holds for every answer with the proposal, also to a decision, and for
+  its name in `GET /api/v1/audit-events`, where entries about a proposal that no
+  longer exists read `Busy` too. In its history the recorded reasons and errors
+  are withheld; the reason given when a person approved or rejected it stays.
+  Searches do not match it.
 
 Authentication is go-x `auth/webapi` (`internal/app/app.go`):
 

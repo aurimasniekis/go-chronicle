@@ -343,9 +343,21 @@ func TestAdminAnswersAboutPrivateEvents(t *testing.T) {
 	p := propose()
 	read("get", p)
 	read("list", "/api/v1/proposals")
-	decide("approve", p, "approve", map[string]any{})
+	approve := func(what, p, action string, body any) {
+		t.Helper()
+		got := a.decideAs(narrow, p, action, body)
+		if got.status != http.StatusForbidden || strings.Contains(got.body, secret) {
+			t.Errorf("%s: %d %s", what, got.status, got.body)
+		}
+		if got := a.decideAs(a.admin, p, action, body); got.status != http.StatusOK || !strings.Contains(got.body, secret) {
+			t.Errorf("%s by the administrator: %d %s", what, got.status, got.body)
+		}
+		read(what+": applied", p)
+		read(what+": history", p+"/history")
+	}
+	approve("approve", p, "approve", map[string]any{})
 	decide("reject", propose(), "reject", map[string]any{})
-	decide("edit and approve", propose(), "edit-approve", map[string]any{"patch": map[string]any{"location": "there"}})
+	approve("edit and approve", propose(), "edit-approve", map[string]any{"patch": map[string]any{"location": "there"}})
 
 	p = propose()
 	set(p, "approved")
@@ -354,7 +366,10 @@ func TestAdminAnswersAboutPrivateEvents(t *testing.T) {
 	decide("withdraw", p, "withdraw", nil)
 	p = propose()
 	set(p, "failed")
-	clean("retry", send(t.Context(), narrow, request{"POST", p + "/retry", nil, nil}))
+	if got := send(t.Context(), narrow, request{"POST", p + "/retry", nil, nil}); got.status != http.StatusForbidden || strings.Contains(got.body, secret) {
+		t.Errorf("retry: %d %s", got.status, got.body)
+	}
+	a.admin.Want(http.StatusOK, "POST", p+"/retry", nil, nil)
 	read("history after retry", p+"/history")
 
 	var found struct{ Items []json.RawMessage }

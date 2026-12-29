@@ -10,9 +10,11 @@ generated from Conventional Commits by the release workflow.
 
 - Audit entries name a webhook's scheme and host, and a CalDAV account by its user name and the server's host.
 - The error of a failed webhook delivery names the address by its scheme and host.
-- Without `events:private` (only custom API tokens can review or read the audit log without it), approving, editing and
-  approving, or retrying a change whose result would show a private event answers `403`, and `GET /audit-events` names
-  the entries about proposals for private events, or proposals that no longer exist, `Busy`.
+- Without `events:private` (only custom API tokens can review or read the audit log without it), a proposal about a
+  private event reads as `Busy` and can be rejected or withdrawn, but not approved, edited and approved, or retried
+  (`403`). This holds when the event, the series of an occurrence or, for a change of a series, one of its changed
+  occurrences is private, and for every proposal about a series or an occurrence that was made before the update.
+  `GET /audit-events` names the entries about such proposals, and about proposals that no longer exist, `Busy`.
 - The reason given when a change waits because it would show an MCP client more of what it sees only as busy time, and the
   answer to a reviewer whose change to a private event is not accepted, are worded more precisely.
 - For a move to another calendar Chronicle asks for nobody to be notified, whatever `send_updates` says (before,

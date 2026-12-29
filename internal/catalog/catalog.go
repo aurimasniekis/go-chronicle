@@ -9,6 +9,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
@@ -314,11 +315,25 @@ func (in NewAccount) googleClient() string {
 
 // details are the audit details of a new account.
 func (in NewAccount) details() map[string]any {
-	d := map[string]any{"provider": in.Provider, "identity": in.Identity}
+	d := map[string]any{"provider": in.Provider, "identity": auditIdentity(in.Provider, in.Identity, in.Config)}
 	if gc := in.googleClient(); gc != "" {
 		d["google_client"] = gc
 	}
 	return d
+}
+
+// auditIdentity is how the audit log names an account. A CalDAV identity ends
+// in the path of the calendar home, so the log has the user name and the
+// server's host.
+func auditIdentity(kind, identity string, cfg AccountConfig) string {
+	if kind != provider.CalDAV {
+		return identity
+	}
+	u, err := url.Parse(cfg.URL)
+	if err != nil {
+		return cfg.Username
+	}
+	return cfg.Username + "@" + u.Host
 }
 
 var slugRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`)
@@ -444,7 +459,7 @@ func (c *Catalog) UpsertAccount(ctx context.Context, in NewAccount) (Upserted, e
 			return err
 		}
 		c.changed(tx, id)
-		details := map[string]any{"provider": in.Provider, "identity": in.Identity}
+		details := map[string]any{"provider": in.Provider, "identity": auditIdentity(in.Provider, in.Identity, in.Config)}
 		if next := in.googleClient(); next != prevClient {
 			details["google_client"] = map[string]any{"from": prevClient, "to": next}
 			if in.Provider == provider.Google && len(prevCreds) > 0 {
@@ -578,7 +593,7 @@ func (c *Catalog) DeleteAccount(ctx context.Context, id string) error {
 		}
 		c.changed(tx, cur.ID)
 		return c.st.Record(ctx, tx, store.Change{Kind: "account", Action: "delete", ID: cur.ID, Name: cur.Name,
-			Details: map[string]any{"provider": cur.Provider, "identity": cur.Identity}})
+			Details: map[string]any{"provider": cur.Provider, "identity": auditIdentity(cur.Provider, cur.Identity, cur.Config)}})
 	})
 }
 

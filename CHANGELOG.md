@@ -8,13 +8,15 @@ generated from Conventional Commits by the release workflow.
 
 ### Changed
 
+- Audit entries name a webhook's scheme and host, and a CalDAV account by its user name and the server's host.
+- The error of a failed webhook delivery names the address by its scheme and host.
 - Without `events:private` (only custom API tokens can review or read the audit log without it), a proposal about a
   private event reads as `Busy` and can be rejected or withdrawn, but not approved, edited and approved, or retried
   (`403`). This holds when the event, the series of an occurrence or, for a change of a series, one of its changed
   occurrences is private, and for every proposal about a series or an occurrence that was made before the update.
   `GET /audit-events` names the entries about such proposals, and about proposals that no longer exist, `Busy`.
-- The reason given when a change waits because it would show an MCP client more of what it sees only as busy time is
-  worded more precisely.
+- The reason given when a change waits because it would show an MCP client more of what it sees only as busy time, and the
+  answer to a reviewer whose change to a private event is not accepted, are worded more precisely.
 - For a move to another calendar Chronicle asks for nobody to be notified, whatever `send_updates` says (before,
   Google could be asked to tell the guests that the original was removed). `send_updates` has no effect on a move, so it
   no longer needs `allow_invitations`; the answer to the client says so and the proposal shows `none`. For a CalDAV
@@ -23,6 +25,7 @@ generated from Conventional Commits by the release workflow.
 
 ### Fixed
 
+- Events whose CalDAV file name contains `%`, `#` or `?` can be changed.
 - A `delete_event` or `move_event` sent again with its `idempotency_key` returns the first proposal also when the event
   is gone, as it is once the change is applied (before, it answered `404`). The client must still be able to read the
   calendar, for a move both calendars.

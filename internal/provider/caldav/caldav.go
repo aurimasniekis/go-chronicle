@@ -859,7 +859,8 @@ func classify(err error, mutating bool) error {
 		return e
 	}
 	if errors.Is(err, context.Canceled) {
-		return err
+		// Not err: an HTTP error quotes the address.
+		return context.Canceled
 	}
 	var ne net.Error
 	var ue *url.Error

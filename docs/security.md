@@ -23,6 +23,13 @@ mitigated, and where the mitigation lives. To report a vulnerability see
 | Event authors (anyone who can invite the owner) | Untrusted; control titles, descriptions, locations. |
 | Network peers (CalDAV servers, webhook endpoints) | Untrusted. |
 
+## Addresses in the audit log
+
+The path and query of an address may hold a token. Audit entries name a
+webhook's scheme and host, and a CalDAV account by its user name and the
+server's host. The error of a failed delivery names a webhook's scheme and
+host.
+
 ## Prompt injection through event content
 
 **Threat.** Anyone who can send the owner an invitation controls text an

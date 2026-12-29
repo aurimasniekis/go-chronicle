@@ -6,6 +6,7 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/tls"
 	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
@@ -13,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -261,7 +263,7 @@ func (w *Webhooks) Create(ctx context.Context, in WebhookInput) (Webhook, string
 			return err
 		}
 		if err := w.st.Record(ctx, tx, store.Change{Kind: "webhook", Action: "create", ID: id, Name: in.Name, Version: 1,
-			Details: map[string]any{"url": redactURL(in.URL), "event_types": in.EventTypes, "privacy": in.Privacy}}); err != nil {
+			Details: map[string]any{"url": originOf(in.URL), "event_types": in.EventTypes, "privacy": in.Privacy}}); err != nil {
 			return err
 		}
 		h, err = readWebhookTx(ctx, tx, id)
@@ -303,15 +305,45 @@ func (w *Webhooks) rotateTx(ctx context.Context, tx *sqlitedb.Tx, id, name strin
 	return w.st.Record(ctx, tx, store.Change{Kind: "webhook", Action: "rotate_secret", ID: id, Name: name})
 }
 
-// redactURL keeps the origin and path of a URL for the audit log, not its
-// query, which may hold a token.
-func redactURL(s string) string {
+// originOf is the scheme and host of an address: all that the audit log and a
+// delivery's error say of it, as the rest may hold a token.
+func originOf(s string) string {
 	u, err := url.Parse(s)
-	if err != nil {
+	if err != nil || u.Host == "" {
 		return ""
 	}
-	u.RawQuery, u.Fragment, u.User = "", "", nil
-	return u.String()
+	return (&url.URL{Scheme: u.Scheme, Host: u.Host}).String()
+}
+
+// deliveryError words why an attempt failed. Go's HTTP errors quote the whole
+// address and, for an answer they cannot read, what the receiver sent, which may
+// repeat it. So the address is told by its origin, and the cause only when it
+// was found on our side.
+func deliveryError(err error) string {
+	var ue *url.Error
+	if !errors.As(err, &ue) {
+		return err.Error()
+	}
+	// Why an address cannot be parsed quotes pieces of it.
+	if ue.Op == "parse" {
+		return "the webhook's address cannot be read"
+	}
+	cause := "the endpoint's answer cannot be read"
+	if ownCause(ue.Err) {
+		cause = ue.Err.Error()
+	}
+	return fmt.Sprintf("%s %q: %s", ue.Op, originOf(ue.URL), cause)
+}
+
+// ownCause reports whether an error of the HTTP client holds nothing the
+// receiver wrote.
+func ownCause(err error) bool {
+	var ne net.Error
+	var cert *tls.CertificateVerificationError
+	var record tls.RecordHeaderError
+	return errors.As(err, &ne) || errors.As(err, &cert) || errors.As(err, &record) ||
+		errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
+		errors.Is(err, http.ErrSchemeMismatch) || errors.Is(err, context.Canceled)
 }
 
 // Update changes a webhook.
@@ -368,7 +400,7 @@ func (w *Webhooks) update(ctx context.Context, ref string, in WebhookInput, chec
 			}
 		}
 		if err := w.st.Record(ctx, tx, store.Change{Kind: "webhook", Action: "update", ID: cur.ID, Name: in.Name, Version: cur.Version + 1,
-			Details: map[string]any{"url": redactURL(in.URL), "enabled": in.Enabled, "event_types": in.EventTypes, "privacy": in.Privacy}}); err != nil {
+			Details: map[string]any{"url": originOf(in.URL), "enabled": in.Enabled, "event_types": in.EventTypes, "privacy": in.Privacy}}); err != nil {
 			return err
 		}
 		if rotate {
@@ -686,7 +718,7 @@ func (w *Webhooks) deliver(ctx context.Context, id string) (bool, error) {
 				st = "dead"
 			}
 			backoff := min(time.Duration(1<<min(attempts, 12))*15*time.Second, 6*time.Hour)
-			msg := deliverErr.Error()
+			msg := deliveryError(deliverErr)
 			if len(msg) > 300 {
 				msg = msg[:300]
 			}

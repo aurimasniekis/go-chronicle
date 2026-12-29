@@ -378,13 +378,23 @@ Events the provider marks `private` or `confidential` are never shown
 beyond `busy`. Below `full`, updates carry the names of the changed fields and
 the previous times only.
 
-The same holds where a change opens what is private, whether it makes a private
-event public or makes an open part of a private series from one of its
-occurrences onwards. Until the change is applied, the proposal's `proposed` is
-shaped at `busy`. An update of an event that was private carries no
-field-by-field values, also at `full`. The summaries of the publishing screen
-(`GET /api/v1/publishing/events`) name no private title either. An occurrence
-of a private series that is itself open is published with its own text.
+Proposal events follow the same rule. `proposed` and `original` are shaped at
+`busy` where they are private. Until a change is applied, they are also `busy`
+where the event or occurrence is private by the time the message is sent, and
+`proposed` is `busy` where the change would open what is private (by making a
+private event public, or an open part of a private series from one of its
+occurrences onwards) or where the client asked for it to be private. Once a
+change that makes an event private is applied, `original` is `busy` too; of a
+change of this and future occurrences, `original` is the occurrence named,
+shown as it was. An occurrence of a private series that is itself open is
+published with its own text, also when the series is deleted through it.
+
+An update of an event that was private carries no field-by-field values, also at
+`full`. The summaries of the publishing screen
+(`GET /api/v1/publishing/events`) name no title of what is shown as `busy`.
+Messages that an earlier version stored are sent as they are, and a proposal
+that such a version left waiting can show a private series' text where it
+changes the series from an open occurrence onwards.
 
 Event payload (`data`):
 

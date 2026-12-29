@@ -325,7 +325,7 @@ func (s *Service) private(ctx context.Context, pl *plan) (bool, error) {
 // made from is private: the event changed or, for this and future occurrences,
 // its series.
 func (pl *plan) unveils() bool {
-	return !pl.after.Private() && (pl.before.Private() || pl.shown.Private())
+	return !pl.after.Private() && pl.before.Private()
 }
 
 // loc is the zone of a calendar: its own, else Chronicle's.
@@ -1095,7 +1095,7 @@ func (s *Service) submit(ctx context.Context, sub Submission) (Proposal, error) 
 	reqJSON, _ := json.Marshal(req)
 	changesJSON, _ := json.Marshal(changes)
 	conflictsJSON, _ := json.Marshal(conflicts)
-	proposed, _ := json.Marshal(stored{Event: pl.after, Private: private, Unveils: pl.unveils()})
+	proposed, _ := json.Marshal(stored{Event: pl.after, Private: private, Unveils: new(pl.unveils())})
 	var original any
 	if pl.shown != nil {
 		b, _ := json.Marshal(pl.shown)

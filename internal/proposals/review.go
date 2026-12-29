@@ -112,7 +112,7 @@ func (s *Service) storeEdit(ctx context.Context, tx *sqlitedb.Tx, p Proposal, ed
 	if err != nil {
 		return err
 	}
-	proposed, _ := marshal(stored{Event: pl.after, Client: client, Private: p.Private || private, Unveils: pl.unveils()})
+	proposed, _ := marshal(stored{Event: pl.after, Client: client, Private: p.Private || private, Unveils: new(p.unveils || pl.unveils())})
 	ok, err := store.Changed(ctx, tx, `UPDATE proposals SET proposed = ?, changes = ?, conflicts = ?, title = ?, start_at = ?, end_at = ?, edited = 1,
 		updated_at = ?, version = version + 1 WHERE id = ? AND version = ?`, proposed, mustJSON(changes), mustJSON(conflicts), pl.after.Title,
 		pl.start.UnixMilli(), pl.end.UnixMilli(), tx.NowMillis(), p.ID, p.Version)

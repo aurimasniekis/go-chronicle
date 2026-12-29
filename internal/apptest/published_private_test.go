@@ -2,8 +2,10 @@ package apptest_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"maps"
 	"net/http"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -18,6 +20,8 @@ type publishedSink struct {
 	seen int
 	// noEvents: the calendar does not publish its own events.
 	noEvents bool
+	// edits numbers the changes made in the calendar app.
+	edits int
 }
 
 // publishingPrivate puts an invented private event, or a private series of four
@@ -96,10 +100,57 @@ func (p *publishedSink) decide(path, action string, body map[string]any, status 
 	}
 }
 
+// inApp is a change in the calendar app: the visibility of the event and of
+// its occurrence changed on its own, where it has one, and the event's title
+// ("": as it is).
+func (p *publishedSink) inApp(event, occurrence, title string) {
+	p.t.Helper()
+	if p.provider == "Google" {
+		g := p.google.events
+		g.set(func() {
+			p.edits++
+			for id, o := range g.calendars[firstGoogle] {
+				visibility := event
+				if o["recurringEventId"] == "meeting" {
+					visibility = occurrence
+				} else if id != "meeting" {
+					continue
+				} else if title != "" {
+					o["summary"] = title
+				}
+				o["visibility"], o["etag"] = visibility, fmt.Sprintf("\"app-%d\"", p.edits)
+			}
+		})
+	} else {
+		st, body := dav(p.t, "GET", p.at("meeting"), "", nil)
+		if st/100 != 2 {
+			p.t.Fatalf("GET: %d %s", st, body)
+		}
+		parts := strings.Split(body, "BEGIN:VEVENT")
+		for i := 1; i < len(parts); i++ {
+			visibility := event
+			if strings.Contains(parts[i], "RECURRENCE-ID") {
+				visibility = occurrence
+			} else if title != "" {
+				parts[i] = regexp.MustCompile(`SUMMARY:[^\r\n]*`).ReplaceAllString(parts[i], "SUMMARY:"+title)
+			}
+			parts[i] = regexp.MustCompile(`CLASS:[A-Z]+`).ReplaceAllString(parts[i], "CLASS:"+strings.ToUpper(visibility))
+		}
+		if st, b := dav(p.t, "PUT", p.at("meeting"), strings.Join(parts, "BEGIN:VEVENT"), map[string]string{"Content-Type": "text/calendar"}); st/100 != 2 {
+			p.t.Fatalf("PUT: %d %s", st, b)
+		}
+	}
+	p.sync(0)
+	p.seen = p.count("published_events")
+}
+
+// titles are those a webhook was told of a proposal.
+type titles struct{ Original, Proposed struct{ Title string } }
+
 // published holds what went out since the last look against what may not: held
 // while the change is not applied, and never once it is. It returns the titles
-// that the webhook was told a proposal proposes, by type.
-func (p *publishedSink) published(held, never []string) map[string]string {
+// that the webhook was told of proposals, by type.
+func (p *publishedSink) published(held, never []string) map[string]titles {
 	p.t.Helper()
 	r, err := p.Store.Read().QueryContext(p.t.Context(), `SELECT e.type, e.summary, COALESCE(CAST(o.payload AS TEXT), ''), COALESCE(CAST(d.payload AS TEXT), '')
 		FROM published_events e LEFT JOIN event_outbox o ON o.id = e.id LEFT JOIN webhook_deliveries d ON d.event_id = e.id
@@ -108,7 +159,7 @@ func (p *publishedSink) published(held, never []string) map[string]string {
 		p.t.Fatal(err)
 	}
 	defer func() { _ = r.Close() }()
-	proposed := map[string]string{}
+	told := map[string]titles{}
 	for r.Next() {
 		var kind, summary, pulse, delivery string
 		if err := r.Scan(&kind, &summary, &pulse, &delivery); err != nil {
@@ -132,19 +183,17 @@ func (p *publishedSink) published(held, never []string) map[string]string {
 				}
 			}
 		}
-		var e struct {
-			Data struct{ Proposed struct{ Title string } }
-		}
+		var e struct{ Data titles }
 		_ = json.Unmarshal([]byte(delivery), &e)
-		proposed[kind] = e.Data.Proposed.Title
+		told[kind] = e.Data
 	}
 	if err := r.Err(); err != nil {
 		p.t.Fatal(err)
 	}
-	if len(proposed) == 0 {
+	if len(told) == 0 {
 		p.t.Error("nothing was published")
 	}
-	return proposed
+	return told
 }
 
 // Pulse and webhooks never show a private event beyond busy time, at any
@@ -168,8 +217,8 @@ func TestPublishedPrivateEvents(t *testing.T) {
 					p.sql(`UPDATE proposals SET proposed = json_remove(proposed, '$.private', '$.unveils')`)
 					p.decide(path, "approve", map[string]any{}, "applied")
 					// The event is open now, its earlier title stays private.
-					if got := p.published([]string{"SECRET", "Now open"}, []string{"SECRET title"}); titled && got["proposal.applied"] != "Now open" {
-						t.Errorf("the applied change shows %q", got["proposal.applied"])
+					if got := p.published([]string{"SECRET", "Now open"}, []string{"SECRET title"}); titled && got["proposal.applied"].Proposed.Title != "Now open" {
+						t.Errorf("the applied change shows %+v", got["proposal.applied"])
 					}
 				})
 				t.Run("a private series from an open occurrence", func(t *testing.T) {
@@ -184,9 +233,91 @@ func TestPublishedPrivateEvents(t *testing.T) {
 					path = p.ask(p.on("update", key, "this_and_future", map[string]any{"visibility": "default"}))
 					p.published([]string{"SECRET"}, nil)
 					p.decide(path, "approve", map[string]any{}, "applied")
-					if got := p.published([]string{"SECRET"}, nil); titled && got["proposal.applied"] != "SECRET title" {
-						t.Errorf("the applied change shows %q", got["proposal.applied"])
+					if got := p.published([]string{"SECRET"}, nil); titled && (got["proposal.applied"].Proposed.Title != "SECRET title" || got["proposal.applied"].Original.Title != "Open occurrence") {
+						t.Errorf("the applied change shows %+v", got["proposal.applied"])
 					}
+				})
+				t.Run("an event made private", func(t *testing.T) {
+					p, _ := publishingPrivate(t, provider, setting, false)
+					p.inApp("public", "", "")
+					c := p.agency.call("update")
+					c.args["changes"] = map[string]any{"visibility": "private"}
+					p.decide(p.ask(c), "approve", map[string]any{}, "applied")
+					p.published(nil, []string{"SECRET"})
+
+					// In the calendar app, while changes wait.
+					p.inApp("public", "", "")
+					by := p.agent()
+					var ids []string
+					for range 4 {
+						var asked change
+						got := p.http(by, p.agency.call("update"))
+						if err := json.Unmarshal([]byte(got.body), &asked); err != nil || asked.Proposal.Status != "pending" {
+							t.Fatalf("%d %s", got.status, got.body)
+						}
+						ids = append(ids, asked.Proposal.ID)
+					}
+					p.published(nil, nil)
+					p.inApp("private", "", "")
+					p.decide("/api/v1/proposals/"+ids[0], "reject", map[string]any{}, "rejected")
+					if got := p.http(by, agentCall{"withdraw_proposal", "POST", "/agent/v1/proposals/" + ids[1] + "/withdraw", nil}); got.status != http.StatusOK {
+						t.Fatalf("withdraw: %d %s", got.status, got.body)
+					}
+					p.sql(`UPDATE proposals SET expires_at = 1 WHERE id = ?`, ids[2])
+					p.lookAtWaiting(ids[3])
+					got := p.published([]string{"SECRET", "Renamed"}, nil)
+					for _, kind := range []string{"proposal.rejected", "proposal.withdrawn", "proposal.expired", "proposal.stale"} {
+						if _, ok := got[kind]; !ok {
+							t.Errorf("no %s", kind)
+						}
+					}
+				})
+				t.Run("a series made private", func(t *testing.T) {
+					p, key := publishingPrivate(t, provider, setting, true)
+					p.inApp("public", "public", "")
+					k := seriesKinds[0]
+					one := p.ask(p.on("update", k.key(k.starts(t)[1]), "this_occurrence", map[string]any{"title": "Renamed"}))
+					all := p.ask(p.on("delete", key, "entire_series", nil))
+					p.inApp("private", "public", "")
+					p.decide(one, "reject", map[string]any{}, "rejected")
+					p.published([]string{"SECRET", "Renamed"}, nil)
+					// The open occurrence that names the series keeps its own text.
+					p.decide(all, "reject", map[string]any{}, "rejected")
+					if got := p.published([]string{"SECRET"}, nil); titled && got["proposal.rejected"].Original.Title != "Open occurrence" {
+						t.Errorf("the rejected delete shows %+v", got["proposal.rejected"])
+					}
+					// Of this and future occurrences, the original is not what was changed.
+					p.decide(p.ask(p.on("update", key, "this_and_future", map[string]any{"title": "Renamed"})), "approve", map[string]any{}, "applied")
+					if got := p.published([]string{"SECRET"}, []string{"SECRET"}); titled && got["proposal.applied"].Original.Title != "Open occurrence" {
+						t.Errorf("the applied change shows %+v", got["proposal.applied"])
+					}
+				})
+				t.Run("an open series from a private occurrence", func(t *testing.T) {
+					p, key := publishingPrivate(t, provider, setting, true)
+					p.inApp("public", "private", "")
+					p.ask(p.on("update", key, "this_and_future", map[string]any{"title": "Renamed"}))
+					if got := p.published([]string{"Open occurrence", "open place"}, nil); titled && got["proposal.created"].Proposed.Title != "Renamed" {
+						t.Errorf("the new part of the open series shows %+v", got["proposal.created"])
+					}
+				})
+				t.Run("an edit after the event was opened", func(t *testing.T) {
+					p, _ := publishingPrivate(t, provider, setting, false)
+					c := p.agency.call("update")
+					c.args["changes"] = map[string]any{"visibility": "default"}
+					path := p.ask(c)
+					p.inApp("public", "", "Neutral")
+					p.decide(path, "edit-approve", map[string]any{"patch": map[string]any{"description": "edited"}}, "stale")
+					p.published([]string{"SECRET"}, nil)
+				})
+				t.Run("asked to be private", func(t *testing.T) {
+					p, _ := publishingPrivate(t, provider, setting, false)
+					p.inApp("public", "", "")
+					c := p.agency.call("update")
+					c.args["changes"] = map[string]any{"visibility": "private", "title": "Renamed"}
+					path := p.ask(c)
+					p.wire.set(func() { p.wire.refuse = true })
+					p.decide(path, "edit-approve", map[string]any{"patch": map[string]any{"visibility": "default"}}, "failed")
+					p.published([]string{"Renamed"}, nil)
 				})
 			})
 		}

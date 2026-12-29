@@ -10,7 +10,6 @@
 package publish
 
 import (
-	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -424,16 +423,22 @@ type ProposalRef struct {
 	URL       string   `json:"url,omitempty"`
 }
 
-// Proposal publishes a proposal event. unveils: proposed shows what is private
-// now, the change not being applied, so it is published as busy time.
+// Busy names what of a proposal is published as busy time although the event
+// given is open, as what it shows is private.
+type Busy struct{ Original, Proposed bool }
+
+// Proposal publishes a proposal event.
 func (p *Publisher) Proposal(ctx context.Context, tx *sqlitedb.Tx, action string, cal catalog.Calendar, ref ProposalRef,
-	original, proposed *calendar.Event, unveils bool, reason, errMsg, decidedBy string) error {
+	original, proposed *calendar.Event, busy Busy, reason, errMsg, decidedBy string) error {
 	privacy := cal.Publishing.Privacy
 	if !cal.Publishing.Enabled {
 		privacy = catalog.PrivacyBusy
 	}
-	title, of := "", cmp.Or(proposed, original)
-	if of != nil && !of.Private() && (!unveils || proposed == nil) {
+	title, of, hidden := "", proposed, busy.Proposed
+	if of == nil {
+		of, hidden = original, busy.Original
+	}
+	if of != nil && !of.Private() && !hidden {
 		title = of.Title
 	}
 	summary := fmt.Sprintf("#%d %s %s", ref.Number, ref.Operation, action)
@@ -443,11 +448,13 @@ func (p *Publisher) Proposal(ctx context.Context, tx *sqlitedb.Tx, action string
 	return p.Emit(ctx, tx, Event{
 		Domain: DomainProposal, Action: action, Calendar: &cal, Summary: summary, Privacy: privacy,
 		Data: func(level string) any {
-			shown := level
-			if unveils {
-				shown = catalog.PrivacyBusy
+			shape := func(ev *calendar.Event, busy bool) *EventData {
+				if busy {
+					return Shape("", ev, catalog.PrivacyBusy)
+				}
+				return Shape("", ev, level)
 			}
-			return ProposalData{Calendar: calRef(&cal), Proposal: ref, Proposed: Shape("", proposed, shown), Original: Shape("", original, level),
+			return ProposalData{Calendar: calRef(&cal), Proposal: ref, Proposed: shape(proposed, busy.Proposed), Original: shape(original, busy.Original),
 				Reason: reason, Error: errMsg, DecidedBy: decidedBy}
 		},
 	})

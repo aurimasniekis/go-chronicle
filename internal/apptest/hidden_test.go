@@ -138,7 +138,7 @@ func (a *agency) atGoogle(calendar, id, field string) (v any) {
 }
 
 const (
-	showsPrivate = "only as busy time"
+	showsPrivate = "more of what it sees only as busy time"
 	showsTarget  = "destination calendar"
 )
 

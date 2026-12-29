@@ -341,7 +341,7 @@ func (a *App) routes(info buildinfo.Info) error {
 	httpapi.AddPublishing(ops, httpapi.Publishing{Store: a.Store, Pulse: a.Pulse, Webhooks: a.Webhooks})
 	httpapi.AddProposals(ops, httpapi.Proposals{Proposals: a.Proposals, Clients: a.Clients})
 	httpapi.AddClients(ops, httpapi.Proposals{Proposals: a.Proposals, Clients: a.Clients})
-	httpapi.AddSystem(ops, info, a.health, a.Store.Chain)
+	httpapi.AddSystem(ops, info, a.health, a.Store.Chain, a.Proposals)
 	httpapi.AddSSODocs(ops)
 
 	api := http.NewServeMux()

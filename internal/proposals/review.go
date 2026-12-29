@@ -220,11 +220,15 @@ func (s *Service) WithdrawWaiting(ctx context.Context, ref string, version int64
 }
 
 // Retry applies a failed proposal again, if its event has not changed. A change
-// the policy approved is approved by the reviewer then.
-func (s *Service) Retry(ctx context.Context, ref string, r Reviewer) (Proposal, error) {
+// the policy approved is approved by the reviewer then. version is that of the
+// proposal the caller was checked against.
+func (s *Service) Retry(ctx context.Context, ref string, version int64, r Reviewer) (Proposal, error) {
 	p, err := s.Get(ctx, ref)
 	if err != nil {
 		return p, err
+	}
+	if p.Version != version {
+		return p, apperr.New(apperr.CodeConflict, "proposal #%d changed meanwhile; reload it", p.Number)
 	}
 	if p.Status != Failed {
 		return p, apperr.New(apperr.CodeConflict, "only failed proposals can be retried; #%d is %s", p.Number, p.Status)

@@ -75,6 +75,58 @@ func masked(ctx context.Context, p proposals.Proposal) bool {
 	return Can(identity.EventsPrivate).Check(ctx) != nil && (p.Original.Private() || p.Proposed.Private() || p.ClientProposed.Private())
 }
 
+// mayShow refuses to approve or retry p, with the reviewer's patch, when the
+// result would show the caller what it reads as busy time.
+func mayShow(ctx context.Context, p proposals.Proposal, patch proposals.Patch) error {
+	verb := "approving"
+	switch p.Status {
+	case proposals.Pending:
+	case proposals.Failed:
+		verb = "retrying"
+	default:
+		return nil
+	}
+	if p.Proposed == nil || !masked(ctx, p) {
+		return nil
+	}
+	result := *p.Proposed
+	if patch.Visibility != nil {
+		result.Visibility = *patch.Visibility
+	}
+	if result.Private() {
+		return nil
+	}
+	return apperr.New(apperr.CodeForbidden, "the change would show a private event: %s it needs %s", verb, identity.EventsPrivate)
+}
+
+// maskAudit withholds the names of private events from those who may not see
+// them. An entry about a proposal is named after its event; when the proposal
+// is gone, whether the event was private is not known, so the name is withheld.
+func maskAudit(ctx context.Context, svc *proposals.Service, items []AuditEvent) error {
+	if Can(identity.EventsPrivate).Check(ctx) == nil {
+		return nil
+	}
+	hidden := map[string]bool{}
+	for i, e := range items {
+		if e.Target.Kind != "proposal" || e.Target.Name == "" {
+			continue
+		}
+		hide, known := hidden[e.Target.ID]
+		if !known {
+			p, err := svc.Get(ctx, e.Target.ID)
+			if err != nil && apperr.CodeOf(err) != apperr.CodeNotFound {
+				return err
+			}
+			hide = err != nil || masked(ctx, p)
+			hidden[e.Target.ID] = hide
+		}
+		if hide {
+			items[i].Target.Name = "Busy"
+		}
+	}
+	return nil
+}
+
 // maskProposal shows private events as busy time to those who may not see
 // them. Every answer with a proposal goes through it.
 func maskProposal(ctx context.Context, p proposals.Proposal) proposals.Proposal {
@@ -128,7 +180,7 @@ func maskHistory(items []proposals.HistoryEntry) []proposals.HistoryEntry {
 func decided(ctx context.Context, before, p proposals.Proposal, err error) (*Versioned[proposals.Proposal], error) {
 	if err != nil {
 		if apperr.CodeOf(err) == apperr.CodeInvalid && masked(ctx, before) {
-			err = apperr.New(apperr.CodeInvalid, "%s", withheld)
+			err = apperr.New(apperr.CodeInvalid, "the change was not accepted; the reason is withheld: the event is private")
 		}
 		return nil, err
 	}
@@ -191,7 +243,7 @@ func AddProposals(ops *Operations, d Proposals) {
 		})
 	Add(ops, huma.Operation{OperationID: "approve-proposal", Method: http.MethodPost, Path: "/proposals/{id}/approve", Summary: "Approve and apply a proposal",
 		Description: "Applies the change at the provider unless the event changed since the proposal was made (then it becomes stale). " +
-			"Answers with the proposal in its new state.", Tags: tags}, review,
+			"Answers with the proposal in its new state. Without `events:private`, a change that would show a private event answers 403.", Tags: tags}, review,
 		func(ctx context.Context, in *struct {
 			DecisionInput
 			Body decisionBody
@@ -200,11 +252,16 @@ func AddProposals(ops *Operations, d Proposals) {
 			if err != nil {
 				return nil, err
 			}
+			if err := mayShow(ctx, before, proposals.Patch{}); err != nil {
+				return nil, err
+			}
 			p, err := d.Proposals.Approve(ctx, in.ID, before.Version, reviewer(ctx), in.Body.Note)
 			return decided(ctx, before, p, err)
 		})
 	Add(ops, huma.Operation{OperationID: "edit-and-approve-proposal", Method: http.MethodPost, Path: "/proposals/{id}/edit-approve",
-		Summary: "Change a proposal, then approve and apply it", Description: "For creates and updates. The client's version is kept beside yours.",
+		Summary: "Change a proposal, then approve and apply it",
+		Description: "For creates and updates. The client's version is kept beside yours. " +
+			"Without `events:private`, a result that would show a private event answers 403.",
 		Tags: tags}, review,
 		func(ctx context.Context, in *struct {
 			DecisionInput
@@ -212,6 +269,9 @@ func AddProposals(ops *Operations, d Proposals) {
 		}) (*Versioned[proposals.Proposal], error) {
 			before, err := checkVersion(ctx, d.Proposals, in.DecisionInput)
 			if err != nil {
+				return nil, err
+			}
+			if err := mayShow(ctx, before, in.Body.Patch); err != nil {
 				return nil, err
 			}
 			p, err := d.Proposals.EditAndApprove(ctx, in.ID, before.Version, reviewer(ctx), in.Body.Patch, in.Body.Note)
@@ -240,13 +300,17 @@ func AddProposals(ops *Operations, d Proposals) {
 			p, err := d.Proposals.WithdrawWaiting(ctx, in.ID, before.Version, reviewer(ctx))
 			return decided(ctx, before, p, err)
 		})
-	Add(ops, huma.Operation{OperationID: "retry-proposal", Method: http.MethodPost, Path: "/proposals/{id}/retry", Summary: "Apply a failed proposal again", Tags: tags}, review,
+	Add(ops, huma.Operation{OperationID: "retry-proposal", Method: http.MethodPost, Path: "/proposals/{id}/retry", Summary: "Apply a failed proposal again",
+		Description: "Without `events:private`, retrying a change that would show a private event answers 403.", Tags: tags}, review,
 		func(ctx context.Context, in *ByID) (*Versioned[proposals.Proposal], error) {
 			before, err := d.Proposals.Get(ctx, in.ID)
 			if err != nil {
 				return nil, err
 			}
-			p, err := d.Proposals.Retry(ctx, in.ID, reviewer(ctx))
+			if err := mayShow(ctx, before, proposals.Patch{}); err != nil {
+				return nil, err
+			}
+			p, err := d.Proposals.Retry(ctx, in.ID, before.Version, reviewer(ctx))
 			return decided(ctx, before, p, err)
 		})
 }

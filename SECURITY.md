@@ -19,7 +19,7 @@ disclosing publicly.
 
 ## Supported versions
 
-The latest release, 0.3.x, is supported. Security fixes are made on the `main`
+The latest release, 0.4.x, is supported. Security fixes are made on the `main`
 branch and published in a new release; earlier releases do not receive them.
 
 ## Scope

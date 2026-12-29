@@ -456,7 +456,8 @@ func (s *Service) readOccurrence(ctx context.Context, p *Proposal, pl *plan) (en
 
 // overwrites tells whether a change of an occurrence, planned from pl.before,
 // would replace something that differs in now: a delete replaces all of it, an
-// update the fields it writes, and a response only the owner's answer.
+// update the fields it writes, and a response only the owner's answer. An update
+// also does not go to an occurrence whose visibility differs.
 func overwrites(op string, pl *plan, now *calendar.Event) bool {
 	if op == OpRespond {
 		return false
@@ -475,7 +476,7 @@ func overwrites(op string, pl *plan, now *calendar.Event) bool {
 	if slices.Contains(writes, calendar.FieldStart) || slices.Contains(writes, calendar.FieldEnd) {
 		writes = append(writes, calendar.FieldStart, calendar.FieldEnd)
 	}
-	return slices.ContainsFunc(differs, func(f string) bool { return slices.Contains(writes, f) })
+	return slices.ContainsFunc(differs, func(f string) bool { return f == calendar.FieldVisibility || slices.Contains(writes, f) })
 }
 
 // begin marks the proposal applying and writes the execution row before the

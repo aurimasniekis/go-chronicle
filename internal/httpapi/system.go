@@ -16,6 +16,7 @@ import (
 	"github.com/aurimasniekis/go-x/humakit"
 
 	"github.com/aurimasniekis/go-chronicle/internal/identity"
+	"github.com/aurimasniekis/go-chronicle/internal/proposals"
 )
 
 // AuditEvent is an entry of the audit log.
@@ -82,7 +83,7 @@ func auditPage(ctx context.Context, log *auditchain.Store, in *auditQuery) (huma
 }
 
 // AddSystem declares version, health and audit log.
-func AddSystem(ops *Operations, info buildinfo.Info, checker *health.Checker, log *auditchain.Store) {
+func AddSystem(ops *Operations, info buildinfo.Info, checker *health.Checker, log *auditchain.Store, props *proposals.Service) {
 	tags := []string{"System"}
 	Add(ops, huma.Operation{OperationID: "get-version", Method: http.MethodGet, Path: "/version", Summary: "Server version", Tags: tags}, SignedIn(),
 		func(context.Context, *struct{}) (*struct{ Body buildinfo.Info }, error) {
@@ -92,9 +93,13 @@ func AddSystem(ops *Operations, info buildinfo.Info, checker *health.Checker, lo
 		func(ctx context.Context, _ *struct{}) (*struct{ Body health.Report }, error) {
 			return &struct{ Body health.Report }{checker.Evaluate(ctx)}, nil
 		})
-	Add(ops, huma.Operation{OperationID: "list-audit-events", Method: http.MethodGet, Path: "/audit-events", Summary: "List audit events, newest first", Tags: tags}, Can(identity.AuditRead),
+	Add(ops, huma.Operation{OperationID: "list-audit-events", Method: http.MethodGet, Path: "/audit-events", Summary: "List audit events, newest first",
+		Description: "Without `events:private`, entries about a proposal for a private event, or about a proposal that no longer exists, are named `Busy`.", Tags: tags}, Can(identity.AuditRead),
 		func(ctx context.Context, in *auditQuery) (*struct{ Body humakit.Page[AuditEvent] }, error) {
 			page, err := auditPage(ctx, log, in)
+			if err == nil {
+				err = maskAudit(ctx, props, page.Items)
+			}
 			return &struct{ Body humakit.Page[AuditEvent] }{page}, err
 		})
 	Add(ops, huma.Operation{OperationID: "verify-audit-log", Method: http.MethodPost, Path: "/audit-events/verify", Summary: "Check the audit log for tampering", Tags: tags}, Can(identity.AuditRead),

@@ -505,6 +505,8 @@ def verify(secret: str, header: str, body: bytes, tolerance: int = 300) -> bool:
 - Succeeded and dead deliveries are deleted after
   `retention.deliveries_days`.
 - A delivery's `last_error` names the address by its scheme and host.
+- Without `publishing:manage`, `url` in the webhook and the list of webhooks is
+  the scheme and host only.
 - Audit entries name a webhook's scheme and host.
 
 ### Network policy

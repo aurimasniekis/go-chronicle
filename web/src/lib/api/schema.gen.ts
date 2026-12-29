@@ -2219,6 +2219,7 @@ export interface components {
             event_id: string;
             event_type: string;
             id: string;
+            /** @description Names the webhook's address by its scheme and host only */
             last_error: string;
             /** Format: date-time */
             next_attempt_at: string;
@@ -2293,6 +2294,7 @@ export interface components {
             timeout_s: number;
             /** Format: date-time */
             updated_at: string;
+            /** @description Without publishing:manage: the scheme and host only */
             url: string;
             /** Format: int64 */
             version: number;

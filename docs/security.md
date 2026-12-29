@@ -30,6 +30,12 @@ webhook's scheme and host, and a CalDAV account by its user name and the
 server's host. The error of a failed delivery names a webhook's scheme and
 host.
 
+A webhook's whole address is for those who hold `publishing:manage`. To other
+callers (of the built-in roles none; custom API tokens can be issued so), the
+API and TerraLink give the webhook's address as scheme and host. A TerraLink
+refresh also returns the whole address when Terraform already holds exactly the
+stored one, and an import needs `publishing:manage`.
+
 ## Prompt injection through event content
 
 **Threat.** Anyone who can send the owner an invitation controls text an

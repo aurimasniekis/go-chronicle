@@ -2020,6 +2020,7 @@ components:
         id:
           type: string
         last_error:
+          description: Names the webhook's address by its scheme and host only
           type: string
         next_attempt_at:
           format: date-time
@@ -2171,6 +2172,7 @@ components:
           format: date-time
           type: string
         url:
+          description: "Without publishing:manage: the scheme and host only"
           type: string
         version:
           format: int64

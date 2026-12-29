@@ -3,6 +3,7 @@ package terralink_test
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/aurimasniekis/terraform-provider-terralink/sdk/protocol"
@@ -12,8 +13,9 @@ import (
 	"github.com/aurimasniekis/go-chronicle/internal/terralink"
 )
 
-// A refresh or an import without publishing:manage does not learn the address:
-// it reads the scheme and host, unless Terraform already holds the stored one.
+// A refresh without publishing:manage does not learn the address: it reads the
+// scheme and host, unless Terraform already holds the stored one. An import
+// needs publishing:manage, as the state it gives keeps the whole address.
 func TestWebhookAddressNeedsPublishingManage(t *testing.T) {
 	s := apptest.New(t)
 	admin := s.Admin()
@@ -26,32 +28,45 @@ func TestWebhookAddressNeedsPublishingManage(t *testing.T) {
 		t.Fatal(err)
 	}
 	read := [][2]string{{"terralink", "manage"}, {"calendars", "read"}, {"publishing", "read"}}
+	manager := token(t, admin, append(read, [2]string{"publishing", "manage"})...)
+	reader := token(t, admin, read...)
 
-	// call returns the state an operation of the webhook resource answers.
-	call := func(tok, op string, req protocol.ResourceRequest) map[string]any {
+	// request sends one operation of the webhook resource and answers its status and body.
+	request := func(tok, op string, req protocol.ResourceRequest) (int, string) {
 		t.Helper()
 		req.Protocol, req.Contract, req.RequestID = protocol.Version, frozen.Contract(), "test"
 		body, err := json.Marshal(req)
 		if err != nil {
 			t.Fatal(err)
 		}
-		code, answer := post(t, s, tok, "/terralink/v1/links/chronicle/resources/webhook/"+op, string(body))
+		return post(t, s, tok, "/terralink/v1/links/chronicle/resources/webhook/"+op, string(body))
+	}
+	// call returns the state an operation of the webhook resource answers.
+	call := func(tok, op string, req protocol.ResourceRequest) map[string]any {
+		t.Helper()
+		code, answer := request(tok, op, req)
 		var out struct{ State map[string]any }
 		if err := json.Unmarshal([]byte(answer), &out); err != nil || code != http.StatusOK {
 			t.Fatalf("%s: %d %s", op, code, answer)
 		}
 		return out.State
 	}
+
+	// An import without publishing:manage is refused and names the permission.
+	if code, body := request(reader, "import", protocol.ResourceRequest{ImportID: created.Webhook.ID}); code != http.StatusForbidden || !strings.Contains(body, "publishing:manage") {
+		t.Errorf("import without publishing:manage: %d %s, want %d naming publishing:manage", code, body, http.StatusForbidden)
+	}
+	state := call(manager, "import", protocol.ResourceRequest{ImportID: created.Webhook.ID})
+	if state["url"] != full {
+		t.Fatalf("import with publishing:manage: url %v, want %s", state["url"], full)
+	}
+
 	for _, c := range []struct {
 		name, tok, told string
 	}{
-		{"with publishing:manage", token(t, admin, append(read, [2]string{"publishing", "manage"})...), full},
-		{"without publishing:manage", token(t, admin, read...), origin},
+		{"with publishing:manage", manager, full},
+		{"without publishing:manage", reader, origin},
 	} {
-		state := call(c.tok, "import", protocol.ResourceRequest{ImportID: created.Webhook.ID})
-		if state["url"] != c.told {
-			t.Errorf("%s: import url %v, want %s", c.name, state["url"], c.told)
-		}
 		for _, r := range []struct{ prior, want string }{
 			{full, full},     // nothing changed
 			{origin, c.told}, // as imported

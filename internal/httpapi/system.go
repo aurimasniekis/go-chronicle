@@ -108,8 +108,7 @@ func AddSystem(ops *Operations, info buildinfo.Info, checker *health.Checker, lo
 			return &struct{ Body health.Report }{checker.Evaluate(ctx)}, nil
 		})
 	Add(ops, huma.Operation{OperationID: "list-audit-events", Method: http.MethodGet, Path: "/audit-events", Summary: "List audit events, newest first",
-		Description: "Without `events:private`, entries about a proposal for a private event, or about a proposal that no longer exists, are named `Busy`. " +
-			"Without `publishing:manage`, entries about a webhook give its address as scheme and host.", Tags: tags}, Can(identity.AuditRead),
+		Description: "Without `events:private`, entries about a proposal for a private event, or about a proposal that no longer exists, are named `Busy`.", Tags: tags}, Can(identity.AuditRead),
 		func(ctx context.Context, in *auditQuery) (*struct{ Body humakit.Page[AuditEvent] }, error) {
 			page, err := auditPage(ctx, log, in)
 			if err == nil {

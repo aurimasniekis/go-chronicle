@@ -11,8 +11,8 @@ generated from Conventional Commits by the release workflow.
 - Audit entries name a webhook's scheme and host, and a CalDAV account by its user name and the server's host.
 - The error of a failed webhook delivery names the address by its scheme and host.
 - Without `publishing:manage` (only custom API tokens can read webhooks without it), the API and TerraLink give a
-  webhook's address as scheme and host, also in delivery errors and audit entries. TerraLink's refresh keeps the address
-  Terraform holds while it is the stored one; import a webhook with a token that has `publishing:manage`.
+  webhook's `url` as scheme and host. TerraLink's refresh keeps the address Terraform holds while it is the stored one,
+  and importing a webhook needs `publishing:manage`.
 - Without `events:private` (only custom API tokens can review or read the audit log without it), approving, editing and
   approving, or retrying a change whose result would show a private event answers `403`, and `GET /audit-events` names
   the entries about proposals for private events, or proposals that no longer exist, `Busy`.

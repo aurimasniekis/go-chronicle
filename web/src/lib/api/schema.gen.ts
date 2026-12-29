@@ -211,7 +211,7 @@ export interface paths {
         };
         /**
          * List audit events, newest first
-         * @description Without `events:private`, entries about a proposal for a private event, or about a proposal that no longer exists, are named `Busy`. Without `publishing:manage`, entries about a webhook give its address as scheme and host.
+         * @description Without `events:private`, entries about a proposal for a private event, or about a proposal that no longer exists, are named `Busy`.
          *
          *     Requires `audit:read`.
          */
@@ -2219,7 +2219,7 @@ export interface components {
             event_id: string;
             event_type: string;
             id: string;
-            /** @description Without publishing:manage: names the address by scheme and host only */
+            /** @description Names the webhook's address by its scheme and host only */
             last_error: string;
             /** Format: date-time */
             next_attempt_at: string;

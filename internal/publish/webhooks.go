@@ -93,7 +93,7 @@ type Delivery struct {
 	NextAttemptAt  time.Time `json:"next_attempt_at"`
 	ResponseStatus int       `json:"response_status"`
 	DurationMS     int64     `json:"duration_ms"`
-	LastError      string    `json:"last_error" doc:"Without publishing:manage: names the address by scheme and host only"`
+	LastError      string    `json:"last_error" doc:"Names the webhook's address by its scheme and host only"`
 	CreatedAt      time.Time `json:"created_at"`
 	DeliveredAt    time.Time `json:"delivered_at"`
 }

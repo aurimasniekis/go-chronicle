@@ -277,9 +277,9 @@ OAuth client secret. Changing the `pulse` section needs `publishing:manage`; the
   `secret_version` is raised.
 - **Webhook addresses.** A token with `publishing:read` but not `publishing:manage` can refresh webhooks: `url` keeps
   the value in state while it is the stored address, and otherwise reads as its scheme and host. Where the stored address
-  is itself only a scheme and host in state, a change of its path or query alone does not show with such a token. Import
-  a webhook with a token that has `publishing:manage`: without it, `url` is imported as scheme and host, and the next
-  plan shows a change.
+  is itself only a scheme and host in state, a change of its path or query alone does not show with such a token. Importing
+  a webhook needs `publishing:manage`: without it the provider reports `permission_denied`, since an import keeps the whole
+  address.
 - **Permissions.** Each operation needs `terralink:manage` and the token's permission for it. Without one, the provider
   reports `permission_denied` and names the permission. What Terraform does is in the audit log under the token's owner.
 

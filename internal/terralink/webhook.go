@@ -215,8 +215,9 @@ func (h *webhookHandler) Delete(ctx context.Context, req *link.DeleteRequest) er
 	return h.fail(ctx, "remove a webhook", h.s.Webhooks.Delete(ctx, id), nil)
 }
 
+// Import needs publishing:manage: the state it gives keeps the whole address.
 func (h *webhookHandler) Import(ctx context.Context, req *link.ImportRequest) (*link.ImportResponse, error) {
-	ctx, err := h.allow(ctx, identity.PublishingRead)
+	ctx, err := h.allow(ctx, identity.PublishingManage)
 	if err != nil {
 		return nil, err
 	}
@@ -227,9 +228,6 @@ func (h *webhookHandler) Import(ctx context.Context, req *link.ImportRequest) (*
 	cals, err := h.calendarIndex(ctx)
 	if err != nil {
 		return nil, h.fail(ctx, "list calendars", err, nil)
-	}
-	if w, err = h.toldTo(ctx, w); err != nil {
-		return nil, h.fail(ctx, "confirm the caller", err, nil)
 	}
 	return &link.ImportResponse{State: webhookOf(w, webhookState{}, nil, cals)}, nil
 }

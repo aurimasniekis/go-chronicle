@@ -387,7 +387,7 @@ func (c *Client) objectOf(ref, etag string, raw []byte) (provider.Object, error)
 func (c *Client) Get(ctx context.Context, _, ref string) (*provider.Object, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.resolve(ref), nil)
 	if err != nil {
-		return nil, err
+		return nil, unbuilt()
 	}
 	req.Header.Set("Accept", ical.MIMEType)
 	resp, err := c.hc.Do(req)
@@ -437,7 +437,7 @@ func (c *Client) lists(ctx context.Context, calendarID, ref string) (bool, error
 	req, err := http.NewRequestWithContext(ctx, "PROPFIND", c.resolve(calendarID), strings.NewReader(
 		`<?xml version="1.0" encoding="utf-8"?><propfind xmlns="DAV:"><prop><getetag/></prop></propfind>`))
 	if err != nil {
-		return false, err
+		return false, unbuilt()
 	}
 	req.Header.Set("Depth", "1")
 	req.Header.Set("Content-Type", "application/xml; charset=utf-8")
@@ -488,11 +488,14 @@ func (c *Client) lists(ctx context.Context, calendarID, ref string) (bool, error
 	return listed, nil
 }
 
+// resolve is the address of ref, a decoded path on the account's server.
 func (c *Client) resolve(ref string) string {
-	if strings.HasPrefix(ref, "/") {
-		return c.origin.String() + ref
-	}
-	return c.origin.String() + "/" + ref
+	return (&url.URL{Scheme: c.origin.Scheme, Host: c.origin.Host, Path: ref}).String()
+}
+
+// unbuilt is told when a request cannot be made: Go's reason quotes the address.
+func unbuilt() error {
+	return provider.Errorf(provider.KindPermanent, "the request to the CalDAV server cannot be built")
 }
 
 // objectPath is where an object with this ID is created: a name derived from
@@ -529,7 +532,7 @@ func (c *Client) put(ctx context.Context, ref, etag string, cal *ical.Calendar) 
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPut, c.resolve(ref), bytes.NewReader(raw))
 	if err != nil {
-		return provider.Object{}, err
+		return provider.Object{}, unbuilt()
 	}
 	req.Header.Set("Content-Type", ical.MIMEType+"; charset=utf-8")
 	if etag == "" {
@@ -570,7 +573,7 @@ func (c *Client) put(ctx context.Context, ref, etag string, cal *ical.Calendar) 
 func (c *Client) remove(ctx context.Context, ref, etag string, noReply bool) (missing bool, err error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, c.resolve(ref), nil)
 	if err != nil {
-		return false, err
+		return false, unbuilt()
 	}
 	if etag != "" {
 		req.Header.Set("If-Match", etag)

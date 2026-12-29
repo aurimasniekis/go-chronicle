@@ -6,6 +6,7 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/tls"
 	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
@@ -13,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -314,13 +316,34 @@ func originOf(s string) string {
 }
 
 // deliveryError words why an attempt failed. Go's HTTP errors quote the whole
-// address, so theirs is told with its origin.
+// address and, for an answer they cannot read, what the receiver sent, which may
+// repeat it. So the address is told by its origin, and the cause only when it
+// was found on our side.
 func deliveryError(err error) string {
 	var ue *url.Error
-	if errors.As(err, &ue) {
-		return fmt.Sprintf("%s %q: %v", ue.Op, originOf(ue.URL), ue.Err)
+	if !errors.As(err, &ue) {
+		return err.Error()
 	}
-	return err.Error()
+	// Why an address cannot be parsed quotes pieces of it.
+	if ue.Op == "parse" {
+		return "the webhook's address cannot be read"
+	}
+	cause := "the endpoint's answer cannot be read"
+	if ownCause(ue.Err) {
+		cause = ue.Err.Error()
+	}
+	return fmt.Sprintf("%s %q: %s", ue.Op, originOf(ue.URL), cause)
+}
+
+// ownCause reports whether an error of the HTTP client holds nothing the
+// receiver wrote.
+func ownCause(err error) bool {
+	var ne net.Error
+	var cert *tls.CertificateVerificationError
+	var record tls.RecordHeaderError
+	return errors.As(err, &ne) || errors.As(err, &cert) || errors.As(err, &record) ||
+		errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
+		errors.Is(err, http.ErrSchemeMismatch) || errors.Is(err, context.Canceled)
 }
 
 // Update changes a webhook.

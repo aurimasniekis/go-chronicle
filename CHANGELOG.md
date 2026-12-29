@@ -23,6 +23,7 @@ generated from Conventional Commits by the release workflow.
 
 ### Fixed
 
+- Events whose CalDAV file name contains `%`, `#` or `?` can be changed.
 - A `delete_event` or `move_event` sent again with its `idempotency_key` returns the first proposal also when the event
   is gone, as it is once the change is applied (before, it answered `404`). The client must still be able to read the
   calendar, for a move both calendars.

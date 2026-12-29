@@ -2,18 +2,61 @@ package apptest_test
 
 import (
 	"errors"
+	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 
 	"github.com/aurimasniekis/go-chronicle/internal/apptest"
 )
 
+// A change reaches an event whatever its CalDAV file is called.
+func TestChangesAnEventWhateverItsFileIsCalled(t *testing.T) {
+	for _, name := range []string{"meeting%.ics", "meeting 1.ics", "meeting#1.ics"} {
+		t.Run(name, func(t *testing.T) {
+			a := newAgency(t, "CalDAV")
+			home := caldavURL(t) + "/" + davUser + "/" + a.names[0] + "/"
+			_, event := dav(t, "GET", home+"meeting.ics", "", nil)
+			if st, b := dav(t, "DELETE", home+"meeting.ics", "", nil); st/100 != 2 {
+				t.Fatalf("DELETE: %d %s", st, b)
+			}
+			put := func() {
+				if st, b := dav(t, "PUT", home+url.PathEscape(name), event, map[string]string{"Content-Type": "text/calendar"}); st/100 != 2 {
+					t.Fatalf("PUT: %d %s", st, b)
+				}
+				a.find()
+			}
+			apply := func(op string) {
+				if p := a.stored(a.http(a.agent(), a.call(op)).change(t).Proposal.ID); p.Status != "applied" {
+					t.Fatalf("%s: %+v", op, p)
+				}
+				a.sync(0)
+			}
+			put()
+			apply("update")
+			apply("respond")
+			if got := a.state(); !strings.Contains(got, "SUMMARY:Renamed") || !strings.Contains(got, "PARTSTAT=ACCEPTED") {
+				t.Errorf("after the changes:\n%s", got)
+			}
+			apply("delete")
+			if got := a.events(); got != [2]int{0, 0} {
+				t.Fatalf("events after the delete: %v", got)
+			}
+			put()
+			apply("move")
+			if got := a.events(); got != [2]int{0, 1} {
+				t.Errorf("events after the move: %v", got)
+			}
+		})
+	}
+}
+
 // unreachable fails every request, so that Go's HTTP client words the error.
 type unreachable struct{}
 
 func (unreachable) RoundTrip(*http.Request) (*http.Response, error) {
-	return nil, errors.New("connection refused")
+	return nil, &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("connection refused")}
 }
 
 // The audit log names a webhook by the scheme and host of its address.
@@ -65,7 +108,7 @@ func TestFailedDeliveryNamesSchemeAndHost(t *testing.T) {
 		t.Fatalf("%d deliveries, want 1", len(list.Items))
 	}
 	for _, got := range []string{sent.LastError, list.Items[0].LastError} {
-		if !strings.Contains(got, `"https://hooks.example.com": connection refused`) || strings.Contains(got, "made-up") {
+		if !strings.Contains(got, `"https://hooks.example.com": dial tcp: connection refused`) || strings.Contains(got, "made-up") {
 			t.Errorf("last_error %q", got)
 		}
 	}

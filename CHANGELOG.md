@@ -23,6 +23,9 @@ generated from Conventional Commits by the release workflow.
 
 ### Fixed
 
+- Webhooks, Pulse and the summaries of the publishing screen show a private event as busy time only, also where a
+  proposal would open it (by making it public, or by a change of a private series from an open occurrence onwards) and
+  is not applied, and in the field-by-field values of an update that makes it public.
 - A `delete_event` or `move_event` sent again with its `idempotency_key` returns the first proposal also when the event
   is gone, as it is once the change is applied (before, it answered `404`). The client must still be able to read the
   calendar, for a move both calendars.

@@ -378,6 +378,14 @@ Events the provider marks `private` or `confidential` are never shown
 beyond `busy`. Below `full`, updates carry the names of the changed fields and
 the previous times only.
 
+The same holds where a change opens what is private, whether it makes a private
+event public or makes an open part of a private series from one of its
+occurrences onwards. Until the change is applied, the proposal's `proposed` is
+shaped at `busy`. An update of an event that was private carries no
+field-by-field values, also at `full`. The summaries of the publishing screen
+(`GET /api/v1/publishing/events`) name no private title either. An occurrence
+of a private series that is itself open is published with its own text.
+
 Event payload (`data`):
 
 ```json

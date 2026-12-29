@@ -189,6 +189,8 @@ type Proposal struct {
 	// Private: an event that the change is about or writes is private, or, as
 	// it was stored without a note of that, may be.
 	Private bool `json:"-"`
+	// unveils: Proposed is open but made from what is private.
+	unveils bool
 
 	baseHash string
 	baseETag string
@@ -265,12 +267,13 @@ const isPrivate = `(COALESCE(json_extract(p.proposed, '$.private'), p.scope != '
 const hidden = `'` + calendar.VisibilityPrivate + `', '` + calendar.VisibilityConfidential + `'`
 
 // stored is the JSON of the proposed column: the event, what the client asked
-// for when a reviewer edited it, and whether an event that the proposal is about
-// or writes is private.
+// for when a reviewer edited it, whether an event that the proposal is about or
+// writes is private, and whether the event shows what is private now.
 type stored struct {
 	Event   *calendar.Event `json:"event,omitempty"`
 	Client  *calendar.Event `json:"client,omitempty"`
 	Private bool            `json:"private"`
+	Unveils bool            `json:"unveils,omitempty"`
 }
 
 func scan(r interface{ Scan(...any) error }) (Proposal, error) {
@@ -310,7 +313,7 @@ func scan(r interface{ Scan(...any) error }) (Proposal, error) {
 	if proposed.Valid {
 		var s stored
 		_ = json.Unmarshal([]byte(proposed.String), &s)
-		p.Proposed, p.ClientProposed = s.Event, s.Client
+		p.Proposed, p.ClientProposed, p.unveils = s.Event, s.Client, s.Unveils
 	}
 	p.Ref = p.Request.Ref
 	if p.Ref == "" && p.EventID != "" {
@@ -501,7 +504,9 @@ func (s *Service) emit(ctx context.Context, tx *sqlitedb.Tx, p Proposal, action 
 	if err != nil {
 		return err
 	}
-	return s.publisher.Proposal(ctx, tx, action, cal, s.ref(p, status), p.Original, p.Proposed, reason, errMsg, decidedBy)
+	// A proposal made before the note was stored still tells by its original.
+	unveils := status != Applied && (p.unveils || p.Original.Private())
+	return s.publisher.Proposal(ctx, tx, action, cal, s.ref(p, status), p.Original, p.Proposed, unveils, reason, errMsg, decidedBy)
 }
 
 // Wake makes the background loop look for work now.

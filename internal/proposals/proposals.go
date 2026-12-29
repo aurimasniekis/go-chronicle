@@ -189,6 +189,9 @@ type Proposal struct {
 	// Private: an event that the change is about or writes is private, or, as
 	// it was stored without a note of that, may be.
 	Private bool `json:"-"`
+	// unveils: Proposed is open but made from what was private when the change
+	// was asked for or edited.
+	unveils bool
 
 	baseHash string
 	baseETag string
@@ -265,12 +268,14 @@ const isPrivate = `(COALESCE(json_extract(p.proposed, '$.private'), p.scope != '
 const hidden = `'` + calendar.VisibilityPrivate + `', '` + calendar.VisibilityConfidential + `'`
 
 // stored is the JSON of the proposed column: the event, what the client asked
-// for when a reviewer edited it, and whether an event that the proposal is about
-// or writes is private.
+// for when a reviewer edited it, whether an event that the proposal is about or
+// writes is private, and whether the event is open but made from what is
+// private (nil as stored without a note of that).
 type stored struct {
 	Event   *calendar.Event `json:"event,omitempty"`
 	Client  *calendar.Event `json:"client,omitempty"`
 	Private bool            `json:"private"`
+	Unveils *bool           `json:"unveils,omitempty"`
 }
 
 func scan(r interface{ Scan(...any) error }) (Proposal, error) {
@@ -311,6 +316,11 @@ func scan(r interface{ Scan(...any) error }) (Proposal, error) {
 		var s stored
 		_ = json.Unmarshal([]byte(proposed.String), &s)
 		p.Proposed, p.ClientProposed = s.Event, s.Client
+		// Without the note the original tells.
+		p.unveils = p.Original.Private()
+		if s.Unveils != nil {
+			p.unveils = *s.Unveils
+		}
 	}
 	p.Ref = p.Request.Ref
 	if p.Ref == "" && p.EventID != "" {
@@ -501,7 +511,58 @@ func (s *Service) emit(ctx context.Context, tx *sqlitedb.Tx, p Proposal, action 
 	if err != nil {
 		return err
 	}
-	return s.publisher.Proposal(ctx, tx, action, cal, s.ref(p, status), p.Original, p.Proposed, reason, errMsg, decidedBy)
+	var busy publish.Busy
+	if status == Applied {
+		// What the change made private is not told as it was before. Of this
+		// and future occurrences, the original is not what was changed.
+		busy.Original = p.Scope != calendar.ScopeThisAndFuture && p.Proposed.Private()
+	} else {
+		if busy, err = s.privateNow(ctx, p); err != nil {
+			// Nothing waits for this answer. The error may quote the stored event,
+			// so it is not logged.
+			s.log.Warn("cannot tell whether an event is private; publishing it as busy", "proposal", p.ID)
+			busy = publish.Busy{Original: true, Proposed: true}
+		}
+		// Nor what the change would open, or what the client asked to be private.
+		busy.Proposed = busy.Proposed || p.unveils || p.ClientProposed.Private()
+	}
+	return s.publisher.Proposal(ctx, tx, action, cal, s.ref(p, status), p.Original, p.Proposed, busy, reason, errMsg, decidedBy)
+}
+
+// privateNow tells whether what the original of p shows, and what its proposed
+// event is made from, is stored as private now, which it may have become since
+// the change was asked for. An occurrence that is open keeps its own text.
+func (s *Service) privateNow(ctx context.Context, p Proposal) (publish.Busy, error) {
+	var busy publish.Busy
+	if p.EventID == "" {
+		return busy, nil
+	}
+	rec, err := s.agenda.Event(ctx, p.EventID)
+	if err != nil && apperr.CodeOf(err) != apperr.CodeNotFound {
+		return busy, err
+	}
+	event := err == nil && rec.Event.Private()
+	// named is the occurrence that p names; one that is gone tells by its event.
+	named := event
+	if _, rid := agenda.ParseRef(p.Ref); rid != "" {
+		o, err := s.agenda.Occurrence(ctx, p.Ref)
+		switch {
+		case err == nil:
+			named = o.Event.Private()
+		case apperr.CodeOf(err) != apperr.CodeNotFound:
+			return busy, err
+		}
+	}
+	// The original of a change of the entire series is the series, except for a
+	// delete, which shows the occurrence named.
+	busy.Original, busy.Proposed = named, event
+	switch {
+	case p.Scope == calendar.ScopeThisOccurrence:
+		busy.Proposed = named
+	case p.Scope == calendar.ScopeEntireSeries && p.Operation != OpDelete:
+		busy.Original = event
+	}
+	return busy, nil
 }
 
 // Wake makes the background loop look for work now.

@@ -364,7 +364,7 @@ func (p *Publisher) EventChanged(ctx context.Context, tx *sqlitedb.Tx, ch events
 			d := EventChangeData{Calendar: calRef(&cal), Event: Shape(ch.EventID, ev, level), Origin: origin}
 			if ch.After != nil && ch.Before != nil {
 				d.Changed = calendar.FieldNames(ch.Fields)
-				if level == catalog.PrivacyFull && !ev.Private() {
+				if level == catalog.PrivacyFull && !ev.Private() && !ch.Before.Private() {
 					d.Changes = ch.Fields
 				} else {
 					d.Previous = Shape(ch.EventID, ch.Before, catalog.PrivacyBusy)
@@ -423,18 +423,23 @@ type ProposalRef struct {
 	URL       string   `json:"url,omitempty"`
 }
 
+// Busy names what of a proposal is published as busy time although the event
+// given is open, as what it shows is private.
+type Busy struct{ Original, Proposed bool }
+
 // Proposal publishes a proposal event.
 func (p *Publisher) Proposal(ctx context.Context, tx *sqlitedb.Tx, action string, cal catalog.Calendar, ref ProposalRef,
-	original, proposed *calendar.Event, reason, errMsg, decidedBy string) error {
+	original, proposed *calendar.Event, busy Busy, reason, errMsg, decidedBy string) error {
 	privacy := cal.Publishing.Privacy
 	if !cal.Publishing.Enabled {
 		privacy = catalog.PrivacyBusy
 	}
-	title := ""
-	if proposed != nil {
-		title = proposed.Title
-	} else if original != nil {
-		title = original.Title
+	title, of, hidden := "", proposed, busy.Proposed
+	if of == nil {
+		of, hidden = original, busy.Original
+	}
+	if of != nil && !of.Private() && !hidden {
+		title = of.Title
 	}
 	summary := fmt.Sprintf("#%d %s %s", ref.Number, ref.Operation, action)
 	if privacy != catalog.PrivacyBusy && title != "" {
@@ -443,7 +448,13 @@ func (p *Publisher) Proposal(ctx context.Context, tx *sqlitedb.Tx, action string
 	return p.Emit(ctx, tx, Event{
 		Domain: DomainProposal, Action: action, Calendar: &cal, Summary: summary, Privacy: privacy,
 		Data: func(level string) any {
-			return ProposalData{Calendar: calRef(&cal), Proposal: ref, Proposed: Shape("", proposed, level), Original: Shape("", original, level),
+			shape := func(ev *calendar.Event, busy bool) *EventData {
+				if busy {
+					return Shape("", ev, catalog.PrivacyBusy)
+				}
+				return Shape("", ev, level)
+			}
+			return ProposalData{Calendar: calRef(&cal), Proposal: ref, Proposed: shape(proposed, busy.Proposed), Original: shape(original, busy.Original),
 				Reason: reason, Error: errMsg, DecidedBy: decidedBy}
 		},
 	})

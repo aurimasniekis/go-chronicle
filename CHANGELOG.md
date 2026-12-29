@@ -34,6 +34,10 @@ generated from Conventional Commits by the release workflow.
 - A `delete_event` or `move_event` sent again with its `idempotency_key` returns the first proposal also when the event
   is gone, as it is once the change is applied (before, it answered `404`). The client must still be able to read the
   calendar, for a move both calendars.
+- An update of one occurrence that Chronicle reads at Google before the first write ends `stale` when its
+  visibility is not what the change was planned from.
+- A changed occurrence named by its own event ID is not listed as a conflict with itself: `ignore` of `check_conflicts`
+  accepts that event ID.
 
 ## [0.3.0] - 2026-12-28
 

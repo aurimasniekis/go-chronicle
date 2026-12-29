@@ -45,6 +45,8 @@ type Occurrence struct {
 	Origin eventstore.Origin `json:"origin"`
 	// Owner is the MCP client that created the event through Chronicle.
 	Owner string `json:"-"`
+	// OverrideID is the event ID under which a modified occurrence is stored.
+	OverrideID string `json:"-"`
 }
 
 // Ref builds an occurrence reference.
@@ -100,7 +102,7 @@ func (a *Agenda) List(ctx context.Context, q Query) ([]Occurrence, error) {
 		q.Limit = 5000
 	}
 	sqlq := `SELECT o.event_id, o.recurrence_id, o.calendar_id, o.start_at, o.end_at, o.all_day, o.start_date, o.end_date, o.status, o.transparent,
-		e.recurring, o.override_id IS NOT NULL, COALESCE(ov.data, e.data), COALESCE(ov.origin, e.origin), e.owner
+		e.recurring, COALESCE(o.override_id, ''), COALESCE(ov.data, e.data), COALESCE(ov.origin, e.origin), e.owner
 		FROM calendar_occurrences o JOIN calendar_events e ON e.id = o.event_id LEFT JOIN calendar_events ov ON ov.id = o.override_id
 		WHERE o.calendar_id IN (` + placeholders(len(q.CalendarIDs)) + `) AND o.start_at < ? AND (o.end_at > ? OR (o.end_at = o.start_at AND o.start_at >= ?))`
 	args := make([]any, 0, len(q.CalendarIDs)+6)
@@ -149,7 +151,7 @@ func scanOccurrence(r *sql.Rows) (Occurrence, error) {
 	var startDate, endDate, data, origin string
 	var transparent bool
 	if err := r.Scan(&o.EventID, &o.RecurrenceID, &o.CalendarID, &start, &end, &o.AllDay, &startDate, &endDate, &o.Status, &transparent,
-		&o.Recurring, &o.Modified, &data, &origin, &o.Owner); err != nil {
+		&o.Recurring, &o.OverrideID, &data, &origin, &o.Owner); err != nil {
 		return o, err
 	}
 	if err := json.Unmarshal([]byte(data), &o.Event); err != nil {
@@ -157,6 +159,7 @@ func scanOccurrence(r *sql.Rows) (Occurrence, error) {
 	}
 	_ = json.Unmarshal([]byte(origin), &o.Origin)
 	o.Ref = Ref(o.EventID, o.RecurrenceID)
+	o.Modified = o.OverrideID != ""
 	o.StartAt, o.EndAt = sqlitedb.FromMillis(start).UTC(), sqlitedb.FromMillis(end).UTC()
 	switch {
 	case o.AllDay:
@@ -268,7 +271,7 @@ func (a *Agenda) SeriesPrivate(ctx context.Context, changed EventRecord) (privat
 func (a *Agenda) Occurrence(ctx context.Context, ref string) (Occurrence, error) {
 	eventID, rid := ParseRef(ref)
 	rows, err := a.st.Read().QueryContext(ctx, `SELECT o.event_id, o.recurrence_id, o.calendar_id, o.start_at, o.end_at, o.all_day, o.start_date,
-		o.end_date, o.status, o.transparent, e.recurring, o.override_id IS NOT NULL, COALESCE(ov.data, e.data), COALESCE(ov.origin, e.origin), e.owner
+		o.end_date, o.status, o.transparent, e.recurring, COALESCE(o.override_id, ''), COALESCE(ov.data, e.data), COALESCE(ov.origin, e.origin), e.owner
 		FROM calendar_occurrences o JOIN calendar_events e ON e.id = o.event_id LEFT JOIN calendar_events ov ON ov.id = o.override_id
 		WHERE o.event_id = ? AND o.recurrence_id = ?`, eventID, rid)
 	list, err := store.Collect(rows, err, scanOccurrence)
@@ -447,7 +450,7 @@ func (a *Agenda) Conflicts(ctx context.Context, calendarIDs []string, start, end
 	}
 	out := []Occurrence{}
 	for _, o := range occ {
-		if !o.Busy || o.AllDay || skip[o.EventID] || skip[o.Ref] {
+		if !o.Busy || o.AllDay || skip[o.EventID] || skip[o.Ref] || (o.OverrideID != "" && skip[o.OverrideID]) {
 			continue
 		}
 		if o.StartAt.Before(end) && o.EndAt.After(start) {

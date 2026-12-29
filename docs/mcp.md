@@ -377,7 +377,8 @@ pending ──approve──▶ approved ──▶ applying ──▶ applied
 - **The first write of an occurrence at Google.** Chronicle reads the occurrence
   before it writes it. When it has no stored version of that occurrence, what it
   reads has to be what the change was planned from: for a delete all of it, for an
-  update the fields it writes. Else the change ends `stale`: propose it again.
+  update the fields it writes and the visibility. Else the change ends `stale`:
+  propose it again.
   While the occurrence cannot be read, the change stays `approved` and is tried
   again; after an hour it ends `failed`.
 - **Expiry.** Pending proposals expire after **Settings → Approvals → Expire

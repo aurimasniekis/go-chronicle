@@ -43,7 +43,7 @@ docker run -d --name chronicle \
   -e CHRONICLE_SECRETS_MASTER_KEY_FILE=/run/secrets/chronicle_master_key \
   -e CHRONICLE_HTTP_EXTERNAL_URL=https://chronicle.example.com \
   -e CHRONICLE_BOOTSTRAP_PASSWORD='choose-a-password' \
-  docker.io/aurimasniekis/chronicle:0.3.0
+  docker.io/aurimasniekis/chronicle:0.4.0
 ```
 
 The `chronicle-data` volume is created on first use and is owned by the non-root user, so the server can write its
@@ -124,10 +124,14 @@ configuration in `chronicle.yaml` in its working directory, a file given with
 ## Upgrading
 
 Build the new version and restart the server with the same data directory and
-master key. Database migrations run at start; before they change anything, a
-copy of the database is written to the `snapshots` directory next to the
-database file, and the three most recent copies are kept. To go back after a
-failed upgrade, stop the server, set all files of the database aside and put the
+master key. Database migrations run at start. The entry for a release in
+CHANGELOG.md names the migrations it runs, if any. Going back depends on whether
+the update ran one.
+
+**If the update ran a migration**, a copy of the database is written to the
+`snapshots` directory next to the database file before the migration changes
+anything, and the three most recent copies are kept. To go back after a failed
+upgrade, stop the server, set all files of the database aside and put the
 snapshot in place of the database file, as in [restoring](backup.md#restoring),
 and start the previous build.
 
@@ -144,6 +148,11 @@ your own before upgrading. That includes access removed since the upgrade: an
 account disabled, a token revoked, or an MCP client or webhook turned off after
 the copy was made works again, and has to be disabled, revoked or turned off
 again.
+
+**If the update ran no migration**, start the previous build on the same data
+directory, without a snapshot: the database is the same for both builds. Do not
+restore a snapshot or a backup then, as an older copy loses the changes made
+since it was taken.
 
 Only one process can open the database at a time: a second `chronicle serve`
 on the same data directory is refused.

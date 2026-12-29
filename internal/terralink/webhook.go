@@ -10,6 +10,7 @@ import (
 	"github.com/aurimasniekis/go-chronicle/internal/catalog"
 	"github.com/aurimasniekis/go-chronicle/internal/identity"
 	"github.com/aurimasniekis/go-chronicle/internal/publish"
+	"github.com/aurimasniekis/go-chronicle/internal/store"
 )
 
 func webhookSchema() schema.Resource {
@@ -157,6 +158,13 @@ func (h *webhookHandler) Read(ctx context.Context, req *link.ReadRequest) (*link
 	if err != nil {
 		return nil, h.fail(ctx, "list calendars", err, nil)
 	}
+	// Who may not manage webhooks keeps the address Terraform holds when it is
+	// the stored one, so that a plan shows only a real change.
+	if w.URL != prior.URL {
+		if w, err = h.toldTo(ctx, w); err != nil {
+			return nil, h.fail(ctx, "confirm the caller", err, nil)
+		}
+	}
 	return &link.ReadResponse{State: webhookOf(w, prior, prior.Secret, cals)}, nil
 }
 
@@ -220,5 +228,27 @@ func (h *webhookHandler) Import(ctx context.Context, req *link.ImportRequest) (*
 	if err != nil {
 		return nil, h.fail(ctx, "list calendars", err, nil)
 	}
+	if w, err = h.toldTo(ctx, w); err != nil {
+		return nil, h.fail(ctx, "confirm the caller", err, nil)
+	}
 	return &link.ImportResponse{State: webhookOf(w, webhookState{}, nil, cals)}, nil
+}
+
+// toldTo is w as the caller may see it: whole for those who may manage
+// webhooks, decided like allow, and else without its address.
+func (h *webhookHandler) toldTo(ctx context.Context, w publish.Webhook) (publish.Webhook, error) {
+	var refusal error
+	if h.s.Allow != nil {
+		_, refusal = h.s.Allow(ctx, identity.PublishingManage)
+	} else if refusal = allow(ctx, identity.PublishingManage); refusal == nil {
+		refusal = h.confirm(ctx, identity.Terralink, identity.PublishingManage)
+		if refusal != nil && !store.IsRefused(refusal) {
+			return w, refusal
+		}
+	}
+	manages := refusal == nil
+	if !manages {
+		w = w.WithoutAddress()
+	}
+	return w, nil
 }

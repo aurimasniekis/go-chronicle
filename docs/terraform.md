@@ -275,6 +275,11 @@ OAuth client secret. Changing the `pulse` section needs `publishing:manage`; the
 - **After an import**, the first plan may show differences. Chronicle cannot know what a `*_version` attribute was or
   hand out a token again: an imported client's `token` and webhook's `secret` are null until `token_version` or
   `secret_version` is raised.
+- **Webhook addresses.** A token with `publishing:read` but not `publishing:manage` can refresh webhooks: `url` keeps
+  the value in state while it is the stored address, and otherwise reads as its scheme and host. Where the stored address
+  is itself only a scheme and host in state, a change of its path or query alone does not show with such a token. Import
+  a webhook with a token that has `publishing:manage`: without it, `url` is imported as scheme and host, and the next
+  plan shows a change.
 - **Permissions.** Each operation needs `terralink:manage` and the token's permission for it. Without one, the provider
   reports `permission_denied` and names the permission. What Terraform does is in the audit log under the token's owner.
 

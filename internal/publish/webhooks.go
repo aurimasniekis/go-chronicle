@@ -40,7 +40,7 @@ type Webhook struct {
 	ID            string    `json:"id"`
 	Slug          string    `json:"slug"`
 	Name          string    `json:"name"`
-	URL           string    `json:"url"`
+	URL           string    `json:"url" doc:"Without publishing:manage: the scheme and host only"`
 	Enabled       bool      `json:"enabled"`
 	Calendars     []string  `json:"calendars" doc:"Calendar IDs; empty: every calendar that publishes"`
 	EventTypes    []string  `json:"event_types" doc:"Event names or patterns such as event.* or proposal.applied; empty: all"`
@@ -61,6 +61,13 @@ type Webhook struct {
 
 // VersionOf is the ETag source.
 func (w Webhook) VersionOf() any { return w.Version }
+
+// WithoutAddress is h as told to those who may not manage webhooks: of the
+// address, which may hold a token, they get the scheme and host.
+func (h Webhook) WithoutAddress() Webhook {
+	h.URL = OriginOf(h.URL)
+	return h
+}
 
 // WebhookInput creates or changes a webhook.
 type WebhookInput struct {
@@ -86,9 +93,31 @@ type Delivery struct {
 	NextAttemptAt  time.Time `json:"next_attempt_at"`
 	ResponseStatus int       `json:"response_status"`
 	DurationMS     int64     `json:"duration_ms"`
-	LastError      string    `json:"last_error"`
+	LastError      string    `json:"last_error" doc:"Without publishing:manage: names the address by scheme and host only"`
 	CreatedAt      time.Time `json:"created_at"`
 	DeliveredAt    time.Time `json:"delivered_at"`
+}
+
+// WithoutAddress is d as told to those who may not manage webhooks: an error
+// that quotes more of the address than its scheme and host names only those.
+func (d Delivery) WithoutAddress() Delivery {
+	op, rest, _ := strings.Cut(d.LastError, " ")
+	if (op != "Post" && op != "parse") || !strings.HasPrefix(rest, `"`) {
+		return d
+	}
+	var addr string
+	if q, err := strconv.QuotedPrefix(rest); err == nil {
+		addr, _ = strconv.Unquote(q)
+	}
+	switch origin := OriginOf(addr); {
+	case op == "Post" && origin != "" && origin == addr:
+	case op == "Post" && origin != "":
+		// What follows the address may repeat it.
+		d.LastError = fmt.Sprintf("%s %q: the delivery failed", op, origin)
+	default:
+		d.LastError = "the delivery failed"
+	}
+	return d
 }
 
 // Webhooks manages webhooks and delivers to them.
@@ -263,7 +292,7 @@ func (w *Webhooks) Create(ctx context.Context, in WebhookInput) (Webhook, string
 			return err
 		}
 		if err := w.st.Record(ctx, tx, store.Change{Kind: "webhook", Action: "create", ID: id, Name: in.Name, Version: 1,
-			Details: map[string]any{"url": originOf(in.URL), "event_types": in.EventTypes, "privacy": in.Privacy}}); err != nil {
+			Details: map[string]any{"url": OriginOf(in.URL), "event_types": in.EventTypes, "privacy": in.Privacy}}); err != nil {
 			return err
 		}
 		h, err = readWebhookTx(ctx, tx, id)
@@ -305,9 +334,10 @@ func (w *Webhooks) rotateTx(ctx context.Context, tx *sqlitedb.Tx, id, name strin
 	return w.st.Record(ctx, tx, store.Change{Kind: "webhook", Action: "rotate_secret", ID: id, Name: name})
 }
 
-// originOf is the scheme and host of an address: all that the audit log and a
-// delivery's error say of it, as the rest may hold a token.
-func originOf(s string) string {
+// OriginOf is the scheme and host of an address: all that the audit log and a
+// delivery's error say of it, as the rest may hold a token. It is "" for an
+// address without a host.
+func OriginOf(s string) string {
 	u, err := url.Parse(s)
 	if err != nil || u.Host == "" {
 		return ""
@@ -332,7 +362,7 @@ func deliveryError(err error) string {
 	if ownCause(ue.Err) {
 		cause = ue.Err.Error()
 	}
-	return fmt.Sprintf("%s %q: %s", ue.Op, originOf(ue.URL), cause)
+	return fmt.Sprintf("%s %q: %s", ue.Op, OriginOf(ue.URL), cause)
 }
 
 // ownCause reports whether an error of the HTTP client holds nothing the
@@ -400,7 +430,7 @@ func (w *Webhooks) update(ctx context.Context, ref string, in WebhookInput, chec
 			}
 		}
 		if err := w.st.Record(ctx, tx, store.Change{Kind: "webhook", Action: "update", ID: cur.ID, Name: in.Name, Version: cur.Version + 1,
-			Details: map[string]any{"url": originOf(in.URL), "enabled": in.Enabled, "event_types": in.EventTypes, "privacy": in.Privacy}}); err != nil {
+			Details: map[string]any{"url": OriginOf(in.URL), "enabled": in.Enabled, "event_types": in.EventTypes, "privacy": in.Privacy}}); err != nil {
 			return err
 		}
 		if rotate {

@@ -345,6 +345,11 @@ type webhookCreated struct {
 	}
 }
 
+// managesWebhooks says whether the caller may see whole webhook addresses.
+func managesWebhooks(ctx context.Context) bool {
+	return Can(identity.PublishingManage).Check(ctx) == nil
+}
+
 // AddPublishing declares Pulse status, webhooks and the event log.
 func AddPublishing(ops *Operations, p Publishing) {
 	read, manage, tags := Can(identity.PublishingRead), Can(identity.PublishingManage), []string{"Publishing"}
@@ -386,6 +391,11 @@ func AddPublishing(ops *Operations, p Publishing) {
 	Add(ops, huma.Operation{OperationID: "list-webhooks", Method: http.MethodGet, Path: "/webhooks", Summary: "List webhooks", Tags: tags}, read,
 		func(ctx context.Context, _ *struct{}) (*List[publish.Webhook], error) {
 			items, err := p.Webhooks.List(ctx)
+			if !managesWebhooks(ctx) {
+				for i := range items {
+					items[i] = items[i].WithoutAddress()
+				}
+			}
 			return listOf(items), err
 		})
 	Add(ops, huma.Operation{OperationID: "create-webhook", Method: http.MethodPost, Path: "/webhooks", Summary: "Add a webhook", Tags: tags, DefaultStatus: http.StatusCreated}, manage,
@@ -397,7 +407,11 @@ func AddPublishing(ops *Operations, p Publishing) {
 		})
 	Add(ops, huma.Operation{OperationID: "get-webhook", Method: http.MethodGet, Path: "/webhooks/{id}", Summary: "Get a webhook", Tags: tags}, read,
 		func(ctx context.Context, in *ByID) (*Versioned[publish.Webhook], error) {
-			return versioned(p.Webhooks.Get(ctx, in.ID))
+			h, err := p.Webhooks.Get(ctx, in.ID)
+			if !managesWebhooks(ctx) {
+				h = h.WithoutAddress()
+			}
+			return versioned(h, err)
 		})
 	Add(ops, huma.Operation{OperationID: "update-webhook", Method: http.MethodPut, Path: "/webhooks/{id}", Summary: "Change a webhook", Tags: tags}, manage,
 		func(ctx context.Context, in *struct {
@@ -436,6 +450,11 @@ func AddPublishing(ops *Operations, p Publishing) {
 				return nil, err
 			}
 			items, err := p.Webhooks.Deliveries(ctx, h.ID, 100)
+			if !managesWebhooks(ctx) {
+				for i := range items {
+					items[i] = items[i].WithoutAddress()
+				}
+			}
 			return listOf(items), err
 		})
 	Add(ops, huma.Operation{OperationID: "redeliver-webhook-delivery", Method: http.MethodPost, Path: "/webhook-deliveries/{id}/redeliver", Summary: "Send a delivery again", Tags: tags}, manage,

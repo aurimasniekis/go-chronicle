@@ -17,6 +17,7 @@ import (
 
 	"github.com/aurimasniekis/go-chronicle/internal/identity"
 	"github.com/aurimasniekis/go-chronicle/internal/proposals"
+	"github.com/aurimasniekis/go-chronicle/internal/publish"
 )
 
 // AuditEvent is an entry of the audit log.
@@ -82,6 +83,19 @@ func auditPage(ctx context.Context, log *auditchain.Store, in *auditQuery) (huma
 	}), nil
 }
 
+// maskAddresses names webhook addresses by scheme and host for those who may
+// not manage webhooks.
+func maskAddresses(ctx context.Context, items []AuditEvent) {
+	if managesWebhooks(ctx) {
+		return
+	}
+	for _, e := range items {
+		if addr, ok := e.Details["url"].(string); ok && e.Target.Kind == "webhook" {
+			e.Details["url"] = publish.OriginOf(addr)
+		}
+	}
+}
+
 // AddSystem declares version, health and audit log.
 func AddSystem(ops *Operations, info buildinfo.Info, checker *health.Checker, log *auditchain.Store, props *proposals.Service) {
 	tags := []string{"System"}
@@ -94,12 +108,14 @@ func AddSystem(ops *Operations, info buildinfo.Info, checker *health.Checker, lo
 			return &struct{ Body health.Report }{checker.Evaluate(ctx)}, nil
 		})
 	Add(ops, huma.Operation{OperationID: "list-audit-events", Method: http.MethodGet, Path: "/audit-events", Summary: "List audit events, newest first",
-		Description: "Without `events:private`, entries about a proposal for a private event, or about a proposal that no longer exists, are named `Busy`.", Tags: tags}, Can(identity.AuditRead),
+		Description: "Without `events:private`, entries about a proposal for a private event, or about a proposal that no longer exists, are named `Busy`. " +
+			"Without `publishing:manage`, entries about a webhook give its address as scheme and host.", Tags: tags}, Can(identity.AuditRead),
 		func(ctx context.Context, in *auditQuery) (*struct{ Body humakit.Page[AuditEvent] }, error) {
 			page, err := auditPage(ctx, log, in)
 			if err == nil {
 				err = maskAudit(ctx, props, page.Items)
 			}
+			maskAddresses(ctx, page.Items)
 			return &struct{ Body humakit.Page[AuditEvent] }{page}, err
 		})
 	Add(ops, huma.Operation{OperationID: "verify-audit-log", Method: http.MethodPost, Path: "/audit-events/verify", Summary: "Check the audit log for tampering", Tags: tags}, Can(identity.AuditRead),

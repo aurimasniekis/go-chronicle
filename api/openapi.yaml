@@ -2020,6 +2020,7 @@ components:
         id:
           type: string
         last_error:
+          description: "Without publishing:manage: names the address by scheme and host only"
           type: string
         next_attempt_at:
           format: date-time
@@ -2171,6 +2172,7 @@ components:
           format: date-time
           type: string
         url:
+          description: "Without publishing:manage: the scheme and host only"
           type: string
         version:
           format: int64
@@ -3050,7 +3052,7 @@ paths:
   /audit-events:
     get:
       description: |-
-        Without `events:private`, entries about a proposal for a private event, or about a proposal that no longer exists, are named `Busy`.
+        Without `events:private`, entries about a proposal for a private event, or about a proposal that no longer exists, are named `Busy`. Without `publishing:manage`, entries about a webhook give its address as scheme and host.
 
         Requires `audit:read`.
       operationId: list-audit-events
